@@ -960,11 +960,15 @@ func (m browseModel) listRows(rows, width int) []string {
 				dot = redDot
 			}
 		}
-		// Name, provider and tags all use the provider color.
+		// Name, provider and description left-aligned; tags right-aligned.
 		style := browseProviderStyle(p.Provider)
 		name := fmt.Sprintf("%-22s", truncateCell(p.Label(), 22))
 		nameRendered := style.Render(name)
 		provRendered := style.Render(fmt.Sprintf("%-9s", p.Provider))
+		desc := ""
+		if p.Description != "" {
+			desc = wizHelpStyle.Render(truncateCell(p.Description, 60))
+		}
 		tags := ""
 		if len(p.Tags) > 0 {
 			tags = style.Render("[" + strings.Join(p.Tags, ", ") + "]")
@@ -974,12 +978,21 @@ func (m browseModel) listRows(rows, width int) []string {
 			cursor = wizSelectedStyle.Render("> ")
 			nameRendered = wizSelectedStyle.Render(name)
 		}
-		desc := ""
-		if p.Description != "" {
-			desc = wizHelpStyle.Render(truncateCell(p.Description, 40))
+		// Build left part, reserve space for tags on right
+		left := fmt.Sprintf("%s%s %s %s %s", cursor, dot, nameRendered, provRendered, desc)
+		// Right-align tags with padding
+		if tags != "" {
+			availWidth := width - ansi.StringWidth(left) - 1
+			if availWidth > 10 {
+				padding := strings.Repeat(" ", max(1, availWidth-ansi.StringWidth(tags)))
+				row := left + padding + tags
+				out = append(out, ansi.Truncate(row, width, "…"))
+			} else {
+				out = append(out, ansi.Truncate(left, width, "…"))
+			}
+		} else {
+			out = append(out, ansi.Truncate(left, width, "…"))
 		}
-		row := fmt.Sprintf("%s%s %s %s %s %s", cursor, dot, nameRendered, provRendered, tags, desc)
-		out = append(out, ansi.Truncate(row, width, "…"))
 	}
 	return out
 }
