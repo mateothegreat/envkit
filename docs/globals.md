@@ -15,6 +15,9 @@ All `envkit` commands inherit a shared set of root persistent flags and environm
   - [Config File Discovery Precedence](#config-file-discovery-precedence)
   - [Signal Handling \& TTY Behavior](#signal-handling--tty-behavior)
   - [Examples](#examples)
+    - [Running `envkit config path` to see what resolves for your configuration](#running-envkit-config-path-to-see-what-resolves-for-your-configuration)
+    - [Short flags: target a direct manifest file](#short-flags-target-a-direct-manifest-file)
+    - [Disable colors explicitly](#disable-colors-explicitly)
 
 ## Global Persistent Flags
 
@@ -75,31 +78,68 @@ Sets the maximum number of concurrent workers for status checks, metadata lookup
 
 1. `--config` / `-c`
 2. `ENVKIT_PATH`
-3. `./packages.yaml` in the current working directory (fallback)
-4. `./.envkit/packages.yaml` in the current working directory (highest priority in search)
-5. Recursive upward search for `.envkit/packages.yaml` from parent directories (`../.envkit/`, `../../.envkit/`, ...)
-6. `~/.envkit/packages.yaml`
-7. `$XDG_CONFIG_HOME/envkit/packages.yaml` (when set) and `~/.config/envkit/packages.yaml`
+3. `./.envkit/packages.yaml` in the current working directory
+4. Recursive upward search for `.envkit/packages.yaml` from parent directories (`../.envkit/`, `../../.envkit/`, ...)
+5. `~/.envkit/packages.yaml`
+6. `$XDG_CONFIG_HOME/envkit/packages.yaml` (when set) and `~/.config/envkit/packages.yaml`
+7. `./packages.yaml` in the current working directory (fallback)
 
 Use [`envkit config path`](commands/config.md) to inspect which path is active and see every searched location.
 
 ## Signal Handling & TTY Behavior
 
-- **Graceful `Ctrl+C` cancellation**: Pressing `Ctrl+C` (or sending `SIGTERM`) cancels the command context so running batch installs and upgrades stop starting new packages and abort active work cleanly. Pressing `Ctrl+C` a second time terminates immediately.
+- **Graceful** `Ctrl+C` **cancellation**: Pressing `Ctrl+C` (or sending `SIGTERM`) cancels the command context so running batch installs and upgrades stop starting new packages and abort active work cleanly. Pressing `Ctrl+C` a second time terminates immediately.
 - **TTY color and UI detection**: Colorized bordered tables and Bubbletea progress spinners/bars activate only when stdout/stderr is a terminal (`os.ModeCharDevice`) and `NO_COLOR` is unset or empty. Piped or redirected output automatically switches to plain, parseable text.
 
 ## Examples
 
-```sh
+### Running `envkit config path` to see what resolves for your configuration
+
+```bash
+envkit config path
+path: /Users/mateo/.envkit/packages.yaml (found)
+
+search paths (highest priority first):
+   1. --config flag      (not set)
+   2. ENVKIT_PATH        (not set)
+   3. config directory   /Users/mateo/workspace/envkit/.envkit/packages.yaml  not found
+   4. config directory   /Users/mateo/workspace/.envkit/packages.yaml         not found
+   5. config directory   /Users/mateo/.envkit/packages.yaml                   found  <- used
+   6. config directory   /Users/.envkit/packages.yaml                         not found
+   7. config directory   /Users/mateo/.config/envkit/packages.yaml            not found
+   8. current directory  /Users/mateo/workspace/envkit/packages.yaml          not found
+```
+
+```bash
 # Use an alternate config directory for a dry-run install
 envkit --config ~/my-configs/envkit --dry-run packages install
+```
 
-# Short flags: target a direct manifest file
+### Short flags: target a direct manifest file
+
+```bash
 envkit -c ./packages.yaml packages list
+```
 
-# Disable colors explicitly
-NO_COLOR=1 envkit packages list
+![list](assets/list.png)
 
-# Check the installed envkit version
-envkit -v
+### Disable colors explicitly
+
+```text
+$ NO_COLOR=1 envkit packages list
+NAME                        VERSION     PROVIDER  EXECUTABLE                  DESCRIPTION                                                                                                                                                                                   STATUS
+@opencode/cli               2.6.7       npm       opencode                    The open source coding agent.                                                                                                                                                                 installed
+aicommit                    1.0.0       brew      aicommit                    AI-assisted Git commit messages                                                                                                                                                               installed
+air                         1.68.0      go        air                         ☁️ Live reload for Go apps                                                                                                                                                                    installed
+asdf                        0.20.2      brew      asdf                        Extendable version manager with support for Ruby, Node.js, Erlang & more                                                                                                                      installed
+awscli                      2.44.8      asdf      aws                         Official Amazon AWS command-line interface                                                                                                                                                    installed
+azure-cli                   2.94.1      brew      az                          Microsoft Azure CLI 2.0
+```
+
+Check the installed envkit version
+
+```bash
+$ envkit -v
+
+envkit 0.17.0
 ```
