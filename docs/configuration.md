@@ -1,14 +1,16 @@
 # Configuration (`packages.yaml`)
 
-`packages.yaml` is the single declarative manifest describing every tool `envkit` manages, where standalone binaries are installed, which tools depend on others, and what post-install shell commands run after installation.
+`packages.yaml` is the declarative manifest describing every tool `envkit` manages, where standalone binaries are installed, which tools depend on others, and what post-install shell commands run after installation.
 
 ## Config Path Discovery
 
-`envkit` resolves `packages.yaml` in this precedence order:
+`envkit` locates `packages.yaml` in this precedence order:
 
-1. `--config` / `-c` (base config directory containing `packages.yaml`, or a direct YAML file path)
-2. `ENVKIT_PATH` environment variable (base config directory containing `packages.yaml`, or a direct YAML file path)
-3. Default search: recursively walks up directories from `cwd` looking for `.envkit/packages.yaml` (`./.envkit/`, `../.envkit/`, ...), then `~/.envkit/packages.yaml`, then `~/.config/envkit/packages.yaml` (and `$XDG_CONFIG_HOME/envkit/packages.yaml`), falling back to `./packages.yaml`.
+1. `--config` / `-c` (a base config directory containing `packages.yaml`, or a direct YAML file path)
+2. `ENVKIT_PATH` environment variable (a base config directory containing `packages.yaml`, or a direct YAML file path)
+3. Default search: walks up directories from the current working directory looking for `.envkit/packages.yaml` (`./.envkit/`, `../.envkit/`, ...), then `~/.envkit/packages.yaml`, then `~/.config/envkit/packages.yaml` (and `$XDG_CONFIG_HOME/envkit/packages.yaml`), falling back to `./packages.yaml`.
+
+Run `envkit config path` at any time to see which manifest file `envkit` resolves.
 
 ## Quick Example
 
@@ -21,12 +23,20 @@ plugins:
     provider: asdf
     url: https://github.com/MetricMike/asdf-awscli.git
     version: latest
+    tags:
+      - cloud
+      - aws
   - name: fzf
     executable: fzf
     provider: github
     url: junegunn/fzf
     version: latest
     target: /usr/local/bin
+    docs: https://github.com/junegunn/fzf
+    description: Command-line fuzzy finder
+    tags:
+      - shell
+      - fuzzy
   - name: git-lfs
     executable: git-lfs
     provider: brew
@@ -38,55 +48,55 @@ plugins:
     provider: git
     url: https://github.com/Aloxaf/fzf-tab
     version: latest
-    target: /Users/mateo/.fzf-tab
+    target: ~/.fzf-tab
     save: true
     dependencies:
-      - name: git-lfs
+      - name: fzf
 ```
 
-## Configuration & Options Reference
+## Schema Reference
 
-### Top-Level Keys (`envkit.Config`)
+### Top-Level Keys
 
-| Key            | Type        | Default        | Description                                                                                                                                       |
-| -------------- | ----------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `install_path` | `string`    | `~/.local/bin` | Default destination directory for `curl`, `github`, and saved `git` packages when `target` is omitted. Leading `~` expands to `os.UserHomeDir()`. |
-| `plugins`      | `[]Package` | `[]`           | Ordered list of managed packages.                                                                                                                 |
+| Key            | Type   | Default        | Description                                                                                                                                        |
+| -------------- | ------ | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `install_path` | string | `~/.local/bin` | Default destination directory for `curl`, `github`, and saved `git` packages when `target` is omitted. Leading `~` expands to your home directory. |
+| `plugins`      | list   | `[]`           | Ordered list of managed package entries.                                                                                                           |
 
-### Package Entry Fields (`envkit.Package`)
+### Package Entry Fields
 
-| YAML Key       | Go Field       | Type           | Default / Fallback                                                                  | Description                                                                                                                          |
-| -------------- | -------------- | -------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`         | `Name`         | `string`       | Falls back to `executable` in `Label()`                                             | Canonical CLI identifier used on subcommands, dependencies, and sorting                                                              |
-| `executable`   | `Executable`   | `string`       | Derived from last path segment of `url` in `BinName()`                              | Executable filename checked on `PATH` and written by `curl`/`github`/`go`                                                            |
-| `provider`     | `Provider`     | `string`       | `""` (entry skipped)                                                                | One of `asdf`, `brew`, `go`, `npm`, `pnpm`, `curl`, `github`, `git`, `helm`, `macports`, `pip`, `uvx`                                |
-| `url`          | `URL`          | `string`       | `""`                                                                                | Provider install source (module path, HTTP(S) URL, GitHub `owner/repo`, git repo URL, Helm plugin URL, or `uvx` `git+` source)       |
-| `version`      | `Version`      | `string`       | `"latest"` via `VersionOrLatest()`                                                  | Version or tag pin (for example `"3.1.1"`, `"v1.1.2"`, or PEP 440 range `">=0.3,<0.4"` for `uvx`)                                    |
-| `package`      | `Package`      | `string`       | Falls back to `Label()` in `PkgName()` (auto-populated for `uvx` by `packages add`) | Provider package identifier (Homebrew tap formula, scoped npm package, or PyPI package/extras for `uvx`)                             |
-| `tap`          | `Tap`          | `string`       | `""`                                                                                | Homebrew tap (`owner/repo`) tapped via `brew tap <tap>` before installing or upgrading (`brew` only)                                 |
-| `cask`         | `Cask`         | `bool`         | `false`                                                                             | When `true` on `brew`, passes `--cask` to install, upgrade, uninstall, and status checks                                             |
-| `target`       | `Target`       | `string`       | `install_path`, then `~/.local/bin`                                                 | Per-package destination directory override (`~` expanded) for `curl`, `github`, and `git`                                            |
-| `interpreter`  | `Interpreter`  | `string`       | `""`                                                                                | `curl`-only interpreter used to run the downloaded URL as `<interpreter> <script>` (supports args like `bash -e`)                    |
-| `args`         | `Args`         | `[]string`     | `nil`                                                                               | Arguments passed to a `curl` installer script as `<interpreter> <script> <args...>`, for example `--yes` to skip prompts             |
-| `save`         | `Save`         | `bool`         | `false`                                                                             | `git`-only flag; `true` keeps the cloned repo at `target`, `false` clones to a temp directory and deletes it after `commands` finish |
-| `sudo`         | `Sudo`         | `bool`         | `false`                                                                             | Runs `commands` through `sudo sh -c` and `curl` downloads/scripts through `sudo`                                                     |
-| `docs`         | `Docs`         | `string`       | `""`                                                                                | Informational homepage or documentation link (never executed or downloaded)                                                          |
-| `description`  | `Description`  | `string`       | `""`                                                                                | Short human-readable summary shown in JSON/YAML `packages list` output                                                               |
-| `tags`         | `Tags`         | `[]string`     | `nil`                                                                               | Optional labels for grouping and filtering packages via `--tags a,b,c` in `packages add`, `list`, and `search`                       |
-| `dependencies` | `Dependencies` | `[]Dependency` | `nil`                                                                               | List of `{ name: <package-label> }` entries that must be installed before this package                                               |
-| `commands`     | `Commands`     | `[]string`     | `nil`                                                                               | Post-install shell commands executed sequentially via `sh -c`                                                                        |
+| YAML Key       | Type            | Default / Fallback                                                   | Description                                                                                                                          |
+| -------------- | --------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`         | string          | Falls back to `executable`                                           | Canonical identifier used across `envkit` commands, dependencies, and sorting.                                                       |
+| `executable`   | string          | Defaults to `name`, or the last path segment of `url`                | Binary name checked on `PATH` and written for standalone `curl`, `github`, and `go` tools.                                           |
+| `provider`     | string          | _(empty — entry skipped)_                                            | Package manager: `asdf`, `brew`, `go`, `npm`, `pnpm`, `curl`, `github`, `git`, `helm`, `macports`, `pip`, or `uvx`.                  |
+| `url`          | string          | _(empty)_                                                            | Install source (Go module path, HTTP(S) URL, GitHub `owner/repo`, git repository URL, Helm plugin URL, or `uvx`/`pip` VCS source).   |
+| `version`      | string          | `"latest"`                                                           | Version or tag pin (for example `"3.1.1"`, `"v1.1.2"`, or a Python version range like `">=0.3,<0.4"` for `uvx` and `pip`).           |
+| `package`      | string          | Defaults to `name` (always saved for `uvx` by `envkit packages add`) | Provider package identifier override (such as a Homebrew tap formula, scoped npm package, MacPorts variants, or PyPI extras).        |
+| `tap`          | string          | _(empty)_                                                            | Homebrew tap in `owner/repo` format tapped automatically before installing or upgrading (`brew` only).                               |
+| `cask`         | boolean         | `false`                                                              | When `true` on a `brew` entry, manages the package as a Homebrew Cask (`--cask`).                                                    |
+| `target`       | string          | `install_path`, then `~/.local/bin`                                  | Per-package install directory override (leading `~` expands to your home directory) for `curl`, `github`, and `git` entries.         |
+| `interpreter`  | string          | _(empty)_                                                            | `curl`-only interpreter used to execute a downloaded installer script (for example `sh`, `bash -e`, or `python3`).                   |
+| `args`         | list of strings | `[]`                                                                 | Extra arguments passed to a `curl` installer script (requires `interpreter`), for example `--yes` to skip interactive prompts.       |
+| `save`         | boolean         | `false`                                                              | `git`-only flag; `true` keeps the cloned repository at `target`, while `false` clones to a temporary directory cleaned up afterward. |
+| `sudo`         | boolean         | `false`                                                              | Runs post-install `commands` (and `curl` downloads/scripts) with elevated privileges (`sudo`).                                       |
+| `docs`         | string          | _(empty)_                                                            | Informational homepage or documentation URL (never executed or downloaded; can be opened from `envkit packages browse`).             |
+| `description`  | string          | _(empty)_                                                            | Short human-readable summary shown in `envkit packages search`, `browse`, and JSON/YAML `list` output.                               |
+| `tags`         | list of strings | `[]`                                                                 | Labels for grouping and filtering packages with `--tags` across `list`, `status`, `search`, `install`, `upgrade`, and `uninstall`.   |
+| `dependencies` | list of objects | `[]`                                                                 | Entries of the form `{ name: <package-name> }` that must be installed before this package.                                           |
+| `commands`     | list of strings | `[]`                                                                 | Post-install shell commands executed sequentially after the package is installed.                                                    |
 
-### Dependency Item (`envkit.Dependency`)
+### Dependency Item
 
-| YAML Key | Go Field | Type     | Required | Description                                                             |
-| -------- | -------- | -------- | -------- | ----------------------------------------------------------------------- |
-| `name`   | `Name`   | `string` | Yes      | Must match another package's `Label()` in the same `packages.yaml` file |
+| YAML Key | Type   | Required | Description                                                          |
+| -------- | ------ | -------- | -------------------------------------------------------------------- |
+| `name`   | string | Yes      | Must match another package's identifier in the same `packages.yaml`. |
 
-## Variations & Common Patterns
+## Common Patterns & Examples
 
 ### Package Name vs. Executable Name (`name` vs. `executable`)
 
-When the CLI binary differs from the package manager name, set both `name` and `executable`:
+When the installed command name differs from the package name, set both `name` and `executable`:
 
 ```yaml
 - name: azure-cli
@@ -95,11 +105,7 @@ When the CLI binary differs from the package manager name, set both `name` and `
   version: latest
 ```
 
-- `Label()` returns `"azure-cli"` (used on CLI: `envkit packages install azure-cli`).
-- `PkgName()` returns `"azure-cli"` (passed to `brew install azure-cli`).
-- `BinName()` returns `"az"` (checked via `exec.LookPath("az")`).
-
-### Scoped npm Package or Homebrew Tap Formula (`package` and `tap`)
+### Homebrew Tap Formula and Cask (`tap`, `package`, `cask`)
 
 ```yaml
 - name: kube-capacity
@@ -108,13 +114,19 @@ When the CLI binary differs from the package manager name, set both `name` and `
   tap: robscott/tap
   package: robscott/tap/kube-capacity
   version: latest
+  dependencies:
+    - name: kubectl
+
+- name: ghostty
+  executable: ghostty
+  provider: brew
+  cask: true
+  version: latest
+  tags:
+    - terminal
 ```
 
-- `Label()` returns `"kube-capacity"`.
-- `PkgName()` returns `"robscott/tap/kube-capacity"`.
-- `BrewProvider.Install` runs `brew tap robscott/tap` followed by `brew install robscott/tap/kube-capacity`.
-
-### Minimal Go Entry Deriving `BinName()` From `url`
+### Minimal Go Tool Entry
 
 ```yaml
 - name: goimports
@@ -123,9 +135,21 @@ When the CLI binary differs from the package manager name, set both `name` and `
   version: latest
 ```
 
-Because `executable` is omitted, `BinName()` strips any `@version` suffix from `url` and takes `path.Base(...)`, yielding `"goimports"`.
+### Script Installer with Arguments and `sudo` (`curl`)
 
-### Unmanaged / Document-Only Entry (Empty `provider`)
+```yaml
+- name: goku
+  executable: goku
+  provider: curl
+  url: https://raw.githubusercontent.com/jcaromiq/goku/v3.0.0/scripts/install.sh
+  interpreter: sh
+  args:
+    - --yes
+  target: /usr/local/bin
+  sudo: true
+```
+
+### Unmanaged / Documentation-Only Entry (Empty `provider`)
 
 ```yaml
 - name: custom-internal-cli
@@ -134,34 +158,34 @@ Because `executable` is omitted, `BinName()` strips any `@version` suffix from `
   description: Installed manually from internal portal
 ```
 
-When `provider` is empty, `Config.Validate` accepts the entry, `Manager.Install`/`Upgrade`/`Uninstall` reports `skipped: no provider` without failing the run, and `packages list` displays status `no provider`.
+When `provider` is empty, `envkit` treats the entry as valid metadata: `install`, `upgrade`, and `uninstall` skip it without error (`skipped: no provider`), and `envkit packages list` reports its status as `no provider`.
 
-## How It Works / Order of Operations
+## Validation & File Formatting
 
-### Validation Rules (`Config.Validate`)
+### Validation Rules
 
-Every CLI command that reads `packages.yaml` validates the entire file before acting:
+Every command that reads `packages.yaml` (including `envkit packages doctor`) validates the entire file before making changes:
 
-1. Every entry must have a non-empty `Label()` (`name` or `executable`).
-2. Duplicate `Label()` values are rejected.
-3. Non-empty `provider` values must exist in the registered provider map (`providers.All()`).
-4. Providers implementing `URLChecker` enforce their `url` syntax rules (see [Providers](providers.md)).
-5. `interpreter` is rejected unless `provider == "curl"`; `args` is rejected unless the package is a `curl` package with `interpreter`.
-6. `save: true` is rejected unless `provider == "git"`.
-7. Every dependency must have a non-empty `name` matching another entry's `Label()` in the same file.
-8. `topoSort` verifies the dependency graph contains no cycles.
+1. Every entry must have a non-empty `name` or `executable`.
+2. Duplicate package names are rejected.
+3. Any non-empty `provider` must be one of the 12 supported providers (see [Providers](providers.md)).
+4. Provider-specific URL and tap syntax rules are enforced (for example, `go` expects a module path without `https://`, and `brew` taps must use `owner/repo`).
+5. `interpreter` is only allowed on `curl` packages, and `args` requires both `provider: curl` and `interpreter`.
+6. `save: true` is only allowed on `git` packages.
+7. Every dependency `name` must reference another package defined in the same `packages.yaml` file.
+8. Circular dependencies are rejected.
 
-### AST-Preserving Writes
+### Formatting & Sorting Guarantees
 
-`AddPackage`, `UpsertPackage`, `RemovePackage`, `AddDependencies`, `AddCommands`, and `SetSudo` parse and modify the raw `yaml.v3` AST (`*yaml.Node`) instead of re-encoding `Config`:
+When `envkit` updates `packages.yaml` (via `packages add`, `edit`, `remove`, `import`, `uninstall --remove`, or `install` with `--tags`, `--dependency`, `--command`, or `--sudo`):
 
-- Top-level keys (`install_path`), comments, and existing field order on untouched entries are preserved.
-- Files starting with `---\n` retain their leading document marker.
-- `AddPackage` and `UpsertPackage` re-sort `plugins` ascending by `strings.ToLower(label)` with case-sensitive tie-breaking (`cmp.Compare(la, lb)`).
+- Top-level keys (`install_path`), comments, and existing formatting on untouched entries are preserved.
+- Files starting with a `---` document marker retain it.
+- Entries under `plugins` are kept sorted alphabetically by name (case-insensitive).
 
 ## Edge Cases & Gotchas
 
-- **`executable` vs. `commands` naming**: In YAML, `executable:` is the installed binary filename (set by CLI flag `--bin`), while `commands:` is the list of post-install shell commands (set by repeatable CLI flag `--command`).
-- **Tilde expansion**: `~` expansion applies to `install_path` and `target` via `os.UserHomeDir()`. It is not expanded inside `url` or `commands` (though `sh -c` expands `~` inside shell commands at runtime).
-- **Empty `plugins` key**: AST mutators (`AddPackage`, `RemovePackage`, etc.) require a top-level mapping with a sequence-valued `plugins` key; missing or non-list `plugins` returns an error.
-- **Strict dependency scope**: Dependencies must be declared in the same `packages.yaml` file. Referencing a system binary not listed under `plugins` fails validation.
+- **`executable` vs. `commands` naming**: In `packages.yaml`, `executable` is the installed binary name (set with CLI flag `--bin`), while `commands` is the list of post-install shell commands (set with repeatable CLI flag `--command`).
+- **Tilde (`~`) expansion**: Leading `~` is expanded to your home directory for `install_path` and `target`. It is not expanded inside `url`, while `~` inside `commands` is expanded by your shell when the command runs.
+- **Required `plugins` list**: Commands that edit `packages.yaml` expect a top-level YAML mapping containing a `plugins` list; a missing or non-list `plugins` key produces an error.
+- **Single-file dependency scope**: Dependencies must be declared in the same `packages.yaml` file. Referencing a system binary not listed under `plugins` fails validation.
