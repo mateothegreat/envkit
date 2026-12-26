@@ -31,7 +31,7 @@ import (
 //
 // Value: ensures every subcommand resolves the active manifest via
 // PersistentPreRun before running and gives interactive terminal users instant
-// access to the `browse` TUI when invoking bare `envkit packages`.
+// access to the `browse` TUI via `envkit packages browse`.
 //
 // Impact: registers a PersistentPreRun hook that mutates opts.File via
 // [Options.Resolve] before any child subcommand executes. Changing subcommand
@@ -58,14 +58,12 @@ import (
 func NewCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "packages",
-		Short: "Manage packages listed in the packages file (opens TUI when run interactively)",
+		Short: "Manage packages listed in the packages file",
 		PersistentPreRun: func(*cobra.Command, []string) {
 			opts.Resolve()
 		},
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if isTTY(cmd.InOrStdin()) && isTTY(cmd.OutOrStdout()) {
-				return runBrowse(cmd, opts)
-			}
+		// Bare `envkit packages` prints help; use `envkit packages browse` for the TUI.
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
 	}

@@ -37,4 +37,4 @@ envkit packages providers list | awk '{print $1}'
 ## See Also
 
 - [`envkit packages providers`](../providers.md) — Provider-specific YAML fields and filtering
-- [`envkit packages`](../index.md) — Add a package using one of these providers
+- [`envkit packages add`](../add.md) — Add a package using one of these providers

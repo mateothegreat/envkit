@@ -10,10 +10,9 @@
 // cleanly outside the TUI, supports two-stage Ctrl+C action cancellation, and
 // embeds the add wizard as an ANSI-aware modal overlay.
 //
-// Impact: registered on `envkit packages` by [NewCmd] (and launched directly by
-// bare `envkit packages` on an interactive TTY); executes provider install,
-// upgrade, and uninstall commands and mutates opts.File on add, edit, or
-// non-dry-run uninstall.
+// Impact: registered on `envkit packages` by [NewCmd]; executes provider install,
+// upgrade, and uninstall commands and mutates opts.File on add, edit, or when
+// the user confirms removing an uninstalled package from the manifest.
 
 package packages
 
@@ -226,10 +225,13 @@ type browseModel struct {
 	notice        string
 	noticeIsErr   bool
 	confirmDelete bool
-	spin          spinner.Model
-	width         int
-	height        int
-	pendingEdit   *envkit.Package
+	// pendingYAMLRemove holds the package name after an uninstall finishes,
+	// until the user answers whether to also remove it from packages.yaml.
+	pendingYAMLRemove string
+	spin              spinner.Model
+	width             int
+	height            int
+	pendingEdit       *envkit.Package
 
 	// Streaming refresh state. statusGen identifies the current refresh so
 	// messages from a superseded refresh are dropped.
@@ -840,12 +842,11 @@ func (m browseModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // applyActionResult converts a completed [browseActionDoneMsg] into the status
 // line notice and applies post-action manifest changes.
 //
-// Impact: for non-dry-run "uninstall" actions, removes msg.pkg from opts.File
-// via [envkit.RemovePackage] even when msg.err is non-nil (so entries for tools
-// that were never installed or already removed can still be cleaned out of
-// packages.yaml) and reloads the config. Note this differs from the non-TUI
-// `packages uninstall --remove` command, which leaves the manifest untouched on
-// uninstall failure.
+// Impact: for non-dry-run "uninstall" actions, leaves packages.yaml unchanged
+// and sets m.pendingYAMLRemove so the next key press asks whether to also
+// remove msg.pkg from opts.File (y removes it, any other key keeps it). The
+// question is asked even when msg.err is non-nil, so entries for tools that
+// were never installed can still be cleaned out.
 //
 // Arguments:
 //   - msg: completed action message from [browseModel.runPkgActionCmd].
@@ -855,26 +856,15 @@ func (m browseModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 //	m.applyActionResult(msg)
 func (m *browseModel) applyActionResult(msg browseActionDoneMsg) {
 	if msg.action == "uninstall" && !m.opts.DryRun {
-		// Remove from YAML after uninstall, even if uninstall itself failed.
-		uninstallErr := msg.err
-		if err := envkit.RemovePackage(m.opts.File, msg.pkg); err != nil {
-			if uninstallErr != nil {
-				m.notice = fmt.Sprintf("uninstall %s failed; also failed to remove from %s: %v",
-					msg.pkg, m.opts.File, err)
-			} else {
-				m.notice = fmt.Sprintf("uninstall %s succeeded; but failed to update %s: %v",
-					msg.pkg, m.opts.File, err)
-			}
+		// Leave packages.yaml alone here; ask the user afterwards instead.
+		if msg.err != nil {
+			m.notice = fmt.Sprintf("uninstall %s failed: %v", msg.pkg, msg.err)
 			m.noticeIsErr = true
-		} else if uninstallErr != nil {
-			m.notice = fmt.Sprintf("nothing uninstalled as nothing was installed: removed %s from %s",
-				msg.pkg, m.opts.File)
-			m.noticeIsErr = false
 		} else {
-			m.notice = fmt.Sprintf("uninstall %s succeeded and removed from %s", msg.pkg, m.opts.File)
+			m.notice = fmt.Sprintf("uninstall %s succeeded", msg.pkg)
 			m.noticeIsErr = false
 		}
-		m.reloadConfig()
+		m.pendingYAMLRemove = msg.pkg
 		return
 	}
 
@@ -938,6 +928,23 @@ func (m browseModel) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	if m.busy {
+		return m, nil
+	}
+	if pkg := m.pendingYAMLRemove; pkg != "" {
+		m.pendingYAMLRemove = ""
+		if msg.String() == "y" || msg.String() == "Y" {
+			if err := envkit.RemovePackage(m.opts.File, pkg); err != nil {
+				m.notice = fmt.Sprintf("failed to remove %s from %s: %v", pkg, m.opts.File, err)
+				m.noticeIsErr = true
+			} else {
+				m.notice = fmt.Sprintf("removed %s from %s", pkg, m.opts.File)
+				m.noticeIsErr = false
+			}
+			m.reloadConfig()
+			return m, m.startStatusLoad()
+		}
+		m.notice = fmt.Sprintf("kept %s in %s", pkg, m.opts.File)
+		m.noticeIsErr = false
 		return m, nil
 	}
 	if m.confirmDelete {
@@ -1057,6 +1064,11 @@ func (m browseModel) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // last result, and live refresh progress.
 func (m browseModel) statusLine() string {
 	var parts []string
+	// The prompt goes first so it stays visible when the line is truncated.
+	if pkg := m.pendingYAMLRemove; pkg != "" {
+		parts = append(parts, wizSelectedStyle.Render(
+			fmt.Sprintf("Remove %s from packages.yaml? [y] remove  [any key] keep", pkg)))
+	}
 	switch {
 	case m.busy:
 		parts = append(parts, m.spin.View()+wizSelectedStyle.Render(m.busyMsg))

@@ -10,7 +10,7 @@
 ```yaml
 $ envkit packages --help
 
-Manage packages listed in the packages file (opens TUI when run interactively)
+Manage packages listed in the packages file
 
 Usage:
   envkit packages [flags]
