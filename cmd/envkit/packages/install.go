@@ -26,6 +26,7 @@ import (
 func newInstallCmd(opts *Options) *cobra.Command {
 	var all bool
 	var missing bool
+	var verbose bool
 	var provs []string
 	var tags []string
 	var deps []string
@@ -68,7 +69,7 @@ func newInstallCmd(opts *Options) *cobra.Command {
 				for _, p := range filtered {
 					names = append(names, p.Label())
 				}
-				return runAction(cmd, opts, names, true, (*envkit.Manager).Install)
+				return runAction(cmd, opts, names, true, (*envkit.Manager).Install, false)
 			}
 
 			if len(tags) == 0 && len(deps) == 0 && len(cmds) == 0 && !sudo {
@@ -96,9 +97,9 @@ func newInstallCmd(opts *Options) *cobra.Command {
 					for _, p := range filtered {
 						names = append(names, p.Label())
 					}
-					return runAction(cmd, opts, names, true, (*envkit.Manager).Install)
-				}
-				return runAction(cmd, opts, selected, true, (*envkit.Manager).Install)
+				return runAction(cmd, opts, names, true, (*envkit.Manager).Install, false)
+			}
+			return runAction(cmd, opts, selected, true, (*envkit.Manager).Install, false)
 			}
 			if len(selected) == 0 {
 				switch {
@@ -249,7 +250,7 @@ func newInstallCmd(opts *Options) *cobra.Command {
 				}
 			}
 			stream := len(pkgs) == 1 && len(selected) > 0
-			if err := runPackagesAction(cmd, opts, pkgs, actionOpts{actionName: "install", stream: stream, extraCmds: extraCmds}, (*envkit.Manager).Install); err != nil {
+			if err := runPackagesAction(cmd, opts, pkgs, actionOpts{actionName: "install", stream: stream, verbose: verbose, extraCmds: extraCmds}, (*envkit.Manager).Install); err != nil {
 				return err
 			}
 			if !opts.DryRun {
@@ -279,6 +280,7 @@ func newInstallCmd(opts *Options) *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "install all packages in the packages file")
 	cmd.Flags().BoolVar(&missing, "missing", false, "install only packages that are not currently installed")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "print timestamped progress lines for each package")
 	cmd.Flags().StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
 	cmd.Flags().StringSliceVar(&tags, "tags", nil, "filter by tag(s) when no package names given, or attach tags onto named package(s)")
 	cmd.Flags().StringSliceVar(&deps, "dependency", nil, "package dependency name(s) to install first and save to the packages file")

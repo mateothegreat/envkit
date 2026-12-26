@@ -147,6 +147,18 @@ func brewTapAndRun(ctx context.Context, m *envkit.Manager, p envkit.Package, ver
 		args = append(args, "--cask")
 	}
 	args = append(args, p.PkgName())
+	
+	// For install/upgrade, suppress stderr to hide "already installed" advisories.
+	var oldRunner envkit.Runner
+	if verb == "install" || verb == "upgrade" {
+		if er, ok := m.Runner.(envkit.ExecRunner); ok {
+			oldRunner = m.Runner
+			er.Stderr = nil // Suppress stderr so brew's informational messages don't print
+			m.Runner = er
+			defer func() { m.Runner = oldRunner }()
+		}
+	}
+	
 	_, err := m.Exec(ctx, "brew", args...)
 	if err != nil && isBrewUntrustedTapErr(err) {
 		if target := brewTrustTarget(p); target != "" {

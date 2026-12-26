@@ -16,15 +16,15 @@ plugins:
     url: github.com/koki-develop/gat
     version: latest
     dependencies:
-      - name: git-lfs
+      - name: git-lfs # git-lfs must be installed for this package to be installed
   - name: diff-so-fancy
     executable: diff-so-fancy
     provider: github
     url: so-fancy/diff-so-fancy
     version: latest
     commands:
-      - git config --global core.pager "diff-so-fancy | less --tabs=4 -RF"
-      - git config --global interactive.diffFilter "diff-so-fancy --patch"
+      - git config --global core.pager "diff-so-fancy | less --tabs=4 -RF" # runs post install
+      - git config --global interactive.diffFilter "diff-so-fancy --patch" # runs post install
 ```
 
 ```sh
@@ -70,8 +70,8 @@ When a dependency fails (either in `Provider.Install` or in one of its post-inst
 ### 4. Post-Install Commands on Fresh Install vs. Already Installed
 
 - **Fresh install**: After `Provider.Install` succeeds, `envkit` runs every string in `p.Commands` in order via `sh -c <cmd>` (or `sudo sh -c <cmd>` when `p.Sudo` is `true`).
-- **Already installed (no `--command` on CLI)**: `p.Commands` are skipped so repeated `envkit packages install` runs stay fast and idempotent.
-- **Already installed (explicit `--command` passed on CLI)**: Only the explicitly supplied CLI commands run (via `Manager.ExtraCommands`), and if they succeed in a non-dry-run invocation they are appended (deduplicated) to `commands:` in `packages.yaml`.
+- **Already installed (no** `--command` **on CLI)**: `p.Commands` are skipped so repeated `envkit packages install` runs stay fast and idempotent.
+- **Already installed (explicit** `--command` **passed on CLI)**: Only the explicitly supplied CLI commands run (via `Manager.ExtraCommands`), and if they succeed in a non-dry-run invocation they are appended (deduplicated) to `commands:` in `packages.yaml`.
 
 ### 5. Running Installer Commands With `--sudo`
 
@@ -95,9 +95,9 @@ Execution sequence:
 ### 6. Reinstalling and Running Commands With `packages add --force`
 
 ```sh
-envkit packages add diff-so-fancy \
-  --provider github \
-  --url so-fancy/diff-so-fancy \
+envkit packages add diff-so-fancy \                                                 in zsh at
+  --provider brew \
+  --package diff-so-fancy \
   --command 'git config --global core.pager "diff-so-fancy | less --tabs=4 -RF"' \
   --force
 ```
@@ -125,8 +125,8 @@ During `Manager.Install(ctx, pkgs)`:
 
 ## Edge Cases & Gotchas
 
-- **Quote `--command` values in your shell**: `--command` uses `pflag.StringArrayVar`, which preserves commas inside a command string, but your shell still splits unquoted spaces and pipes before `envkit` sees the arguments. Always wrap each command in single quotes: `--command 'git config --global core.pager "diff-so-fancy | less --tabs=4 -RF"'`.
+- **Quote** `--command` **values in your shell**: `--command` uses `pflag.StringArrayVar`, which preserves commas inside a command string, but your shell still splits unquoted spaces and pipes before `envkit` sees the arguments. Always wrap each command in single quotes: `--command 'git config --global core.pager "diff-so-fancy | less --tabs=4 -RF"'`.
 - **Cycle checks happen before installing**: Both `packages add --force` and `packages install --dependency` validate the full candidate manifest (including cycle detection) before running any provider or mutating `packages.yaml`.
 - **No partial persistence on failure**: If either `Provider.Install` or any post-install `command` exits non-zero, `packages add` does not write the entry and `packages install` does not persist `--dependency`, `--command`, or `--sudo` to `packages.yaml`.
 - **Commands execute sequentially per package**: Multiple entries under `commands:` run one after another; the first non-zero exit stops remaining commands for that package and marks the package failed.
-- **Sudo does not elevate package managers like `brew`**: `sudo: true` wraps `commands:` (`sudo sh -c ...`) and `curl` downloads/scripts (`sudo <interpreter> <script>` or `sudo curl`/`sudo chmod`). It does not run `brew`, `asdf`, `go`, `git clone`, `npm`, or `pnpm` as root.
+- **Sudo does not elevate package managers like** `brew`: `sudo: true` wraps `commands:` (`sudo sh -c ...`) and `curl` downloads/scripts (`sudo <interpreter> <script>` or `sudo curl`/`sudo chmod`). It does not run `brew`, `asdf`, `go`, `git clone`, `npm`, or `pnpm` as root.

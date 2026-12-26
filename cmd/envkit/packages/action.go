@@ -32,13 +32,16 @@ import (
 func newActionCmd(opts *Options, use, short string,
 	action func(*envkit.Manager, context.Context, []envkit.Package) error,
 ) *cobra.Command {
-	return &cobra.Command{
+	var verbose bool
+	cmd := &cobra.Command{
 		Use:   use + " [package...]",
 		Short: short,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runAction(cmd, opts, args, use == "install", action)
+			return runAction(cmd, opts, args, use == "install", action, verbose)
 		},
 	}
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "print timestamped progress lines for each package")
+	return cmd
 }
 
 // runAction loads and validates the packages chosen by selected (all packages
@@ -53,7 +56,7 @@ func newActionCmd(opts *Options, use, short string,
 //     included via [loadPackagesWithDeps] (used by `install`).
 //   - action: [envkit.Manager] method to execute on the resolved packages.
 func runAction(cmd *cobra.Command, opts *Options, selected []string, withDeps bool,
-	action func(*envkit.Manager, context.Context, []envkit.Package) error,
+	action func(*envkit.Manager, context.Context, []envkit.Package) error, verbose bool,
 ) error {
 	var (
 		pkgs []envkit.Package
@@ -68,7 +71,7 @@ func runAction(cmd *cobra.Command, opts *Options, selected []string, withDeps bo
 		return err
 	}
 	stream := len(pkgs) == 1 && len(selected) > 0
-	return runPackagesAction(cmd, opts, pkgs, actionOpts{stream: stream}, action)
+	return runPackagesAction(cmd, opts, pkgs, actionOpts{stream: stream, verbose: verbose}, action)
 }
 
 // actionOpts configures per-run output and override behavior for
@@ -76,6 +79,7 @@ func runAction(cmd *cobra.Command, opts *Options, selected []string, withDeps bo
 type actionOpts struct {
 	actionName string
 	stream     bool
+	verbose    bool
 	extraCmds  map[string][]string
 	force      map[string]bool
 }
@@ -100,6 +104,7 @@ func runPackagesAction(cmd *cobra.Command, opts *Options, pkgs []envkit.Package,
 		m.Runner = envkit.ExecRunner{}
 	}
 	m.Progress = cmd.OutOrStdout()
+	m.Verbose = ao.verbose
 	m.Color = useColor(cmd.OutOrStdout())
 	m.ExtraCommands = ao.extraCmds
 	m.Force = ao.force
@@ -117,7 +122,7 @@ func runPackagesAction(cmd *cobra.Command, opts *Options, pkgs []envkit.Package,
 	}
 	var err error
 	interrupted := false
-	if !ao.stream && !opts.DryRun && len(pkgs) > 1 && m.Color {
+	if !ao.stream && !opts.DryRun && len(pkgs) > 1 && m.Color && !ao.verbose {
 		interrupted, err = runBatchWithProgressUI(cmd, m, actionName, pkgs, action)
 	} else {
 		err = action(m, cmd.Context(), pkgs)
