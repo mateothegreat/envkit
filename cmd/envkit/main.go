@@ -1,8 +1,8 @@
 // Command envkit is the CLI entry point for installing, upgrading,
 // uninstalling, and inspecting developer tools declared in packages.yaml.
 //
-// Root persistent flags (--config, --file, --dry-run, --workers) are bound
-// here and shared with every subcommand group (`packages` and `config`).
+// Root persistent flags (--config, --dry-run, --workers) are bound here and
+// shared with every subcommand group (`packages` and `config`).
 package main
 
 import (
@@ -55,9 +55,6 @@ func newRootCmd() *cobra.Command {
 	root.PersistentFlags().
 		StringVarP(&opts.Config, "config", "c", "",
 			"base config directory (or packages file); overrides ENVKIT_PATH and default search (.envkit, ~/.envkit, ~/.config/envkit)")
-	root.PersistentFlags().
-		StringVarP(&opts.File, "file", "f", "",
-			"path to packages file (overrides --config, ENVKIT_PATH, and default search)")
 	root.PersistentFlags().BoolVarP(&opts.DryRun, "dry-run", "n", false,
 		"print commands without executing them")
 	root.PersistentFlags().IntVarP(&opts.Workers, "workers", "w", envkit.DefaultWorkers,

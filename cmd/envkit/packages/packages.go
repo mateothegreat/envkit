@@ -21,7 +21,7 @@ import (
 // it launches the interactive TUI dashboard (`browse`); otherwise it prints help.
 //
 // Parameters:
-//   - opts: shared root flag values bound by cmd/envkit/main.go (--file,
+//   - opts: shared root flag values bound by cmd/envkit/main.go (--config,
 //     --dry-run, --workers).
 func NewCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{

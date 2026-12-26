@@ -144,8 +144,11 @@ func TestWizardAddUvxFlowAndValidation(t *testing.T) {
 		t.Fatalf("expected dynamic sudo step after adding command, got %q", m.currentStep().key)
 	}
 	m = sendKeys(m, keyEnter())
-	// Install now? toggle to Yes ('y') and press Enter.
-	m = sendKeys(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}}, keyEnter())
+	// Install now? defaults to Yes, so pressing Enter keeps Install=true.
+	if m.currentStep().key != "install" || !m.boolVal {
+		t.Fatalf("expected install step defaulting to Yes, got step=%q boolVal=%v", m.currentStep().key, m.boolVal)
+	}
+	m = sendKeys(m, keyEnter())
 
 	if m.stage != stageConfirm {
 		t.Fatalf("expected stageConfirm, got %v (step=%q err=%q)", m.stage, m.currentStep().key, m.errMsg)

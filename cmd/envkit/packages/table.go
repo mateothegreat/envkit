@@ -29,15 +29,22 @@ import (
 //   - providers: provider name per row, used to pick the row color.
 //   - flexCol: index of the column to truncate first on narrow terminals, or
 //     -1 for none.
-func writeStyledTable(w io.Writer, headers []string, rows [][]string, providers []string, flexCol int) error {
+func writeStyledTable(
+	w io.Writer,
+	headers []string,
+	rows [][]string,
+	providers []string,
+	flexCol int,
+) error {
+	rows = sanitizeTableRows(rows)
 	limit := terminalWidth(w)
 	if limit > 0 && flexCol >= 0 && flexCol < len(headers) {
 		rows = fitFlexColumn(headers, rows, flexCol, limit)
 	}
 	headerStyle := lipgloss.NewStyle().Bold(true).Padding(0, 1)
 	cellStyle := lipgloss.NewStyle().Padding(0, 1)
-	build := func() *table.Table {
-		return table.New().
+	build := func(width int) *table.Table {
+		t := table.New().
 			Border(lipgloss.RoundedBorder()).
 			BorderStyle(lipgloss.NewStyle().Foreground(lipgloss.Color("240"))).
 			Headers(headers...).
@@ -52,17 +59,70 @@ func writeStyledTable(w io.Writer, headers []string, rows [][]string, providers 
 				}
 				return cellStyle
 			})
+		if width > 0 {
+			t = t.Width(width)
+		}
+		return t
 	}
 
-	out := build().String()
-	if limit > 0 {
-		first, _, _ := strings.Cut(out, "\n")
-		if lipgloss.Width(first) > limit {
-			out = build().Width(limit).String()
-		}
+	out := build(0).String()
+	if limit > 0 && lipgloss.Width(out) > limit {
+		out = build(limit).String()
 	}
 	_, err := fmt.Fprintln(w, out)
 	return err
+}
+
+// sanitizeTableRows returns a copy of rows with each cell passed through
+// [sanitizeTableCell]. The input slice is not modified.
+func sanitizeTableRows(rows [][]string) [][]string {
+	out := make([][]string, len(rows))
+	for i, r := range rows {
+		cp := make([]string, len(r))
+		for j, cell := range r {
+			cp[j] = sanitizeTableCell(cell)
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+// sanitizeTableCell strips Unicode modifiers whose display width disagrees
+// between grapheme-cluster width (used by lipgloss) and wcwidth-based terminals
+// (such as xterm.js and macOS Terminal), and replaces control whitespace with
+// spaces so every table row stays on one line with aligned borders.
+func sanitizeTableCell(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	skipNext := false
+	for _, r := range s {
+		switch {
+		case r == '\u200D': // Zero-Width Joiner: drop joiner and following joined rune
+			skipNext = true
+			continue
+		case r == '\uFE0E' || r == '\uFE0F': // Variation Selectors 15/16
+			continue
+		case r == '\u20E3': // Combining Enclosing Keycap
+			continue
+		case r >= 0x1F3FB && r <= 0x1F3FF: // Fitzpatrick skin tone modifiers
+			continue
+		case r >= 0xE0020 && r <= 0xE007F: // Tag characters (subdivision flags)
+			continue
+		}
+		if skipNext {
+			skipNext = false
+			if r != ' ' {
+				continue
+			}
+		}
+		switch r {
+		case '\n', '\r', '\t':
+			b.WriteByte(' ')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // flexColumnMinWidth is the narrowest a flex column is truncated to before
@@ -73,8 +133,9 @@ const flexColumnMinWidth = 12
 // table fits in limit terminal columns. Rows are copied; the input is not
 // modified.
 func fitFlexColumn(headers []string, rows [][]string, flexCol, limit int) [][]string {
-	// Each column costs its widest cell plus 2 padding cells and 1 border
-	// cell; the table adds 1 closing border cell.
+	// Table structure: "│ col0 │ col1 │ ... │"
+	// Each column costs: width + 2 padding + 1 right border.
+	// Total: 1 (left border) + sum of (width + 3).
 	used := 1
 	for col, h := range headers {
 		if col == flexCol {

@@ -4,10 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"sync"
 	"text/tabwriter"
 	"time"
 
+	"github.com/charmbracelet/bubbles/spinner"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mateothegreat/envkit/envkit"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -115,9 +116,56 @@ func newListCmd(opts *Options) *cobra.Command {
 //   - rows: package rows to render.
 //   - mgr: manager consulted for mgr.Color.
 //
-// gatherVersionsWithUI runs Status and InstalledVersions with an animated
-// spinner on stderr showing progress, returning results and versions or an error
-// (including context cancellation). No Bubble Tea, so no TTY deadlock issues.
+// gatheringModel is the Bubble Tea model for showing progress while gathering versions.
+type gatheringModel struct {
+	spin     spinner.Model
+	finished bool
+	progCh   <-chan envkit.ProgressEvent
+	started  time.Time
+}
+
+type gatheringProgressMsg struct{ ev envkit.ProgressEvent }
+type gatheringDoneMsg struct{}
+
+func (m gatheringModel) Init() tea.Cmd {
+	return tea.Batch(m.spin.Tick, readProgressCmd(m.progCh))
+}
+
+func (m gatheringModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case gatheringProgressMsg:
+		return m, readProgressCmd(m.progCh)
+	case gatheringDoneMsg:
+		m.finished = true
+		return m, tea.Quit
+	case spinner.TickMsg:
+		var cmd tea.Cmd
+		m.spin, cmd = m.spin.Update(msg)
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m gatheringModel) View() string {
+	if m.finished {
+		return ""
+	}
+	elapsed := time.Since(m.started).Round(100 * time.Millisecond)
+	return fmt.Sprintf("  %s Gathering versions... %s\n", m.spin.View(), elapsed)
+}
+
+func readProgressCmd(progCh <-chan envkit.ProgressEvent) tea.Cmd {
+	return func() tea.Msg {
+		ev, ok := <-progCh
+		if !ok {
+			return gatheringDoneMsg{}
+		}
+		return gatheringProgressMsg{ev}
+	}
+}
+
+// gatherVersionsWithUI runs Status and InstalledVersions with a Bubble Tea spinner
+// on stderr showing progress, returning results and versions or an error.
 func gatherVersionsWithUI(
 	cmd *cobra.Command,
 	pkgs []envkit.Package,
@@ -129,16 +177,13 @@ func gatherVersionsWithUI(
 		err      error
 	}
 	done := make(chan result, 1)
+	progCh := make(chan envkit.ProgressEvent, 10)
 
-	var doneCnt int
-	var totalCnt int
-	var mu sync.Mutex
 	oldOnStatusProgress := mgr.OnStatusProgress
 	mgr.OnStatusProgress = func(ev envkit.ProgressEvent) {
-		if ev.Phase == "done" {
-			mu.Lock()
-			doneCnt++
-			mu.Unlock()
+		select {
+		case progCh <- ev:
+		default:
 		}
 		if oldOnStatusProgress != nil {
 			oldOnStatusProgress(ev)
@@ -146,52 +191,27 @@ func gatherVersionsWithUI(
 	}
 	defer func() { mgr.OnStatusProgress = oldOnStatusProgress }()
 
+	sp := spinner.New()
+	sp.Spinner = spinner.Dot
+	model := gatheringModel{spin: sp, progCh: progCh, started: time.Now()}
+	prog := tea.NewProgram(model, tea.WithOutput(cmd.ErrOrStderr()))
+
 	go func() {
-		mu.Lock()
-		totalCnt = len(pkgs)
-		mu.Unlock()
 		results := mgr.Status(cmd.Context(), pkgs)
-		mu.Lock()
-		doneCnt = 0
 		installedPkgs := make([]envkit.Package, 0, len(results))
-		mu.Unlock()
 		for _, r := range results {
 			if r.Installed {
 				installedPkgs = append(installedPkgs, r.Package)
 			}
 		}
-		mu.Lock()
-		totalCnt = len(installedPkgs)
-		mu.Unlock()
 		versions := mgr.InstalledVersions(cmd.Context(), installedPkgs)
+		close(progCh)
 		done <- result{results, versions, cmd.Context().Err()}
 	}()
 
-	// Show spinner on stderr while waiting (no Tea, avoid deadlock).
-	chars := "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-	tick := time.NewTicker(80 * time.Millisecond)
-	defer tick.Stop()
-	idx := 0
-	for {
-		select {
-		case res := <-done:
-			fmt.Fprintf(cmd.ErrOrStderr(), "\r                                     \r") // Clear line
-			return res.results, res.versions, res.err
-		case <-tick.C:
-			mu.Lock()
-			c := doneCnt
-			t := totalCnt
-			mu.Unlock()
-			fmt.Fprintf(
-				cmd.ErrOrStderr(),
-				"\r  %c Gathering versions... %d/%d",
-				chars[idx%len(chars)],
-				c,
-				t,
-			)
-			idx++
-		}
-	}
+	_, _ = prog.Run()
+	res := <-done
+	return res.results, res.versions, res.err
 }
 
 // renderList builds and renders the list output given status results and versions.
@@ -288,50 +308,4 @@ func writeTable(w io.Writer, rows []listRow, mgr *envkit.Manager) error {
 		provs,
 		4,
 	)
-}
-
-// colorizeText wraps text in the ANSI SGR foreground color assigned to
-// provider by [providerColor].
-//
-// Parameters:
-//   - provider: provider name used to select the color.
-//   - text: line content to wrap in ANSI color escapes.
-func colorizeText(provider, text string) string {
-	code := providerColor(provider)
-	return fmt.Sprintf("\x1b[%sm%s\x1b[0m", code, text)
-}
-
-// providerColor maps a provider name to an ANSI SGR foreground color code so
-// rows from each package manager stand out visually in `packages list`.
-//
-// Parameters:
-//   - provider: provider name from [envkit.Package.Provider].
-func providerColor(provider string) string {
-	switch provider {
-	case "asdf":
-		return "92" // bright green
-	case "brew":
-		return "33" // yellow
-	case "go":
-		return "34" // blue
-	case "npm":
-		return "96" // bright cyan
-	case "pnpm":
-		return "93" // bright yellow
-	case "curl":
-		return "94" // bright blue
-	case "github":
-		return "95" // bright magenta
-	case "git":
-		return "38;5;43" // teal (256-color); red is reserved for errors
-	case "helm":
-		return "36" // cyan
-	case "macports":
-		return "38;5;141" // lavender (256-color); red is reserved for errors
-	case "uvx":
-		return "35" // magenta
-	case "pip":
-		return "32" // green
-	}
-	return "37" // white
 }

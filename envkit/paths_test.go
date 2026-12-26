@@ -38,20 +38,8 @@ func TestResolvePackagesFilePrecedence(t *testing.T) {
 		touchFile(t, f)
 	}
 
-	// 1. --file wins over everything.
+	// 1. --config (directory) wins over ENVKIT_PATH and default search.
 	got := ResolvePackagesFile(PathOptions{
-		FileFlag:   explicitFile,
-		ConfigFlag: cfgDir,
-		EnvPath:    envDir,
-		CWD:        sub,
-		HomeDir:    home,
-	})
-	if got != explicitFile {
-		t.Fatalf("--file precedence = %q, want %q", got, explicitFile)
-	}
-
-	// 2. --config (directory) wins over ENVKIT_PATH and default search.
-	got = ResolvePackagesFile(PathOptions{
 		ConfigFlag: cfgDir,
 		EnvPath:    envDir,
 		CWD:        sub,
@@ -61,7 +49,7 @@ func TestResolvePackagesFilePrecedence(t *testing.T) {
 		t.Fatalf("--config dir precedence = %q, want %q", got, cfgFile)
 	}
 
-	// 2b. --config pointing directly at a YAML file uses that file.
+	// 1b. --config pointing directly at a YAML file uses that file.
 	got = ResolvePackagesFile(PathOptions{
 		ConfigFlag: explicitFile,
 		EnvPath:    envDir,
@@ -72,7 +60,7 @@ func TestResolvePackagesFilePrecedence(t *testing.T) {
 		t.Fatalf("--config file precedence = %q, want %q", got, explicitFile)
 	}
 
-	// 3. ENVKIT_PATH wins over default search (and expands ~).
+	// 2. ENVKIT_PATH wins over default search (and expands ~).
 	tildeEnv := filepath.Join(home, "dotfiles", "envkit")
 	tildeEnvFile := filepath.Join(tildeEnv, "packages.yaml")
 	touchFile(t, tildeEnvFile)
@@ -134,7 +122,11 @@ func TestResolvePackagesFileRecursiveUpwardAndFallbacks(t *testing.T) {
 	if got := ResolvePackagesFile(PathOptions{CWD: sub, HomeDir: home}); got != projDotFile {
 		t.Fatalf("recursive upward .envkit = %q, want %q", got, projDotFile)
 	}
-	if got := ResolveConfigDir(PathOptions{CWD: sub, HomeDir: home}); got != filepath.Dir(projDotFile) {
+	if got := ResolveConfigDir(
+		PathOptions{CWD: sub, HomeDir: home},
+	); got != filepath.Dir(
+		projDotFile,
+	) {
 		t.Fatalf("ResolveConfigDir upward = %q, want %q", got, filepath.Dir(projDotFile))
 	}
 
@@ -179,14 +171,16 @@ func TestPackagesFileCandidates(t *testing.T) {
 	if selected != 1 {
 		t.Fatalf("want exactly 1 selected candidate, got %d", selected)
 	}
-	if cands[0].Source != "--file" || cands[0].Path != "" {
-		t.Fatalf("unset --file must be listed with an empty path: %+v", cands[0])
+	if cands[0].Source != "--config" || cands[0].Path != "" {
+		t.Fatalf("unset --config must be listed with an empty path: %+v", cands[0])
 	}
 
-	// An explicit --file wins even when the file does not exist.
+	// An explicit --config wins even when the file does not exist.
 	missing := filepath.Join(root, "nope.yaml")
-	resolved, cands = PackagesFileCandidates(PathOptions{FileFlag: missing, CWD: cwd, HomeDir: home})
+	resolved, cands = PackagesFileCandidates(
+		PathOptions{ConfigFlag: missing, CWD: cwd, HomeDir: home},
+	)
 	if resolved != missing || !cands[0].Selected || cands[0].Found {
-		t.Fatalf("--file candidate = %+v (resolved %q)", cands[0], resolved)
+		t.Fatalf("--config candidate = %+v (resolved %q)", cands[0], resolved)
 	}
 }

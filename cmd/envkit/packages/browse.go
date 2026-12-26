@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -830,27 +829,6 @@ func (m browseModel) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// browseProviderStyle returns the lipgloss style matching the provider color
-// used by `packages list`. providerColor yields ANSI SGR parameters: basic
-// codes (30-37 and 90-97), which map to lipgloss ANSI color indexes 0-7 and
-// 8-15, or "38;5;N" for 256-color index N.
-func browseProviderStyle(provider string) lipgloss.Style {
-	sgr := providerColor(provider)
-	idx := 7
-	if n, ok := strings.CutPrefix(sgr, "38;5;"); ok {
-		if v, err := strconv.Atoi(n); err == nil {
-			idx = v
-		}
-	} else if code, err := strconv.Atoi(sgr); err == nil {
-		switch {
-		case code >= 30 && code <= 37:
-			idx = code - 30
-		case code >= 90 && code <= 97:
-			idx = code - 90 + 8
-		}
-	}
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(strconv.Itoa(idx)))
-}
 
 // statusLine renders the single line under the list: the running action, the
 // last result, and live refresh progress.

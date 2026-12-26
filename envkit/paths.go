@@ -24,8 +24,6 @@ const (
 // [ResolvePackagesFile]. Use [DefaultPathOptions] to also populate EnvPath and
 // XDGConfigHome from os.Getenv.
 type PathOptions struct {
-	// FileFlag is an explicit `--file` / `-f` packages file path.
-	FileFlag string
 	// ConfigFlag is an explicit `--config` / `-c` base config directory (or
 	// direct YAML file path).
 	ConfigFlag string
@@ -45,12 +43,11 @@ type PathOptions struct {
 
 // DefaultPathOptions builds a [PathOptions] populated from the current process
 // environment (ENVKIT_PATH, XDG_CONFIG_HOME, os.Getwd, and os.UserHomeDir)
-// combined with any CLI `--file` and `--config` flag values.
-func DefaultPathOptions(fileFlag, configFlag string) PathOptions {
+// combined with any CLI `--config` flag value.
+func DefaultPathOptions(configFlag string) PathOptions {
 	cwd, _ := os.Getwd()
 	home, _ := os.UserHomeDir()
 	return PathOptions{
-		FileFlag:      fileFlag,
 		ConfigFlag:    configFlag,
 		EnvPath:       os.Getenv(EnvPathVar),
 		CWD:           cwd,
@@ -60,13 +57,14 @@ func DefaultPathOptions(fileFlag, configFlag string) PathOptions {
 }
 
 // SearchDirs returns the ordered, deduplicated list of default config
-// directories searched when neither `--file`, `--config`, nor `ENVKIT_PATH` is
-// explicitly provided:
+// directories searched when neither `--config` nor `ENVKIT_PATH` is explicitly
+// provided:
 //
-//  1. `<dir>/.envkit` walking recursively up from CWD to the filesystem root
-//     (covering `./.envkit`, `../.envkit`, ..., and `~/.envkit` when inside $HOME).
-//  2. `~/.envkit` (when not already visited during the upward walk).
-//  3. `$XDG_CONFIG_HOME/envkit` (when XDG_CONFIG_HOME is set) and
+//  1. `./.envkit` in the current working directory (highest priority).
+//  2. `<dir>/.envkit` walking recursively up from parent of CWD to the filesystem root
+//     (covering `../.envkit`, `../../.envkit`, ..., and `~/.envkit` when inside $HOME).
+//  3. `~/.envkit` (when not already visited during the upward walk).
+//  4. `$XDG_CONFIG_HOME/envkit` (when XDG_CONFIG_HOME is set) and
 //     `~/.config/envkit`.
 func SearchDirs(opts PathOptions) []string {
 	opts = fillPathDefaults(opts)
@@ -84,25 +82,30 @@ func SearchDirs(opts PathOptions) []string {
 		}
 	}
 
-	// 1. Recursively walk up from CWD looking for `.envkit`.
+	// 1. `./.envkit` in CWD (first priority)
 	if opts.CWD != "" {
-		dir := filepath.Clean(opts.CWD)
+		add(filepath.Join(opts.CWD, ".envkit"))
+	}
+
+	// 2. Recursively walk up from parent of CWD looking for `.envkit`.
+	if opts.CWD != "" {
+		dir := filepath.Dir(filepath.Clean(opts.CWD))
 		for {
-			add(filepath.Join(dir, ".envkit"))
 			parent := filepath.Dir(dir)
 			if parent == dir {
 				break
 			}
+			add(filepath.Join(dir, ".envkit"))
 			dir = parent
 		}
 	}
 
-	// 2. ~/.envkit
+	// 3. ~/.envkit
 	if opts.HomeDir != "" {
 		add(filepath.Join(opts.HomeDir, ".envkit"))
 	}
 
-	// 3. $XDG_CONFIG_HOME/envkit and ~/.config/envkit
+	// 4. $XDG_CONFIG_HOME/envkit and ~/.config/envkit
 	if opts.XDGConfigHome != "" {
 		add(filepath.Join(expandTilde(opts.XDGConfigHome, opts.HomeDir), "envkit"))
 	}
@@ -116,22 +119,18 @@ func SearchDirs(opts PathOptions) []string {
 // ResolvePackagesFile determines the packages YAML file path according to the
 // following precedence:
 //
-//  1. Explicit `--file` / `-f` (`opts.FileFlag`).
-//  2. Explicit `--config` / `-c` (`opts.ConfigFlag`): directory -> `<dir>/packages.yaml`,
+//  1. Explicit `--config` / `-c` (`opts.ConfigFlag`): directory -> `<dir>/packages.yaml`,
 //     or direct file path if it is an existing file or ends in `.yaml`/`.yml`.
-//  3. `ENVKIT_PATH` (`opts.EnvPath`): same directory-or-file rule.
-//  4. Default search via [SearchDirs] (recursive upward `.envkit/` from CWD,
+//  2. `ENVKIT_PATH` (`opts.EnvPath`): same directory-or-file rule.
+//  3. Default search via [SearchDirs] (recursive upward `.envkit/` from CWD,
 //     `~/.envkit/`, `~/.config/envkit/`), picking the first directory
 //     containing `packages.yaml`.
-//  5. `./packages.yaml` in CWD if present (backwards-compatible repo root fallback).
-//  6. First existing directory in [SearchDirs] + `/packages.yaml`, or
+//  4. `./packages.yaml` in CWD if present (backwards-compatible repo root fallback).
+//  5. First existing directory in [SearchDirs] + `/packages.yaml`, or
 //     `"packages.yaml"` if none exist.
 func ResolvePackagesFile(opts PathOptions) string {
 	opts = fillPathDefaults(opts)
 
-	if opts.FileFlag != "" {
-		return expandTilde(opts.FileFlag, opts.HomeDir)
-	}
 	if opts.ConfigFlag != "" {
 		return resolveConfigTarget(expandTilde(opts.ConfigFlag, opts.HomeDir), DefaultPackagesFile)
 	}
@@ -168,9 +167,6 @@ func ResolvePackagesFile(opts PathOptions) string {
 func ResolveConfigDir(opts PathOptions) string {
 	opts = fillPathDefaults(opts)
 
-	if opts.FileFlag != "" {
-		return filepath.Dir(expandTilde(opts.FileFlag, opts.HomeDir))
-	}
 	if opts.ConfigFlag != "" {
 		return resolveConfigDirTarget(expandTilde(opts.ConfigFlag, opts.HomeDir))
 	}
@@ -262,9 +258,8 @@ func isDir(p string) bool {
 // PathCandidate describes one location considered while resolving the packages
 // file, in the order [ResolvePackagesFile] consults them.
 type PathCandidate struct {
-	// Source names where the candidate comes from: "--file", "--config",
-	// [EnvPathVar], "search" (a [SearchDirs] entry), or "cwd"
-	// (`./packages.yaml`).
+	// Source names where the candidate comes from: "--config", [EnvPathVar],
+	// "search" (a [SearchDirs] entry), or "cwd" (`./packages.yaml`).
 	Source string
 	// Path is the packages file path for this candidate. It is empty when the
 	// flag or environment variable is not set.
@@ -289,17 +284,13 @@ func PackagesFileCandidates(opts PathOptions) (string, []PathCandidate) {
 		out = append(out, PathCandidate{Source: source, Path: path, Found: path != "" && isRegularFile(path)})
 	}
 
-	file, config, env := "", "", ""
-	if opts.FileFlag != "" {
-		file = expandTilde(opts.FileFlag, opts.HomeDir)
-	}
+	config, env := "", ""
 	if opts.ConfigFlag != "" {
 		config = resolveConfigTarget(expandTilde(opts.ConfigFlag, opts.HomeDir), DefaultPackagesFile)
 	}
 	if opts.EnvPath != "" {
 		env = resolveConfigTarget(expandTilde(opts.EnvPath, opts.HomeDir), DefaultPackagesFile)
 	}
-	add("--file", file)
 	add("--config", config)
 	add(EnvPathVar, env)
 	for _, dir := range SearchDirs(opts) {
