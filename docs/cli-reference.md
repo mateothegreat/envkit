@@ -31,6 +31,8 @@ envkit packages add goku \
 | `--dry-run` | `-n`  | `bool`   | `false`          | Log mutating commands without executing them; read-only status/version queries still run                   |
 | `--workers` | `-w`  | `int`    | `10`             | Concurrency limit for status checks and non-serial provider installs (`<= 0` uses `10`)                    |
 
+`envkit --version` (or `envkit -v`) prints the build version, for example `envkit v0.3.0`. Release builds set it with `-ldflags "-X main.version=<version>"` (`make install-cli` does this from `git describe`); other builds report the module version recorded by the Go toolchain, or `dev` under `go run`.
+
 #### Config File Discovery
 
 When `--file` is not set, `envkit` resolves the base config directory and `packages.yaml` in this order:
@@ -44,20 +46,20 @@ When `--file` is not set, `envkit` resolves the base config directory and `packa
 
 ### Subcommands (`envkit packages`)
 
-| Subcommand  | Alias | Usage                                    | Purpose                                                                                         |
-| ----------- | ----- | ---------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `add`       | —     | `envkit packages add <name>`             | Validate and insert (or with `--force`, overwrite) a package in the manifest                    |
-| `edit`      | —     | `envkit packages edit [name]`            | Interactively edit an existing package entry in `packages.yaml` via Bubbletea                   |
-| `remove`    | `rm`  | `envkit packages remove <name>`          | Remove a package entry from the manifest without uninstalling the binary                        |
-| `list`      | —     | `envkit packages list [package...]`      | Check installation status and print packages as a table, JSON, or YAML                          |
-| `search`    | —     | `envkit packages search [query...]`      | Search packages, print every `packages.yaml` field, check `PATH`, and detect installed versions |
-| `status`    | —     | `envkit packages status [package...]`    | Print compact 3-column status (`name`, `provider`, `status`)                                    |
-| `install`   | —     | `envkit packages install [package...]`   | Install missing packages (plus transitive dependencies)                                         |
-| `upgrade`   | —     | `envkit packages upgrade [package...]`   | Upgrade selected packages (or filtered/all packages)                                            |
-| `uninstall` | —     | `envkit packages uninstall [package...]` | Uninstall packages (interactive multi-select picker when bare; `--all` or filters for batch)    |
-| `doctor`    | —     | `envkit packages doctor`                 | Validate manifest, check provider CLIs, `install_path`, missing binaries, and untrusted taps    |
-| `import`    | —     | `envkit packages import --provider ...`  | Discover locally installed `brew`, `uvx`, or `asdf` tools missing from `packages.yaml`          |
-| `browse`    | —     | `envkit packages browse`                 | Full-screen interactive Bubbletea TUI dashboard with fuzzy filter and single-key actions        |
+| Subcommand  | Alias | Usage                                     | Purpose                                                                                                                          |
+| ----------- | ----- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `add`       | —     | `envkit packages add <name>`              | Validate and insert (or with `--force`, overwrite) a package in the manifest                                                     |
+| `edit`      | —     | `envkit packages edit [name]`             | Interactively edit an existing package entry in `packages.yaml` via Bubbletea                                                    |
+| `remove`    | `rm`  | `envkit packages remove <name>`           | Remove a package entry from the manifest without uninstalling the binary                                                         |
+| `list`      | —     | `envkit packages list [package...]`       | Check installation status and print packages as a table, JSON, or YAML                                                           |
+| `search`    | —     | `envkit packages search [query...]`       | Search packages, print every `packages.yaml` field, check `PATH`, and detect installed versions                                  |
+| `status`    | —     | `envkit packages status [package...]`     | Print compact 3-column status (`name`, `provider`, `status`)                                                                     |
+| `install`   | —     | `envkit packages install [package...]`    | Install missing packages (plus transitive dependencies)                                                                          |
+| `upgrade`   | —     | `envkit packages upgrade [package...]`    | Upgrade selected packages (or filtered/all packages)                                                                             |
+| `uninstall` | —     | `envkit packages uninstall [package...]`  | Uninstall packages (interactive multi-select picker when bare; `--all` or filters for batch)                                     |
+| `doctor`    | —     | `envkit packages doctor`                  | Validate manifest, check provider CLIs, `install_path`, missing binaries, and untrusted taps                                     |
+| `import`    | —     | `envkit packages import [--provider ...]` | Discover locally installed `brew`, `uvx`, and `asdf` tools missing from `packages.yaml` (all three when `--provider` is omitted) |
+| `browse`    | —     | `envkit packages browse`                  | Full-screen interactive Bubbletea TUI dashboard with fuzzy filter and single-key actions                                         |
 
 ### `packages add` Flags
 
@@ -96,13 +98,12 @@ Running `envkit packages add` with no positional arguments and no flags launches
 | `--command`    | `[]string` | `nil`   | Repeatable post-install command(s) to run (even if already installed) and save onto targeted package(s)    |
 | `--sudo`       | `bool`     | `false` | Run post-install commands (and `curl` installs) with `sudo` and save `sudo: true` onto targeted package(s) |
 
-Running `envkit packages install` with no positional arguments and no flags launches the interactive Bubbletea wizard (picks provider first, then install existing packages or add & install a new package). Pass `--all` (`-a`), `--missing`, `--provider`, or `--tags` for non-interactive batch installs. Multi-package TTY runs display live Bubbletea per-provider spinners and progress bars.
+Running `envkit packages install` with no positional arguments installs every package in `packages.yaml` non-interactively; `--all` (`-a`) states that explicitly. Pass `--missing`, `--provider`, or `--tags` to filter batch installs. Multi-package TTY runs display live Bubbletea per-provider spinners and progress bars.
 
 ### `packages upgrade`, `uninstall`, `list`, `status`, `search`, `doctor`, and `import` Flags
 
 | Subcommand  | Flag         | Short | Type       | Default | Description                                                            |
 | ----------- | ------------ | ----- | ---------- | ------- | ---------------------------------------------------------------------- |
-| `upgrade`   | `--all`      | `-a`  | `bool`     | `false` | Upgrade all matching packages                                          |
 | `upgrade`   | `--provider` | —     | `[]string` | `nil`   | Filter packages by provider(s) (e.g. `--provider brew,uvx`)            |
 | `upgrade`   | `--tags`     | —     | `[]string` | `nil`   | Filter packages by tag(s) (e.g. `--tags k8s,cli`)                      |
 | `uninstall` | `--all`      | `-a`  | `bool`     | `false` | Uninstall all packages in `packages.yaml`                              |
@@ -412,9 +413,9 @@ envkit packages uninstall maclaunch --remove
 
 ## Edge Cases & Gotchas
 
-- **Duplicate entry hint on `packages add`**: Without `--force`, adding an existing package returns `package "<name>" already exists in <file>` followed by `Install it now with envkit packages install <name>`.
-- **Failed `packages add --install`**: When validation or installation fails, `packages.yaml` is left unmodified and stderr prints `<name> was not added to <file>`.
-- **No `-f` shorthand for `--force`**: `-f` is bound globally to `--file`, so force requires the long flag `--force`.
+- **Duplicate entry hint on** `packages add`: Without `--force`, adding an existing package returns `package "<name>" already exists in <file>` followed by `Install it now with envkit packages install <name>`.
+- **Failed** `packages add --install`: When validation or installation fails, `packages.yaml` is left unmodified and stderr prints `<name> was not added to <file>`.
+- **No** `-f` **shorthand for** `--force`: `-f` is bound globally to `--file`, so force requires the long flag `--force`.
 - **TTY color detection**: ANSI colors are enabled only when stdout/stderr is a character device (`os.ModeCharDevice`) and `NO_COLOR` is unset or empty.
 - **No automatic dependency uninstall**: `packages uninstall <name>` removes only `<name>`, never its dependencies, to avoid breaking other packages that share them.
-- **Required target for mutating `packages install` / `uninstall` flags**: Passing `--dependency`, `--command`, or `--sudo` to `packages install` — or `--remove` to `packages uninstall` — without at least one positional package argument fails immediately rather than mutating every package in `packages.yaml`.
+- **Required target for mutating** `packages install` **/** `uninstall` **flags**: Passing `--dependency`, `--command`, or `--sudo` to `packages install` — or `--remove` to `packages uninstall` — without at least one positional package argument fails immediately rather than mutating every package in `packages.yaml`.

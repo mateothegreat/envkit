@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/mateothegreat/envkit/envkit"
 	"github.com/spf13/cobra"
 )
@@ -568,7 +570,7 @@ func TestBrowseCurrentVersionAndSudoPrompt(t *testing.T) {
 	})
 	bm = nm.(browseModel)
 	view := bm.View()
-	if !strings.Contains(view, "provider: brew (1.31.0, pinned: 1.32.0) — installed") {
+	if !strings.Contains(view, "version: 1.31.0 (pinned: 1.32.0)") || !strings.Contains(view, "status: installed") {
 		t.Fatalf("expected installed + pinned version in detail box, got:\n%s", view)
 	}
 
@@ -606,7 +608,429 @@ func TestBrowseCurrentVersionAndSudoPrompt(t *testing.T) {
 	if !anyNeedsSudo([]envkit.Package{cfg.Plugins[0]}) {
 		t.Fatal("expected anyNeedsSudo=true for sudo:true package")
 	}
-	if cmd := bm.triggerPkgAction("install", cfg.Plugins[0]); cmd == nil {
+	if cmd := bm.triggerPkgAction("install", cfg.Plugins[0], false); cmd == nil {
 		t.Fatal("expected sudo ExecProcess tea.Cmd for sudo:true package")
+	}
+}
+
+func TestBrowseLayoutFilterRefreshAndDialog(t *testing.T) {
+	file := writeUXManifest(t)
+	cfg, err := envkit.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Many packages in a short terminal must not push the header off screen.
+	for i := 0; i < 100; i++ {
+		cfg.Plugins = append(cfg.Plugins, envkit.Package{
+			Name: fmt.Sprintf("pkg%03d", i), Provider: "brew", Tags: []string{"bulk"},
+		})
+	}
+	bm := newBrowseModel(nil, &Options{File: file, Workers: 2}, cfg)
+	nm, _ := bm.Update(tea.WindowSizeMsg{Width: 90, Height: 20})
+	bm = nm.(browseModel)
+	key := func(r rune) {
+		t.Helper()
+		nm, _ := bm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		bm = nm.(browseModel)
+	}
+	assertFits := func(view string) {
+		t.Helper()
+		lines := strings.Split(view, "\n")
+		if len(lines) > 20 {
+			t.Fatalf("view has %d lines, terminal has 20:\n%s", len(lines), view)
+		}
+		for _, line := range lines {
+			if w := lipgloss.Width(line); w > 90 {
+				t.Fatalf("line is %d cells wide, terminal has 90: %q", w, line)
+			}
+		}
+	}
+	assertFits(bm.View())
+
+	// A single "/" opens the search input, and typed text filters at once.
+	key('/')
+	view := bm.View()
+	assertFits(view)
+	if !bm.filtering || !strings.Contains(strings.Split(view, "\n")[1], "Filter: >") {
+		t.Fatalf("expected search input on line 2 after one '/', got:\n%s", view)
+	}
+	key('s')
+	if got := bm.filterInput.Value(); got != "s" {
+		t.Fatalf("expected filter value %q, got %q", "s", got)
+	}
+	if !strings.Contains(strings.Split(bm.View(), "\n")[1], "> s") {
+		t.Fatalf("expected typed filter text on line 2, got:\n%s", bm.View())
+	}
+	nm, _ = bm.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	bm = nm.(browseModel)
+	nm, _ = bm.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	bm = nm.(browseModel)
+	if bm.filtering || bm.filterInput.Value() != "" {
+		t.Fatalf("expected esc to close and clear the filter")
+	}
+
+	// Refresh progress shows "<current>/<total> <package>" and ends cleanly.
+	bm.statusGen = 7
+	bm.loading = true
+	nm, _ = bm.Update(browseStatusItemMsg{
+		gen: 7, res: envkit.StatusResult{Package: cfg.Plugins[1], Installed: true}, done: 12, total: 103,
+	})
+	bm = nm.(browseModel)
+	if view := bm.View(); !strings.Contains(view, "12/103 helm") {
+		t.Fatalf("expected live refresh progress, got:\n%s", view)
+	}
+	if !bm.statuses["helm"].Installed {
+		t.Fatal("expected streamed status to apply immediately")
+	}
+	// Messages from a superseded refresh are ignored.
+	nm, _ = bm.Update(browseStatusLoadedMsg{gen: 6, statuses: map[string]envkit.StatusResult{}})
+	bm = nm.(browseModel)
+	if !bm.loading {
+		t.Fatal("stale refresh result must not end the current refresh")
+	}
+	nm, _ = bm.Update(browseStatusLoadedMsg{gen: 7, statuses: map[string]envkit.StatusResult{
+		"helm": {Package: cfg.Plugins[1], Installed: true},
+	}})
+	bm = nm.(browseModel)
+	if bm.loading || strings.Contains(bm.View(), "12/103") {
+		t.Fatalf("expected progress to clear when refresh completes, got:\n%s", bm.View())
+	}
+
+	// Upgrading shows "upgrading <name>..." until the result arrives.
+	bm.cursor = 1 // helm, installed
+	key('u')
+	if view := bm.View(); !bm.busy || !strings.Contains(view, "upgrading helm...") {
+		t.Fatalf("expected upgrading notice while busy, got:\n%s", view)
+	}
+	bm.busy = false
+	bm.applyActionResult(browseActionDoneMsg{action: "upgrade", pkg: "helm", outcome: "upgraded"})
+	if view := bm.View(); !strings.Contains(view, "upgrade helm succeeded") {
+		t.Fatalf("expected success notice, got:\n%s", view)
+	}
+	// Upgrading a package that is not installed does not claim success.
+	bm.statuses["kubectl"] = envkit.StatusResult{Package: cfg.Plugins[0]}
+	bm.cursor = 0
+	key('u')
+	if bm.busy || !strings.Contains(bm.notice, "not installed") {
+		t.Fatalf("expected not-installed notice, got busy=%v notice=%q", bm.busy, bm.notice)
+	}
+
+	// "a" opens the add wizard as a dialog over the list; Esc closes it.
+	key('a')
+	view = bm.View()
+	assertFits(view)
+	nm, _ = bm.Update(tea.WindowSizeMsg{Width: 90, Height: 32})
+	bm = nm.(browseModel)
+	view = bm.View()
+	if bm.wizard == nil || !strings.Contains(view, "Select a provider:") ||
+		!strings.Contains(view, "envkit packages browse") {
+		t.Fatalf("expected add wizard dialog over browse view, got:\n%s", view)
+	}
+	nm, cmd := bm.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	bm = nm.(browseModel)
+	if bm.wizard != nil || cmd != nil {
+		t.Fatalf("expected Esc to close the dialog without quitting browse")
+	}
+	if !strings.Contains(browseHelpText, "a: add") || !strings.Contains(browseHelpText, "i: install") {
+		t.Fatalf("expected help to list add and install keys")
+	}
+}
+
+func TestEditAutofillsMissingDocsAndDescription(t *testing.T) {
+	orig := metadataFetcher
+	t.Cleanup(func() { metadataFetcher = orig })
+	var gotProv, gotKey string
+	metadataFetcher = func(_ context.Context, provider, key, _ string) (packageMetadata, error) {
+		gotProv, gotKey = provider, key
+		return packageMetadata{Description: "Fetched desc", Docs: "https://fetched.example", Source: "brew"}, nil
+	}
+	cfg := &envkit.Config{}
+
+	// Both empty: both are filled.
+	em := newEditModel(cfg, envkit.Package{Name: "jq", Provider: "brew"})
+	cmd := em.fetchMissingMetadataCmd()
+	if cmd == nil {
+		t.Fatal("expected a metadata fetch when docs and description are empty")
+	}
+	nm, _ := em.Update(cmd())
+	em = nm.(editModel)
+	p := em.wiz.res.Package
+	if gotProv != "brew" || gotKey != "jq" || p.Description != "Fetched desc" || p.Docs != "https://fetched.example" {
+		t.Fatalf("expected autofill from brew/jq, got prov=%q key=%q pkg=%+v", gotProv, gotKey, p)
+	}
+	if !strings.Contains(em.View(), "auto-filled description and docs from brew") {
+		t.Fatalf("expected autofill note in view, got:\n%s", em.View())
+	}
+
+	// An existing value is kept; only the empty field is filled.
+	em = newEditModel(cfg, envkit.Package{Name: "jq", Provider: "brew", Description: "Mine"})
+	nm, _ = em.Update(em.fetchMissingMetadataCmd()())
+	p = nm.(editModel).wiz.res.Package
+	if p.Description != "Mine" || p.Docs != "https://fetched.example" {
+		t.Fatalf("expected existing description kept and docs filled, got %+v", p)
+	}
+
+	// Nothing missing, or no metadata source: no fetch.
+	full := envkit.Package{Name: "jq", Provider: "brew", Description: "d", Docs: "https://x"}
+	if newEditModel(cfg, full).fetchMissingMetadataCmd() != nil {
+		t.Fatal("expected no fetch when both values are set")
+	}
+	if newEditModel(cfg, envkit.Package{Name: "tool", Provider: "curl"}).fetchMissingMetadataCmd() != nil {
+		t.Fatal("expected no fetch when the package has no lookup identifier")
+	}
+}
+
+func TestMetadataLookupKeyAndGitHubRepo(t *testing.T) {
+	keys := []struct {
+		pkg  envkit.Package
+		want string
+	}{
+		{envkit.Package{Name: "jq", Provider: "brew"}, "jq"},
+		{envkit.Package{Name: "ts", Provider: "npm", Package: "typescript"}, "typescript"},
+		{envkit.Package{Name: "ruff", Provider: "uvx", Package: "ruff"}, "ruff"},
+		{envkit.Package{Name: "x", Provider: "pip", URL: "git+https://github.com/o/r"}, "git+https://github.com/o/r"},
+		{envkit.Package{Name: "air", Provider: "go", URL: "github.com/air-verse/air"}, "github.com/air-verse/air"},
+		{envkit.Package{Name: "htop", Provider: "macports"}, "htop"},
+		{envkit.Package{Name: "tool", Provider: "curl"}, ""},
+	}
+	for _, tc := range keys {
+		if got, _ := metadataLookupKey(tc.pkg); got != tc.want {
+			t.Errorf("metadataLookupKey(%s %s) = %q, want %q", tc.pkg.Provider, tc.pkg.Name, got, tc.want)
+		}
+	}
+	repos := map[string]string{
+		"https://github.com/o/r":                              "o/r",
+		"git@github.com:o/r.git":                              "o/r",
+		"git+https://github.com/o/r@v1.2.0":                   "o/r",
+		"github.com/o/r/cmd/tool":                             "o/r",
+		"https://raw.githubusercontent.com/o/r/main/i.sh":     "o/r",
+		"https://github.com/o/r/releases/download/v1/tool.gz": "o/r",
+		"https://www.github.com/o/r":                          "o/r",
+		"https://notgithub.com/o/r":                           "",
+		"https://example.com/install.sh":                      "",
+		"golang.org/x/tools/gopls":                            "",
+		"ruff":                                                "",
+	}
+	for raw, want := range repos {
+		if got := gitHubRepoFromURL(raw); got != want {
+			t.Errorf("gitHubRepoFromURL(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestImportScansAllProvidersByDefault(t *testing.T) {
+	existing := []envkit.Package{{Name: "jq", Provider: "brew"}}
+	runner := stubRunner{
+		outputs: map[string]string{
+			"brew leaves":         "jq\nripgrep\n",
+			"brew list --cask -1": "ghostty\n",
+			"asdf plugin list":    "nodejs\nripgrep\n",
+		},
+		errs: map[string]error{"uv tool list": errors.New("uv not found")},
+	}
+	found, skipped := discoverAllImportCandidates(context.Background(), runner, existing)
+	var got []string
+	for _, p := range found {
+		got = append(got, p.Label()+":"+p.Provider)
+	}
+	// jq is already in the manifest; ripgrep is offered once (brew scans first).
+	want := "ghostty:brew nodejs:asdf ripgrep:brew"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("candidates = %q, want %q", strings.Join(got, " "), want)
+	}
+	if len(skipped) != 1 || !strings.Contains(skipped[0].Error(), "uvx") {
+		t.Fatalf("expected only uvx skipped, got %v", skipped)
+	}
+	view := newImportPickerModel("all", found).View()
+	if !strings.Contains(view, "brew") || !strings.Contains(view, "asdf") {
+		t.Fatalf("expected provider shown per row, got:\n%s", view)
+	}
+}
+
+func TestFitFlexColumnTruncatesOnlyDescription(t *testing.T) {
+	headers := []string{"NAME", "DESCRIPTION", "STATUS"}
+	rows := [][]string{
+		{"terraform-graph-beautifier", strings.Repeat("long description ", 10), "installed"},
+		{"jq", "short", "installed"},
+	}
+	got := fitFlexColumn(headers, rows, 1, 70)
+	if got[0][0] != "terraform-graph-beautifier" || got[0][2] != "installed" || got[1][1] != "short" {
+		t.Fatalf("only long description cells may change, got %q", got)
+	}
+	// 70 columns minus name (26+3), status (9+3), description frame (3), closing border (1).
+	if w := lipgloss.Width(got[0][1]); w != 25 || !strings.HasSuffix(got[0][1], "…") {
+		t.Fatalf("description width = %d (%q), want 25 ending in ellipsis", w, got[0][1])
+	}
+	if rows[0][1] == got[0][1] {
+		t.Fatal("input rows must not be modified")
+	}
+}
+
+func TestImportAutofillsDescriptionDocsAndAsdfURL(t *testing.T) {
+	orig := metadataFetcher
+	t.Cleanup(func() { metadataFetcher = orig })
+	metadataFetcher = func(_ context.Context, provider, key, _ string) (packageMetadata, error) {
+		if key == "broken" {
+			return packageMetadata{}, errors.New("lookup failed")
+		}
+		return packageMetadata{Description: "desc of " + key, Docs: "https://docs.example/" + key}, nil
+	}
+	in := []envkit.Package{
+		{Name: "ripgrep", Provider: "brew"},
+		{Name: "broken", Provider: "brew"},
+		{Name: "nodejs", Provider: "asdf", URL: "https://github.com/asdf-vm/asdf-nodejs.git"},
+	}
+	got := enrichImportedPackages(context.Background(), in, 2)
+	if got[0].Description != "desc of ripgrep" || got[0].Docs != "https://docs.example/ripgrep" {
+		t.Fatalf("expected ripgrep enriched, got %+v", got[0])
+	}
+	if got[1].Description != "" || got[1].Docs != "" {
+		t.Fatalf("failed lookup must leave package unchanged, got %+v", got[1])
+	}
+	if got[2].Description != "" || got[2].Docs != "" {
+		t.Fatalf("asdf must not get plugin-repo text, got %+v", got[2])
+	}
+	if in[0].Description != "" {
+		t.Fatal("input slice must not be modified")
+	}
+
+	// asdf discovery records the plugin repository as url.
+	runner := stubRunner{outputs: map[string]string{
+		"asdf plugin list --urls": "nodejs   https://github.com/asdf-vm/asdf-nodejs.git\nlocal\n",
+	}}
+	found, err := discoverImportCandidates(context.Background(), runner, "asdf", nil)
+	if err != nil || len(found) != 2 {
+		t.Fatalf("expected 2 asdf candidates, got %v err=%v", found, err)
+	}
+	if found[0].Label() != "local" || found[0].URL != "" ||
+		found[1].URL != "https://github.com/asdf-vm/asdf-nodejs.git" {
+		t.Fatalf("unexpected asdf candidates: %+v", found)
+	}
+}
+
+func TestNpmRepositoryURL(t *testing.T) {
+	cases := []struct {
+		in   any
+		want string
+	}{
+		{map[string]any{"type": "git", "url": "git+https://github.com/o/r.git"}, "o/r"},
+		{"github:o/r", "o/r"},
+		{"o/r", "o/r"},
+		{"https://gitlab.com/o/r", ""},
+		{nil, ""},
+	}
+	for _, tc := range cases {
+		if got := gitHubRepoFromURL(npmRepositoryURL(tc.in)); got != tc.want {
+			t.Errorf("repository %v -> %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestProviderColorsAreNeverRed(t *testing.T) {
+	// Red is reserved for errors and "not installed" markers.
+	red := map[string]bool{"31": true, "91": true, "38;5;1": true, "38;5;9": true, "38;5;196": true}
+	names := []string{"unknown"}
+	for _, opt := range wizardProviders {
+		names = append(names, opt.name)
+	}
+	for _, name := range names {
+		if code := providerColor(name); red[code] {
+			t.Errorf("provider %s uses red color code %s", name, code)
+		}
+	}
+}
+
+func TestBrowseUpgradeNoticesShowVersions(t *testing.T) {
+	file := writeUXManifest(t)
+	cfg, err := envkit.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bm := newBrowseModel(nil, &Options{File: file, Workers: 2}, cfg)
+	helm := cfg.Plugins[1]
+	bm.statuses["helm"] = envkit.StatusResult{Package: helm, Installed: true}
+	bm.versions["helm"] = "3.16.4"
+	bm.cursor = 1
+
+	nm, _ := bm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'u'}})
+	bm = nm.(browseModel)
+	if !strings.Contains(bm.busyMsg, "upgrading helm (current 3.16.4)") {
+		t.Fatalf("expected current version while upgrading, got %q", bm.busyMsg)
+	}
+
+	bm.applyActionResult(browseActionDoneMsg{
+		action: "upgrade", pkg: "helm", pkgObj: helm,
+		outcome: envkit.StatusAlreadyLatest, fromVer: "3.16.4", toVer: "3.16.4",
+	})
+	if bm.notice != "helm is already at the latest version (3.16.4)" || bm.noticeIsErr {
+		t.Fatalf("unexpected already-latest notice %q", bm.notice)
+	}
+
+	bm.applyActionResult(browseActionDoneMsg{
+		action: "upgrade", pkg: "helm", pkgObj: helm,
+		outcome: "upgraded", fromVer: "3.16.4", toVer: "3.17.0",
+	})
+	if bm.notice != "upgrade helm succeeded: 3.16.4 → 3.17.0" {
+		t.Fatalf("unexpected upgraded notice %q", bm.notice)
+	}
+
+	// Version unknown: plain success, no invented versions.
+	bm.applyActionResult(browseActionDoneMsg{action: "upgrade", pkg: "helm", pkgObj: helm, outcome: "upgraded"})
+	if bm.notice != "upgrade helm succeeded" {
+		t.Fatalf("unexpected plain notice %q", bm.notice)
+	}
+}
+
+func TestCtrlCCancelsRunningActions(t *testing.T) {
+	ctrlC := tea.KeyMsg{Type: tea.KeyCtrlC}
+
+	// Batch progress view: first Ctrl+C cancels, second force quits.
+	cancelled := false
+	pm := newBatchProgressModel("upgrade", []envkit.Package{{Name: "a", Provider: "brew"}, {Name: "b", Provider: "brew"}})
+	pm.cancel = func() { cancelled = true }
+	nm, cmd := pm.Update(ctrlC)
+	pm = nm.(batchProgressModel)
+	if !cancelled || !pm.cancelling || cmd != nil {
+		t.Fatalf("first Ctrl+C must cancel and keep waiting: cancelled=%v cancelling=%v", cancelled, pm.cancelling)
+	}
+	if !strings.Contains(pm.View(), "interrupting") {
+		t.Fatalf("expected interrupting note, got:\n%s", pm.View())
+	}
+	if _, cmd = pm.Update(ctrlC); cmd == nil {
+		t.Fatal("second Ctrl+C must quit")
+	}
+
+	// Browse: Ctrl+C during an action cancels it and keeps the manifest.
+	file := writeUXManifest(t)
+	cfg, err := envkit.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bm := newBrowseModel(nil, &Options{File: file, Workers: 2}, cfg)
+	bm.statuses["helm"] = envkit.StatusResult{Package: cfg.Plugins[1], Installed: true}
+	bm.cursor = 1
+	m2, _ := bm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m2, _ = m2.(browseModel).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	bm = m2.(browseModel)
+	if !bm.busy || bm.actionCancel == nil {
+		t.Fatal("expected uninstall to be running")
+	}
+	m2, cmd = bm.Update(ctrlC)
+	bm = m2.(browseModel)
+	if !bm.cancelling || cmd != nil || !strings.Contains(bm.busyMsg, "cancelling") {
+		t.Fatalf("first Ctrl+C must cancel, not quit: cancelling=%v busyMsg=%q", bm.cancelling, bm.busyMsg)
+	}
+	m2, _ = bm.Update(browseActionDoneMsg{action: "uninstall", pkg: "helm", pkgObj: cfg.Plugins[1], err: context.Canceled})
+	bm = m2.(browseModel)
+	if bm.busy || bm.notice != "uninstall helm cancelled" {
+		t.Fatalf("expected cancelled notice, got busy=%v notice=%q", bm.busy, bm.notice)
+	}
+	after, err := envkit.Load(file)
+	if err != nil || len(after.Plugins) != len(cfg.Plugins) {
+		t.Fatalf("cancelled uninstall must keep the manifest entry (err=%v)", err)
+	}
+	// Idle Ctrl+C quits.
+	if _, cmd = bm.Update(ctrlC); cmd == nil {
+		t.Fatal("idle Ctrl+C must quit")
 	}
 }

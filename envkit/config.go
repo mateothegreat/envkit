@@ -77,6 +77,11 @@ type Package struct {
 	// be executed via `<interpreter> <downloaded-script>` instead of being
 	// saved directly as an executable binary.
 	Interpreter string `yaml:"interpreter,omitempty"`
+	// Args lists arguments passed to the installer script of a `curl` package
+	// that sets Interpreter, as `<interpreter> <script> <args...>`. Use it to
+	// make installers non-interactive (for example "--yes"), because envkit
+	// cannot answer prompts an installer reads from the terminal.
+	Args []string `yaml:"args,omitempty"`
 	// Save, when true on a `git` package, keeps the cloned repository at Target
 	// (or `<InstallPath>/<label>`). When false, `git` clones into a temporary
 	// directory, runs any post-install Commands inside that checkout, and
@@ -220,6 +225,9 @@ func (c *Config) Validate(providers map[string]Provider) error {
 		}
 		if p.Interpreter != "" && p.Provider != "curl" {
 			errs = append(errs, fmt.Errorf("plugins[%d] %q: interpreter is only supported for curl provider", i, label))
+		}
+		if len(p.Args) > 0 && (p.Provider != "curl" || p.Interpreter == "") {
+			errs = append(errs, fmt.Errorf("plugins[%d] %q: args is only supported for curl provider with interpreter", i, label))
 		}
 		if p.Save && p.Provider != "git" {
 			errs = append(errs, fmt.Errorf("plugins[%d] %q: save is only supported for git provider", i, label))

@@ -112,7 +112,7 @@ func (CurlProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Pac
 }
 
 // installWithInterpreter downloads p.URL to a temporary file and executes it
-// via `<interp...> <script>` inside an isolated temporary working directory.
+// via `<interp...> <script> <p.Args...>` inside an isolated temporary working directory.
 // If the script writes `<p.BinName()>` into its working directory, that binary
 // is moved into `<binDir>/<p.BinName()>` with mode 0755 so `--target` and
 // `install_path` are honored without leaving stray files in the caller's cwd.
@@ -152,9 +152,11 @@ func installWithInterpreter(ctx context.Context, m *envkit.Manager, p envkit.Pac
 	var execErr error
 	if p.Sudo {
 		args := append(append([]string(nil), interp...), script)
+		args = append(args, p.Args...)
 		_, execErr = m.ExecInDir(ctx, workDir, "sudo", args...)
 	} else {
 		args := append(append([]string(nil), interp[1:]...), script)
+		args = append(args, p.Args...)
 		_, execErr = m.ExecInDir(ctx, workDir, interp[0], args...)
 	}
 	if execErr != nil {

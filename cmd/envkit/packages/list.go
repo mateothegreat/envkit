@@ -133,10 +133,11 @@ func newListCmd(opts *Options) *cobra.Command {
 
 // writeTable renders rows as an aligned column table to w.
 //
-// When mgr.Color is false, [text/tabwriter.Writer] computes dynamic column
-// widths. When mgr.Color is true, fixed-width formatting is used before
-// wrapping each row in ANSI escape codes, because tabwriter counts escape
-// bytes as visible characters and would misalign columns.
+// When mgr.Color is false (piped or redirected output), [text/tabwriter.Writer]
+// writes plain aligned columns that stay easy to parse. When mgr.Color is
+// true, [writeStyledTable] draws a bordered table colored by provider and
+// truncates the DESCRIPTION column to fit the terminal width. The install URL
+// is not shown in the table; it remains available in JSON and YAML output.
 //
 // Parameters:
 //   - w: destination output writer.
@@ -146,7 +147,7 @@ func writeTable(w io.Writer, rows []listRow, mgr *envkit.Manager) error {
 	// Without color, use tabwriter for alignment.
 	if !mgr.Color {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tVERSION\tPROVIDER\tEXECUTABLE\tURL\tSTATUS")
+		fmt.Fprintln(tw, "NAME\tVERSION\tPROVIDER\tEXECUTABLE\tDESCRIPTION\tSTATUS")
 		for _, r := range rows {
 			fmt.Fprintf(
 				tw,
@@ -155,31 +156,22 @@ func writeTable(w io.Writer, rows []listRow, mgr *envkit.Manager) error {
 				r.Version,
 				r.Provider,
 				r.Executable,
-				r.URL,
+				r.Description,
 				r.Status,
 			)
 		}
 		return tw.Flush()
 	}
 
-	// With color, write plain text with ANSI codes (tabwriter breaks colors).
-	fmt.Fprintf(
-		w,
-		"NAME                  VERSION  PROVIDER  EXECUTABLE     URL                                                     STATUS\n",
-	)
+	// With color, render a bordered table sized to the longest cell per column.
+	cells := make([][]string, 0, len(rows))
+	provs := make([]string, 0, len(rows))
 	for _, r := range rows {
-		line := fmt.Sprintf(
-			"%-21s %-8s %-9s %-14s %-55s %s",
-			r.Name,
-			r.Version,
-			r.Provider,
-			r.Executable,
-			r.URL,
-			r.Status,
-		)
-		fmt.Fprintf(w, "%s\n", colorizeText(r.Provider, line))
+		cells = append(cells, []string{r.Name, r.Version, r.Provider, r.Executable, r.Description, r.Status})
+		provs = append(provs, r.Provider)
 	}
-	return nil
+	// The description column (index 4) absorbs truncation on narrow terminals.
+	return writeStyledTable(w, []string{"NAME", "VERSION", "PROVIDER", "EXECUTABLE", "DESCRIPTION", "STATUS"}, cells, provs, 4)
 }
 
 // colorizeText wraps text in the ANSI SGR foreground color assigned to
@@ -215,11 +207,11 @@ func providerColor(provider string) string {
 	case "github":
 		return "95" // bright magenta
 	case "git":
-		return "91" // bright red
+		return "38;5;43" // teal (256-color); red is reserved for errors
 	case "helm":
 		return "36" // cyan
 	case "macports":
-		return "31" // red
+		return "38;5;141" // lavender (256-color); red is reserved for errors
 	case "uvx":
 		return "35" // magenta
 	case "pip":

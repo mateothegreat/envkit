@@ -68,6 +68,7 @@ plugins:
 | `cask`         | `Cask`         | `bool`         | `false`                                                                             | When `true` on `brew`, passes `--cask` to install, upgrade, uninstall, and status checks                                             |
 | `target`       | `Target`       | `string`       | `install_path`, then `~/.local/bin`                                                 | Per-package destination directory override (`~` expanded) for `curl`, `github`, and `git`                                            |
 | `interpreter`  | `Interpreter`  | `string`       | `""`                                                                                | `curl`-only interpreter used to run the downloaded URL as `<interpreter> <script>` (supports args like `bash -e`)                    |
+| `args`         | `Args`         | `[]string`     | `nil`                                                                               | Arguments passed to a `curl` installer script as `<interpreter> <script> <args...>`, for example `--yes` to skip prompts             |
 | `save`         | `Save`         | `bool`         | `false`                                                                             | `git`-only flag; `true` keeps the cloned repo at `target`, `false` clones to a temp directory and deletes it after `commands` finish |
 | `sudo`         | `Sudo`         | `bool`         | `false`                                                                             | Runs `commands` through `sudo sh -c` and `curl` downloads/scripts through `sudo`                                                     |
 | `docs`         | `Docs`         | `string`       | `""`                                                                                | Informational homepage or documentation link (never executed or downloaded)                                                          |
@@ -146,7 +147,7 @@ Every CLI command that reads `packages.yaml` validates the entire file before ac
 2. Duplicate `Label()` values are rejected.
 3. Non-empty `provider` values must exist in the registered provider map (`providers.All()`).
 4. Providers implementing `URLChecker` enforce their `url` syntax rules (see [Providers](providers.md)).
-5. `interpreter` is rejected unless `provider == "curl"`.
+5. `interpreter` is rejected unless `provider == "curl"`; `args` is rejected unless the package is a `curl` package with `interpreter`.
 6. `save: true` is rejected unless `provider == "git"`.
 7. Every dependency must have a non-empty `name` matching another entry's `Label()` in the same file.
 8. `topoSort` verifies the dependency graph contains no cycles.

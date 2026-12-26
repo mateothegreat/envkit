@@ -27,11 +27,17 @@ type batchProgressModel struct {
 	already   int
 	skipped   int
 	failed    int
-	active    map[string]bool
-	spin      spinner.Model
-	bar       progress.Model
-	finished  bool
-	err       error
+	// cancel stops the running action; cancelling is set after the first
+	// Ctrl+C, while the action winds down.
+	cancel     context.CancelFunc
+	cancelling bool
+	// changes lists "name old → new" for each package whose version changed.
+	changes  []string
+	active   map[string]bool
+	spin     spinner.Model
+	bar      progress.Model
+	finished bool
+	err      error
 }
 
 func newBatchProgressModel(action string, pkgs []envkit.Package) batchProgressModel {
@@ -62,23 +68,41 @@ func (m batchProgressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.spin, cmd = m.spin.Update(msg)
 		return m, cmd
 
+	case tea.KeyMsg:
+		if msg.String() != "ctrl+c" {
+			return m, nil
+		}
+		// A second Ctrl+C stops waiting for the running command.
+		if m.cancelling {
+			return m, tea.Quit
+		}
+		m.cancelling = true
+		if m.cancel != nil {
+			m.cancel()
+		}
+		return m, nil
+
 	case batchProgressMsg:
 		ev := envkit.ProgressEvent(msg)
 		switch ev.Phase {
 		case "start":
-			m.active[ev.Package.Label()] = true
+			m.active[activeLabel(ev.Package)] = true
 		case "done":
-			delete(m.active, ev.Package.Label())
+			delete(m.active, activeLabel(ev.Package))
 			m.done++
 			switch ev.Status {
-			case "already installed":
+			case "already installed", envkit.StatusAlreadyLatest:
 				m.already++
-			case "skipped":
+			case "skipped", "not installed":
 				m.skipped++
 			case "failed":
 				m.failed++
 			default:
 				m.succeeded++
+				if ev.FromVersion != "" && ev.ToVersion != "" && ev.FromVersion != ev.ToVersion {
+					m.changes = append(m.changes,
+						fmt.Sprintf("%s %s → %s", ev.Package.Label(), ev.FromVersion, ev.ToVersion))
+				}
 			}
 		}
 		return m, nil
@@ -89,6 +113,15 @@ func (m batchProgressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	return m, nil
+}
+
+// activeLabel names a running package in the progress line as
+// "<name>:<provider>".
+func activeLabel(p envkit.Package) string {
+	if p.Provider == "" {
+		return p.Label()
+	}
+	return p.Label() + ":" + p.Provider
 }
 
 func (m batchProgressModel) View() string {
@@ -128,6 +161,12 @@ func (m batchProgressModel) View() string {
 	}
 
 	b.WriteString(fmt.Sprintf("  %s Progress: %s %d/%d%s\n", icon, m.bar.ViewAs(pct), m.done, m.total, activeNote))
+	switch {
+	case m.cancelling && !m.finished:
+		b.WriteString("  " + warnStyle.Render("interrupting, waiting for the running command to stop (Ctrl+C again to force quit)") + "\n")
+	case !m.finished:
+		b.WriteString("  " + wizHelpStyle.Render("Ctrl+C: cancel") + "\n")
+	}
 
 	if m.finished {
 		verb := m.action + "ed"
@@ -143,7 +182,11 @@ func (m batchProgressModel) View() string {
 			okStyle.Render(fmt.Sprintf("%d %s", m.succeeded, verb)),
 		}
 		if m.already > 0 {
-			parts = append(parts, warnStyle.Render(fmt.Sprintf("%d already installed", m.already)))
+			label := "already installed"
+			if m.action == "upgrade" {
+				label = "already at the latest version"
+			}
+			parts = append(parts, warnStyle.Render(fmt.Sprintf("%d %s", m.already, label)))
 		}
 		if m.skipped > 0 {
 			parts = append(parts, warnStyle.Render(fmt.Sprintf("%d skipped", m.skipped)))
@@ -153,6 +196,14 @@ func (m batchProgressModel) View() string {
 			failedStr = errStyle.Render(failedStr)
 		}
 		parts = append(parts, failedStr)
+		if len(m.changes) > 0 {
+			changes := slices.Clone(m.changes)
+			slices.Sort(changes)
+			b.WriteString("\n")
+			for _, c := range changes {
+				b.WriteString("  " + okStyle.Render("↑ "+c) + "\n")
+			}
+		}
 		b.WriteString(fmt.Sprintf("\nsummary (%d total, %s): %s\n", m.total, elapsed, strings.Join(parts, ", ")))
 	}
 	return b.String()
@@ -164,8 +215,13 @@ func runBatchWithProgressUI(
 	actionName string,
 	pkgs []envkit.Package,
 	action func(*envkit.Manager, context.Context, []envkit.Package) error,
-) error {
+) (interrupted bool, err error) {
+	// The terminal is in raw mode while the progress view runs, so Ctrl+C
+	// arrives as a key press instead of a signal. The model cancels ctx.
+	ctx, cancel := context.WithCancel(cmd.Context())
+	defer cancel()
 	model := newBatchProgressModel(actionName, pkgs)
+	model.cancel = cancel
 	prog := tea.NewProgram(model, tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
 
 	m.Progress = nil
@@ -173,14 +229,19 @@ func runBatchWithProgressUI(
 		prog.Send(batchProgressMsg(ev))
 	}
 
-	var runErr error
+	done := make(chan error, 1)
 	go func() {
-		runErr = action(m, cmd.Context(), pkgs)
-		prog.Send(batchDoneMsg{err: runErr})
+		err := action(m, ctx, pkgs)
+		done <- err
+		prog.Send(batchDoneMsg{err: err})
 	}()
 
 	if _, err := prog.Run(); err != nil {
-		return err
+		return false, err
 	}
-	return runErr
+	if ctx.Err() != nil {
+		// Force quit may leave the action running; do not wait for it.
+		return true, nil
+	}
+	return false, <-done
 }

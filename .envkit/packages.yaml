@@ -9,6 +9,8 @@ plugins:
       - ai
       - agent
       - coding
+    docs: "https://github.com/anomalyco/opencode#readme"
+    description: "The open source coding agent."
   - name: air
     url: github.com/air-verse/air
     version: latest
@@ -19,6 +21,13 @@ plugins:
       - go
       - watcher
       - reloader
+    description: "☁️ Live reload for Go apps"
+  - name: asdf
+    executable: asdf
+    provider: brew
+    version: latest
+    description: "Extendable version manager with support for Ruby, Node.js, Erlang & more"
+    docs: "https://asdf-vm.com/"
   - name: awscli
     url: "https://github.com/MetricMike/asdf-awscli.git"
     version: latest
@@ -27,6 +36,8 @@ plugins:
     tags:
       - cloud
       - aws
+    description: "Official Amazon AWS command-line interface"
+    docs: "https://aws.amazon.com/cli/"
   - name: azure-cli
     version: latest
     executable: az
@@ -34,6 +45,8 @@ plugins:
     tags:
       - cloud
       - azure
+    description: "Microsoft Azure CLI 2.0"
+    docs: "https://docs.microsoft.com/cli/azure/overview"
   - name: bat
     version: latest
     executable: bat
@@ -42,6 +55,14 @@ plugins:
       - files
       - pager
       - cat
+    description: "Clone of cat(1) with syntax highlighting and Git integration"
+    docs: "https://github.com/sharkdp/bat"
+  - name: coreutils
+    executable: coreutils
+    provider: brew
+    version: latest
+    description: "GNU File, Shell, and Text utilities"
+    docs: "https://www.gnu.org/software/coreutils/"
   - name: diff-so-fancy
     url: so-fancy/diff-so-fancy
     version: latest
@@ -51,6 +72,8 @@ plugins:
       - git
       - diff
       - pager
+    description: "Make your diffs human readable for improved code quality and faster defect detection."
+    docs: "https://github.com/so-fancy/diff-so-fancy"
   - name: direnv
     version: latest
     executable: direnv
@@ -58,6 +81,8 @@ plugins:
     tags:
       - shell
       - env
+    description: "Load/unload environment variables based on $PWD"
+    docs: "https://direnv.net/"
   - name: doggo
     version: latest
     executable: doggo
@@ -66,6 +91,7 @@ plugins:
     tags:
       - network
       - dns
+    docs: "https://doggo.mrkaran.dev/"
   - name: domain-check
     version: latest
     executable: domain-check
@@ -74,6 +100,8 @@ plugins:
       - network
       - dns
       - domains
+    description: "CLI tool for checking domain availability using RDAP and WHOIS protocols"
+    docs: "https://github.com/saidutt46/domain-check"
   - name: duf
     version: latest
     executable: duf
@@ -82,6 +110,8 @@ plugins:
       - system
       - disk
       - monitoring
+    description: "Disk Usage/Free Utility - a better 'df' alternative"
+    docs: "https://github.com/muesli/duf"
   - name: dug
     version: latest
     executable: dug
@@ -89,13 +119,16 @@ plugins:
     tags:
       - network
       - dns
+    description: "Global DNS propagation checker that gives pretty output"
+    docs: "https://dug.unfrl.com"
   - name: entr
-    version: latest
     executable: entr
     provider: brew
+    version: latest
+    docs: https://eradman.com/entrproject/
+    description: Run arbitrary commands when files change
     tags:
       - watcher
-      - automation
   - name: eza
     version: latest
     executable: eza
@@ -103,6 +136,8 @@ plugins:
     tags:
       - files
       - ls
+    description: "Modern, maintained replacement for ls"
+    docs: "https://eza.rocks"
   - name: fd
     version: latest
     executable: fd
@@ -111,6 +146,8 @@ plugins:
       - files
       - search
       - find
+    description: "Simple, fast and user-friendly alternative to find"
+    docs: "https://github.com/sharkdp/fd"
   - name: ffmpeg
     version: latest
     executable: ffmpeg
@@ -119,18 +156,31 @@ plugins:
       - media
       - video
       - audio
+    description: "Play, record, convert, and stream select audio and video codecs"
+    docs: "https://ffmpeg.org/"
   - name: fnt
     version: latest
     executable: fnt
     provider: brew
     tags:
       - fonts
+    description: "Apt for fonts, the missing font manager for macOS/linux"
+    docs: "https://github.com/alexmyczko/fnt"
   - name: font-hack-nerd-font
     version: latest
     provider: brew
     tags:
       - fonts
       - terminal
+    description: "Hack patched with Nerd Fonts developer icons"
+    docs: "https://github.com/ryanoasis/nerd-fonts"
+  - name: font-meslo-lg-nerd-font
+    executable: font-meslo-lg-nerd-font
+    provider: brew
+    version: latest
+    cask: true
+    description: "Meslo LG patched with Nerd Fonts developer icons"
+    docs: "https://github.com/ryanoasis/nerd-fonts"
   - name: fzf
     url: junegunn/fzf
     version: latest
@@ -141,6 +191,8 @@ plugins:
       - search
       - fuzzy
       - shell
+    description: "A command-line fuzzy finder"
+    docs: "https://junegunn.github.io/fzf/"
   - name: fzf-make
     url: kyu08/fzf-make
     version: latest
@@ -150,6 +202,8 @@ plugins:
       - search
       - fuzzy
       - make
+    description: "A command line tool that executes commands using fuzzy finder with preview window for make, npm, pnpm, yarn, just and task."
+    docs: "https://github.com/kyu08/fzf-make"
   - name: fzf-tab
     url: "https://github.com/Aloxaf/fzf-tab"
     version: latest
@@ -162,6 +216,8 @@ plugins:
       - zsh
       - completion
       - fuzzy
+    description: "Replace zsh's default completion selection menu with fzf!"
+    docs: "https://github.com/Aloxaf/fzf-tab"
   - name: gat
     url: github.com/koki-develop/gat
     version: latest
@@ -173,6 +229,8 @@ plugins:
       - files
       - pager
       - cat
+    description: "🐱 cat alternative written in Go."
+    docs: "https://github.com/koki-develop/gat"
   - name: gcloud
     url: "https://github.com/jthegedus/asdf-gcloud"
     version: latest
@@ -181,6 +239,8 @@ plugins:
     tags:
       - cloud
       - gcp
+    description: "Google Cloud SDK command-line interface"
+    docs: "https://cloud.google.com/sdk/gcloud"
   - name: gemini-cli
     url: github.com/google-gemini/gemini-api-cli/cmd/gemini-api
     version: latest
@@ -189,6 +249,8 @@ plugins:
     tags:
       - ai
       - gemini
+    description: "An (experimental) CLI for the Gemini API"
+    docs: "https://ai.google.dev/gemini-api/docs"
   - name: gh
     version: latest
     executable: gh
@@ -196,6 +258,21 @@ plugins:
     tags:
       - git
       - github
+    description: "GitHub command-line tool"
+    docs: "https://cli.github.com/"
+  - name: ghostty
+    executable: ghostty
+    provider: brew
+    version: latest
+    cask: true
+    description: "Terminal emulator that uses platform-native UI and GPU acceleration"
+    docs: "https://ghostty.org/"
+  - name: git
+    executable: git
+    provider: brew
+    version: latest
+    description: "Distributed revision control system"
+    docs: "https://git-scm.com"
   - name: git-lfs
     version: latest
     executable: git-lfs
@@ -203,12 +280,16 @@ plugins:
     tags:
       - git
       - storage
+    description: "Git extension for versioning large files"
+    docs: "https://git-lfs.com/"
   - name: git-recent
     version: latest
     executable: git-recent
     provider: brew
     tags:
       - git
+    description: "Browse your latest git branches, formatted real fancy"
+    docs: "https://github.com/paulirish/git-recent"
   - name: git-split-diffs
     version: latest
     executable: git-split-diffs
@@ -219,6 +300,14 @@ plugins:
       - git
       - diff
       - pager
+    description: "Syntax highlighted side-by-side diffs in your terminal"
+    docs: "https://github.com/banga/git-split-diffs"
+  - name: github-cli
+    executable: github-cli
+    provider: asdf
+    version: latest
+    description: "GitHub command-line tool"
+    docs: "https://cli.github.com/"
   - name: gitingest
     version: latest
     executable: gitingest
@@ -227,6 +316,8 @@ plugins:
       - git
       - ai
       - context
+    description: "Turn any Git repository into a prompt-friendly text ingest for LLMs"
+    docs: "https://gitingest.com"
   - name: glances
     version: latest
     executable: glances
@@ -234,6 +325,8 @@ plugins:
     tags:
       - system
       - monitoring
+    description: "Alternative to top/htop"
+    docs: "https://nicolargo.github.io/glances/"
   - name: glow
     url: charmbracelet/glow
     version: latest
@@ -243,6 +336,14 @@ plugins:
       - markdown
       - pager
       - docs
+    description: "Render markdown on the CLI, with pizzazz! 💅🏻"
+    docs: "https://github.com/charmbracelet/glow"
+  - name: gnupg
+    executable: gpg
+    provider: brew
+    version: latest
+    description: "GNU Privacy Guard (OpenPGP)"
+    docs: "https://gnupg.org/"
   - name: gobackup
     url: "https://github.com/0ghny/asdf-gobackup.git"
     version: "3.1.1"
@@ -253,6 +354,7 @@ plugins:
       - backup
       - database
       - storage
+    description: "CLI tool for backing up databases and files to cloud storage"
   - name: gofumpt
     url: mvdan.cc/gofumpt
     version: latest
@@ -261,6 +363,8 @@ plugins:
     tags:
       - go
       - formatter
+    description: "Stricter gofmt"
+    docs: "https://pkg.go.dev/mvdan.cc/gofumpt"
   - name: goimports
     url: golang.org/x/tools/cmd/goimports
     version: latest
@@ -270,6 +374,7 @@ plugins:
     tags:
       - go
       - formatter
+    description: "Formats Go code and updates import lines"
   - name: goku
     url: "https://raw.githubusercontent.com/jcaromiq/goku/v3.0.0/scripts/install.sh"
     version: latest
@@ -292,6 +397,8 @@ plugins:
       - go
       - language
       - runtime
+    description: "Go programming language toolchain"
+    docs: "https://go.dev/"
   - name: golangci-lint
     version: latest
     executable: golangci-lint
@@ -299,6 +406,8 @@ plugins:
     tags:
       - go
       - linter
+    description: "Fast linters runner for Go"
+    docs: "https://golangci-lint.run/"
   - name: golines
     url: github.com/golangci/golines
     version: latest
@@ -308,6 +417,7 @@ plugins:
     tags:
       - go
       - formatter
+    description: "A golang formatter that fixes long lines"
   - name: gomplate
     url: "https://github.com/sneakybeaky/asdf-gomplate.git"
     version: "5.3.3"
@@ -317,6 +427,7 @@ plugins:
     tags:
       - templates
       - config
+    description: "Command-line template renderer with datasource support"
   - name: gopls
     url: golang.org/x/tools/gopls@latest
     version: latest
@@ -326,6 +437,7 @@ plugins:
     tags:
       - go
       - lsp
+    description: "Official Go language server"
   - name: gotests
     url: github.com/cweill/gotests/gotests
     version: latest
@@ -334,6 +446,8 @@ plugins:
     tags:
       - go
       - testing
+    description: "Automatically generate Go test boilerplate from your source code."
+    docs: "https://github.com/cweill/gotests"
   - name: gotestsum
     url: "https://github.com/gotestyourself/gotestsum"
     version: latest
@@ -342,18 +456,8 @@ plugins:
     tags:
       - go
       - testing
-  - name: goto
-    url: "https://github.com/iridakos/goto.git"
-    executable: goto
-    provider: git
-    target: /usr/local/bin
-    docs: "https://iridakos.com/programming/2019/04/10/shell-navigation-with-autocomplete"
-    sudo: true
-    commands:
-      - ./install
-    tags:
-      - shell
-      - navigation
+    description: "'go test' runner with output optimized for humans, JUnit XML for CI integration, and a summary of the test results."
+    docs: "https://github.com/gotestyourself/gotestsum"
   - name: gping
     version: latest
     executable: gping
@@ -363,12 +467,15 @@ plugins:
       - network
       - ping
       - monitoring
+    description: "Ping, but with a graph"
   - name: gptme
     url: "https://gptme.ai/install.sh"
     version: latest
     executable: gptme
     provider: curl
     interpreter: sh
+    args:
+      - --yes
     docs: "https://gptme.ai"
     commands:
       - 'pipx inject --force gptme "gptme[tui]"'
@@ -376,6 +483,7 @@ plugins:
       - ai
       - agent
       - coding
+    description: "Personal AI agent in the terminal with tools to run code and edit files"
   - name: helm
     version: latest
     executable: helm
@@ -383,6 +491,8 @@ plugins:
     tags:
       - k8s
       - helm
+    description: "Kubernetes package manager"
+    docs: "https://helm.sh/"
   - name: helmfile
     url: "https://github.com/feniix/asdf-helmfile.git"
     version: latest
@@ -392,6 +502,8 @@ plugins:
       - k8s
       - helm
       - deploy
+    description: "Declarative spec for deploying Helm charts"
+    docs: "https://github.com/helmfile/helmfile"
   - name: homeport/tap/yft
     version: latest
     executable: homeport/tap/yft
@@ -399,6 +511,8 @@ plugins:
     tags:
       - yaml
       - formatter
+    description: "yft - YAML file tool"
+    docs: "https://github.com/homeport/dyff"
   - name: htop
     version: latest
     executable: htop
@@ -407,6 +521,8 @@ plugins:
       - system
       - monitoring
       - processes
+    description: "Improved top (interactive process viewer)"
+    docs: "https://htop.dev/"
   - name: httptap
     executable: httptap
     provider: uvx
@@ -416,14 +532,7 @@ plugins:
     tags:
       - http
       - testing
-  - name: hurl
-    executable: hurl
-    provider: brew
-    version: latest
-    docs: https://hurl.dev
-    tags:
-      - http
-      - testing
+    description: "HTTP request visualizer with detailed timing breakdown (DNS → TCP → TLS → HTTP)"
   - name: hwatch
     version: latest
     executable: hwatch
@@ -431,6 +540,8 @@ plugins:
     tags:
       - watcher
       - monitoring
+    description: "Modern alternative to the watch command"
+    docs: "https://github.com/blacknon/hwatch"
   - name: igrep
     executable: igrep
     provider: brew
@@ -439,6 +550,7 @@ plugins:
     tags:
       - grep
       - cat
+    description: "Interactive grep"
   - name: inlyne
     executable: inlyne
     provider: brew
@@ -457,6 +569,7 @@ plugins:
       - ip
       - subnet
       - networking
+    description: "Calculate various network masks, etc. from a given IP address"
   - name: jaq
     executable: jaq
     provider: brew
@@ -466,6 +579,7 @@ plugins:
       - jq
       - query
       - parser
+    description: "JQ clone focussed on correctness, speed, and simplicity"
   - name: jnv
     executable: jnv
     provider: brew
@@ -476,6 +590,7 @@ plugins:
       - jaq
       - json
       - yaml
+    description: "Interactive JSON filter using jq"
   - name: jq
     version: latest
     executable: jq
@@ -483,6 +598,8 @@ plugins:
     tags:
       - json
       - data
+    description: "Lightweight and flexible command-line JSON processor"
+    docs: "https://jqlang.github.io/jq/"
   - name: jump
     executable: jump
     provider: github
@@ -493,6 +610,13 @@ plugins:
       - cd
       - paths
       - shell
+    description: "Jump helps you navigate faster by learning your habits. ✌️"
+  - name: k3d
+    executable: k3d
+    provider: brew
+    version: latest
+    description: "Little helper to run CNCF's k3s in Docker"
+    docs: "https://k3d.io"
   - name: k6
     version: latest
     executable: k6
@@ -501,6 +625,8 @@ plugins:
       - benchmark
       - load-testing
       - testing
+    description: "Modern load testing tool, using Go and JavaScript"
+    docs: "https://k6.io"
   - name: k9s
     version: latest
     executable: k9s
@@ -509,6 +635,8 @@ plugins:
       - k8s
       - tui
       - monitoring
+    description: "Kubernetes CLI To Manage Your Clusters In Style!"
+    docs: "https://k9scli.io/"
   - name: kdash
     executable: kdash
     provider: brew
@@ -537,6 +665,7 @@ plugins:
     tags:
       - k8s
       - plugins
+    description: "Package manager for kubectl plugins"
   - name: kube-capacity
     version: latest
     executable: kube-capacity
@@ -548,6 +677,7 @@ plugins:
       - k8s
       - monitoring
       - resources
+    description: "kube-capacity provides an overview of the resource requests, limits, and utilization in a Kubernetes cluster"
   - name: kube-linter
     url: "https://github.com/devlincashman/asdf-kube-linter.git"
     version: latest
@@ -557,6 +687,8 @@ plugins:
       - k8s
       - linter
       - security
+    description: "Static analysis tool for Kubernetes YAML files and Helm charts"
+    docs: "https://docs.kubelinter.io/"
   - name: kubecm
     version: latest
     executable: kubecm
@@ -565,6 +697,7 @@ plugins:
     tags:
       - k8s
       - kubeconfig
+    description: "KubeConfig Manager"
   - name: kubecolor
     url: "https://github.com/dex4er/asdf-kubecolor.git"
     version: latest
@@ -573,6 +706,8 @@ plugins:
     tags:
       - k8s
       - kubectl
+    description: "Colorizes kubectl output"
+    docs: "https://kubecolor.github.io/"
   - name: kubectl
     url: "https://github.com/asdf-community/asdf-kubectl.git"
     version: latest
@@ -580,6 +715,8 @@ plugins:
     provider: asdf
     tags:
       - k8s
+    description: "Kubernetes command-line interface"
+    docs: "https://kubernetes.io/docs/reference/kubectl/"
   - name: kubectx
     version: latest
     executable: kubectx
@@ -587,6 +724,8 @@ plugins:
     tags:
       - k8s
       - kubeconfig
+    description: "Tool that can switch between kubectl contexts easily and create aliases"
+    docs: "https://github.com/ahmetb/kubectx"
   - name: kubespy
     executable: kubespy
     provider: go
@@ -606,6 +745,7 @@ plugins:
       - kubernetes
       - k8s
       - logs
+    description: "Logging tool for Kubernetes with a real-time web dashboard"
   - name: kustomize
     version: latest
     executable: kustomize
@@ -613,15 +753,8 @@ plugins:
     tags:
       - k8s
       - manifests
-  - name: maclaunch
-    executable: maclaunch
-    provider: brew
-    version: latest
-    docs: https://github.com/cococonscious/koji
-    description: Manage your macOS startup items.
-    tags:
-      - mac
-      - cleanup
+    description: "Template-free customization of Kubernetes YAML manifests"
+    docs: "https://github.com/kubernetes-sigs/kustomize"
   - name: markdown-cleaner-cli
     version: latest
     executable: mdclean
@@ -630,6 +763,7 @@ plugins:
     tags:
       - markdown
       - formatter
+    description: "A fast, zero-config CLI tool to clean and format Markdown files."
   - name: mole
     executable: mole
     provider: brew
@@ -648,6 +782,7 @@ plugins:
       - network
       - traceroute
       - diagnostics
+    description: "'traceroute' and 'ping' in a single tool"
   - name: nelm
     version: latest
     executable: nelm
@@ -657,6 +792,7 @@ plugins:
       - kubernetes
       - k8
       - helm
+    description: "Kubernetes deployment tool that manages and deploys Helm Charts"
   - name: nmap
     version: latest
     executable: nmap
@@ -665,6 +801,8 @@ plugins:
       - network
       - security
       - scanner
+    description: "Port scanning utility for large networks"
+    docs: "https://nmap.org/"
   - version: latest
     executable: node
     provider: brew
@@ -672,6 +810,8 @@ plugins:
       - javascript
       - language
       - runtime
+    description: "Node.js JavaScript runtime"
+    docs: "https://nodejs.org/"
   - name: npm-check-updates
     executable: npm-check-updates
     provider: npm
@@ -690,6 +830,8 @@ plugins:
     tags:
       - shell
       - prompt
+    description: "Prompt theme engine for any shell"
+    docs: "https://ohmyposh.dev"
   - name: opentofu
     url: "https://github.com/virtualroot/asdf-opentofu.git"
     version: latest
@@ -699,6 +841,8 @@ plugins:
       - iac
       - terraform
       - cloud
+    description: "Open-source infrastructure-as-code tool, forked from Terraform"
+    docs: "https://opentofu.org/"
   - name: pgcli
     executable: pgcli
     provider: brew
@@ -719,6 +863,7 @@ plugins:
       - github
       - actions
       - versioning
+    description: "pinact is a CLI to edit GitHub Workflow and Composite action files and pin versions of Actions and Reusable Workflows. pinact can also update their versions and verify version annotations."
   - name: pipx
     version: latest
     executable: pipx
@@ -726,6 +871,14 @@ plugins:
     tags:
       - python
       - packages
+    description: "Execute binaries from Python packages in isolated environments"
+    docs: "https://pipx.pypa.io"
+  - name: postgresql@18
+    executable: postgresql@18
+    provider: brew
+    version: latest
+    description: "Object-relational database system"
+    docs: "https://www.postgresql.org/"
   - name: pre-commit
     executable: pre-commit
     provider: pip
@@ -741,6 +894,8 @@ plugins:
       - python
       - language
       - runtime
+    description: "Interpreted, interactive, object-oriented programming language"
+    docs: "https://www.python.org/"
   - name: quien
     executable: quien
     provider: brew
@@ -762,6 +917,8 @@ plugins:
     tags:
       - k8s
       - desktop
+    description: "Kubernetes visibility — topology, traffic, and Helm management"
+    docs: "https://github.com/skyhook-io/radar"
   - name: rclone
     version: latest
     executable: rclone
@@ -770,6 +927,8 @@ plugins:
       - cloud
       - storage
       - sync
+    description: "Rsync for cloud storage"
+    docs: "https://rclone.org/"
   - name: redis-cli
     url: "https://github.com/NeoHsu/asdf-redis-cli.git"
     version: latest
@@ -779,6 +938,8 @@ plugins:
       - database
       - redis
       - cache
+    description: "Command-line client for Redis"
+    docs: "https://redis.io/docs/latest/develop/tools/cli/"
   - name: release-it
     executable: release-it
     provider: npm
@@ -809,6 +970,8 @@ plugins:
       - files
       - search
       - grep
+    description: "Search tool like grep and The Silver Searcher"
+    docs: "https://github.com/BurntSushi/ripgrep"
   - name: richgo
     executable: richgo
     provider: github
@@ -838,6 +1001,8 @@ plugins:
       - files
       - search
       - grep
+    description: "Search tool like grep and The Silver Searcher"
+    docs: "https://github.com/BurntSushi/ripgrep"
   - name: rsync
     version: latest
     executable: rsync
@@ -846,6 +1011,8 @@ plugins:
       - files
       - sync
       - network
+    description: "Utility that provides fast incremental file transfer"
+    docs: "https://rsync.samba.org/"
   - name: rsyncy
     executable: rsyncy
     provider: github
@@ -861,6 +1028,8 @@ plugins:
       - network
       - security
       - scanner
+    description: "Modern Day Portscanner"
+    docs: "https://github.com/bee-san/RustScan"
   - name: s5cmd
     version: latest
     executable: s5cmd
@@ -870,6 +1039,8 @@ plugins:
       - aws
       - s3
       - storage
+    description: "Parallel S3 and local filesystem execution tool"
+    docs: "https://github.com/peak/s5cmd/"
   - name: sd
     executable: sd
     provider: github
@@ -888,6 +1059,8 @@ plugins:
       - git
       - diff
       - vcs
+    description: "Semantic version control CLI with entity-level diffs and blame"
+    docs: "https://ataraxy-labs.github.io/sem/"
   - name: semtag
     executable: semtag
     provider: brew
@@ -897,6 +1070,7 @@ plugins:
       - git
       - tag
       - versioning
+    description: "Semantic tagging script for git"
   - name: serpl
     executable: serpl
     provider: brew
@@ -914,6 +1088,14 @@ plugins:
     tags:
       - shell
       - formatter
+    description: "Autoformat shell script source code"
+    docs: "https://github.com/mvdan/sh"
+  - name: skillshare
+    executable: skillshare
+    provider: brew
+    version: latest
+    description: "Sync skills across AI CLI tools"
+    docs: "https://skillshare.runkids.cc"
   - name: skillshare-app
     executable: skillshare-app
     provider: brew
@@ -954,6 +1136,8 @@ plugins:
       - payments
       - stripe
       - api
+    description: "Command-line tool for Stripe"
+    docs: "https://docs.stripe.com/stripe-cli"
   - name: svu
     executable: svu
     provider: brew
@@ -972,6 +1156,8 @@ plugins:
       - database
       - sql
       - desktop
+    description: "Lightweight, developer-focused database management tool"
+    docs: "https://github.com/TabularisDB/tabularis"
   - name: taproom
     executable: taproom
     provider: brew
@@ -1037,6 +1223,8 @@ plugins:
     tags:
       - network
       - diagnostics
+    description: "User interface to the TELNET protocol"
+    docs: "https://opensource.apple.com/"
   - name: terminal-notifier
     executable: terminal-notifier
     provider: brew
@@ -1101,6 +1289,7 @@ plugins:
       - python
       - package manager
       - uv
+    description: "Extremely fast Python package installer and resolver, written in Rust"
   - name: vercel
     version: latest
     executable: vercel
@@ -1110,6 +1299,7 @@ plugins:
       - cloud
       - deploy
       - frontend
+    description: "The command-line interface for Vercel"
   - name: websocat
     version: latest
     executable: websocat
@@ -1119,6 +1309,13 @@ plugins:
       - network
       - websocket
       - http
+    description: "Command-line client for WebSockets"
+  - name: wget
+    executable: wget
+    provider: brew
+    version: latest
+    description: "Internet file retriever"
+    docs: "https://www.gnu.org/software/wget/"
   - name: yadm
     executable: yadm
     provider: brew
@@ -1136,6 +1333,8 @@ plugins:
     tags:
       - yaml
       - formatter
+    description: "Extensible command-line YAML formatter"
+    docs: "https://github.com/google/yamlfmt"
   - name: yamllint
     url: "https://github.com/ericcornelissen/asdf-yamllint"
     version: latest
@@ -1144,6 +1343,8 @@ plugins:
     tags:
       - yaml
       - linter
+    description: "Linter for YAML files"
+    docs: "https://yamllint.readthedocs.io/"
   - name: yq
     url: "https://github.com/sudermanjr/asdf-yq.git"
     version: latest
@@ -1153,3 +1354,5 @@ plugins:
       - yaml
       - json
       - data
+    description: "Command-line YAML, JSON, and XML processor"
+    docs: "https://mikefarah.gitbook.io/yq/"

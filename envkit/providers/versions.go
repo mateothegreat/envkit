@@ -43,6 +43,43 @@ func (BrewProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p e
 	return lookup(!p.Cask)
 }
 
+// LatestVersion returns the newest Homebrew version available for the
+// installed package p, using one memoized `brew outdated --json=v2` query for
+// all packages. A package missing from that list is already current, so its
+// installed version is returned. ok is false when the query fails, its output
+// cannot be parsed, or p is not installed.
+func (b BrewProvider) LatestVersion(ctx context.Context, m *envkit.Manager, p envkit.Package) (string, bool) {
+	out, err := m.Memo("brew outdated --json=v2", func() (string, error) {
+		return m.Query(ctx, "brew", "outdated", "--json=v2")
+	})
+	if err != nil {
+		return "", false
+	}
+	type entry struct {
+		Name           string `json:"name"`
+		CurrentVersion string `json:"current_version"`
+	}
+	var payload struct {
+		Formulae []entry `json:"formulae"`
+		Casks    []entry `json:"casks"`
+	}
+	if err := json.Unmarshal([]byte(out), &payload); err != nil {
+		return "", false
+	}
+	// brew reports tap formulae by full name ("owner/tap/name") and core
+	// formulae by short name, so compare the last path element.
+	want := path.Base(p.PkgName())
+	for _, list := range [][]entry{payload.Formulae, payload.Casks} {
+		for _, e := range list {
+			if path.Base(e.Name) == want && e.CurrentVersion != "" {
+				return e.CurrentVersion, true
+			}
+		}
+	}
+	installed := b.InstalledVersion(ctx, m, p)
+	return installed, installed != ""
+}
+
 // InstalledVersion returns the active version for p from the memoized
 // `asdf current` output.
 func (AsdfProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p envkit.Package) string {

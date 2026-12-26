@@ -7,6 +7,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -14,10 +15,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newImportCmd builds the `packages import --provider brew|uvx|asdf`
-// subcommand, which discovers tools installed locally via that provider that
-// are not yet declared in opts.File and lets the user add them interactively
-// (or non-interactively with `--all`).
+// importProviders lists the providers `packages import` can scan, in scan order.
+var importProviders = []string{"brew", "uvx", "asdf"}
+
+// newImportCmd builds the `packages import [--provider brew|uvx|asdf]`
+// subcommand, which discovers tools installed locally that are not yet
+// declared in opts.File and lets the user add them interactively (or
+// non-interactively with `--all`). Without `--provider` it scans every
+// provider in [importProviders] and lists the results together.
 func newImportCmd(opts *Options) *cobra.Command {
 	var provider string
 	var all bool
@@ -25,26 +30,39 @@ func newImportCmd(opts *Options) *cobra.Command {
 		Use:   "import",
 		Short: "Discover locally installed tools missing from packages.yaml and import them",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if provider == "" {
-				return fmt.Errorf(`required flag(s) "provider" not set (supported: brew, uvx, asdf)`)
-			}
 			cfg, err := envkit.Load(opts.File)
 			if err != nil {
 				return err
 			}
-			candidates, err := discoverImportCandidates(cmd.Context(), envkit.ExecRunner{}, provider, cfg.Plugins)
-			if err != nil {
-				return err
+			var candidates []envkit.Package
+			if provider != "" {
+				candidates, err = discoverImportCandidates(cmd.Context(), envkit.ExecRunner{}, provider, cfg.Plugins)
+				if err != nil {
+					return err
+				}
+			} else {
+				var skipped []error
+				candidates, skipped = discoverAllImportCandidates(cmd.Context(), envkit.ExecRunner{}, cfg.Plugins)
+				if len(skipped) == len(importProviders) {
+					return fmt.Errorf("no provider could be scanned: %w", errors.Join(skipped...))
+				}
+				for _, skipErr := range skipped {
+					fmt.Fprintf(cmd.ErrOrStderr(), "skipped %v\n", skipErr)
+				}
+			}
+			scope := provider
+			if scope == "" {
+				scope = "all (" + strings.Join(importProviders, ", ") + ")"
 			}
 			if len(candidates) == 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "no new %s packages found to import\n", provider)
+				fmt.Fprintf(cmd.OutOrStdout(), "no new packages found to import (providers: %s)\n", scope)
 				return nil
 			}
 
 			selected := candidates
 			if !all {
 				var pickErr error
-				selected, pickErr = runImportPicker(cmd, provider, candidates)
+				selected, pickErr = runImportPicker(cmd, scope, candidates)
 				if errors.Is(pickErr, ErrWizardCancelled) {
 					fmt.Fprintln(cmd.OutOrStdout(), "cancelled")
 					return nil
@@ -53,6 +71,11 @@ func newImportCmd(opts *Options) *cobra.Command {
 					return pickErr
 				}
 			}
+
+			// Look up description and docs before writing, so imported
+			// entries arrive documented.
+			fmt.Fprintf(cmd.ErrOrStderr(), "fetching description and docs for %d package(s)...\n", len(selected))
+			selected = enrichImportedPackages(cmd.Context(), selected, opts.Workers)
 
 			for _, p := range selected {
 				if opts.DryRun {
@@ -67,7 +90,7 @@ func newImportCmd(opts *Options) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&provider, "provider", "", "provider to scan: brew, uvx, asdf (required)")
+	cmd.Flags().StringVar(&provider, "provider", "", "provider to scan: brew, uvx, asdf (default: all of them)")
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "import all discovered packages without interactive prompt")
 	_ = cmd.RegisterFlagCompletionFunc("provider", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		return []string{
@@ -77,6 +100,30 @@ func newImportCmd(opts *Options) *cobra.Command {
 		}, cobra.ShellCompDirectiveNoFileComp
 	})
 	return cmd
+}
+
+// discoverAllImportCandidates scans every provider in [importProviders] and
+// returns the combined candidates sorted by name. A provider whose tool is
+// missing or fails is skipped and reported in the returned errors. A name
+// found by an earlier provider is not offered again by a later one, because
+// the packages file allows each name once.
+func discoverAllImportCandidates(ctx context.Context, runner envkit.Runner, existing []envkit.Package) ([]envkit.Package, []error) {
+	known := slices.Clone(existing)
+	var found []envkit.Package
+	var skipped []error
+	for _, prov := range importProviders {
+		cands, err := discoverImportCandidates(ctx, runner, prov, known)
+		if err != nil {
+			skipped = append(skipped, fmt.Errorf("%s: %w", prov, err))
+			continue
+		}
+		found = append(found, cands...)
+		known = append(known, cands...)
+	}
+	slices.SortFunc(found, func(a, b envkit.Package) int {
+		return strings.Compare(strings.ToLower(a.Label()), strings.ToLower(b.Label()))
+	})
+	return found, skipped
 }
 
 func discoverImportCandidates(ctx context.Context, runner envkit.Runner, provider string, existing []envkit.Package) ([]envkit.Package, error) {
@@ -166,21 +213,30 @@ func discoverImportCandidates(ctx context.Context, runner envkit.Runner, provide
 		}
 
 	case "asdf":
-		out, err := runner.Run(ctx, "asdf", "plugin", "list")
+		// `--urls` adds each plugin's repository, which is the asdf `url`
+		// field. Fall back to the plain list when it yields nothing.
+		out, err := runner.Run(ctx, "asdf", "plugin", "list", "--urls")
+		if err != nil || strings.TrimSpace(out) == "" {
+			out, err = runner.Run(ctx, "asdf", "plugin", "list")
+		}
 		if err != nil {
 			return nil, fmt.Errorf("asdf plugin list: %w", err)
 		}
 		for _, line := range strings.Split(out, "\n") {
-			name := strings.TrimSpace(line)
-			if name == "" {
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
 				continue
 			}
-			addCand(envkit.Package{
-				Name:       name,
-				Executable: name,
+			pkg := envkit.Package{
+				Name:       fields[0],
+				Executable: fields[0],
 				Provider:   "asdf",
 				Version:    "latest",
-			})
+			}
+			if len(fields) > 1 && (isHTTPURL(fields[1]) || strings.HasPrefix(fields[1], "git@")) {
+				pkg.URL = fields[1]
+			}
+			addCand(pkg)
 		}
 
 	default:
@@ -191,6 +247,49 @@ func discoverImportCandidates(ctx context.Context, runner envkit.Runner, provide
 		return strings.Compare(strings.ToLower(a.Label()), strings.ToLower(b.Label()))
 	})
 	return found, nil
+}
+
+// enrichImportedPackages fills the empty Description and Docs of each package
+// from the provider's metadata source. Lookups run concurrently; a failed
+// lookup leaves that package unchanged.
+//
+// asdf packages are skipped: their only source is the plugin repository, which
+// describes the plugin ("asdf plugin for X") rather than the tool.
+func enrichImportedPackages(ctx context.Context, pkgs []envkit.Package, workers int) []envkit.Package {
+	if workers <= 0 {
+		workers = 8
+	}
+	out := slices.Clone(pkgs)
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i := range out {
+		p := out[i]
+		if p.Provider == "asdf" || (p.Description != "" && p.Docs != "") {
+			continue
+		}
+		key, tap := metadataLookupKey(p)
+		if key == "" {
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			meta, err := metadataFetcher(ctx, p.Provider, key, tap)
+			if err != nil {
+				return
+			}
+			if out[i].Description == "" {
+				out[i].Description = meta.Description
+			}
+			if out[i].Docs == "" {
+				out[i].Docs = meta.Docs
+			}
+		}()
+	}
+	wg.Wait()
+	return out
 }
 
 type importPickerModel struct {
@@ -224,7 +323,7 @@ func (m *importPickerModel) rebuild() {
 	q := strings.ToLower(strings.TrimSpace(m.filter.Value()))
 	m.filtered = m.filtered[:0]
 	for i, p := range m.all {
-		if q == "" || strings.Contains(strings.ToLower(p.Label()), q) || (p.Cask && q == "cask") {
+		if q == "" || strings.Contains(strings.ToLower(p.Label()), q) || p.Provider == q || (p.Cask && q == "cask") {
 			m.filtered = append(m.filtered, i)
 		}
 	}
@@ -318,7 +417,7 @@ func (m importPickerModel) View() string {
 	var b strings.Builder
 	b.WriteString(wizHeaderStyle.Render("envkit packages import"))
 	b.WriteString("  " + wizBadgeStyle.Render("provider: "+m.provider) + "\n\n")
-	b.WriteString(wizSubtitleStyle.Render(fmt.Sprintf("Discovered %d uninstalled-in-manifest %s package(s) (%d selected):", len(m.all), m.provider, len(m.selected))) + "\n")
+	b.WriteString(wizSubtitleStyle.Render(fmt.Sprintf("Discovered %d installed package(s) missing from the manifest (%d selected):", len(m.all), len(m.selected))) + "\n")
 	if m.filtering || m.filter.Value() != "" {
 		b.WriteString("Filter: " + m.filter.View() + "\n")
 	}
@@ -330,6 +429,11 @@ func (m importPickerModel) View() string {
 		start = m.cursor - maxVisible + 1
 	}
 	end := min(len(m.filtered), start+maxVisible)
+	// Size the name column to the longest visible name so providers line up.
+	nameW := 0
+	for pos := start; pos < end; pos++ {
+		nameW = max(nameW, len([]rune(m.all[m.filtered[pos]].Label())))
+	}
 	for pos := start; pos < end; pos++ {
 		idx := m.filtered[pos]
 		p := m.all[idx]
@@ -345,12 +449,13 @@ func (m importPickerModel) View() string {
 		if p.Tap != "" {
 			extra += " (" + p.Tap + ")"
 		}
-		label := p.Label() + extra
+		label := fmt.Sprintf("%-*s", nameW, p.Label())
 		if pos == m.cursor {
 			cursor = wizSelectedStyle.Render("> ")
 			label = wizSelectedStyle.Render(label)
 		}
-		b.WriteString(fmt.Sprintf("%s%s %s\n", cursor, check, label))
+		b.WriteString(fmt.Sprintf("%s%s %s  %s%s\n", cursor, check, label,
+			browseProviderStyle(p.Provider).Render(p.Provider), wizHelpStyle.Render(extra)))
 	}
 	if m.errMsg != "" {
 		b.WriteString("\n" + wizErrStyle.Render("✗ "+m.errMsg) + "\n")

@@ -8,13 +8,12 @@ import (
 )
 
 // newUpgradeCmd builds the `packages upgrade [package...]` subcommand,
-// supporting positional package names as well as `--provider`, `--tags`, and
-// `--all` filters.
+// supporting positional package names as well as `--provider` and `--tags`
+// filters. With no package names it upgrades every package in the manifest.
 //
 // Parameters:
 //   - opts: shared root CLI options.
 func newUpgradeCmd(opts *Options) *cobra.Command {
-	var all bool
 	var provs []string
 	var tags []string
 	cmd := &cobra.Command{
@@ -22,9 +21,6 @@ func newUpgradeCmd(opts *Options) *cobra.Command {
 		Short:             "Upgrade packages (all when none given; supports --provider and --tags)",
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if all && len(args) > 0 {
-				return fmt.Errorf("--all cannot be combined with package names")
-			}
 			pkgs, err := loadPackages(opts, args)
 			if err != nil {
 				return err
@@ -39,7 +35,6 @@ func newUpgradeCmd(opts *Options) *cobra.Command {
 			return runPackagesAction(cmd, opts, pkgs, actionOpts{actionName: "upgrade", stream: stream}, (*envkit.Manager).Upgrade)
 		},
 	}
-	cmd.Flags().BoolVarP(&all, "all", "a", false, "upgrade all matching packages")
 	cmd.Flags().StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
 	cmd.Flags().StringSliceVar(&tags, "tags", nil, "filter packages by tag(s) (e.g. --tags k8s,cli)")
 	_ = cmd.RegisterFlagCompletionFunc("provider", completeProviders())

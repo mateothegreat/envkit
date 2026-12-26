@@ -71,6 +71,7 @@ func TestCurlInstallWithInterpreterArgs(t *testing.T) {
 		Provider:    "curl",
 		URL:         "https://example.com/install.sh",
 		Interpreter: "bash -e",
+		Args:        []string{"--yes"},
 	}
 	if err := m.Install(context.Background(), []envkit.Package{pkg}); err != nil {
 		t.Fatal(err)
@@ -80,7 +81,7 @@ func TestCurlInstallWithInterpreterArgs(t *testing.T) {
 	}
 	interpCall := r.calls[1]
 	scriptPath := r.calls[0][3]
-	if len(interpCall) != 3 || interpCall[0] != "bash" || interpCall[1] != "-e" || interpCall[2] != scriptPath {
+	if len(interpCall) != 4 || interpCall[0] != "bash" || interpCall[1] != "-e" || interpCall[2] != scriptPath || interpCall[3] != "--yes" {
 		t.Fatalf("unexpected interpreter call: %v", interpCall)
 	}
 }

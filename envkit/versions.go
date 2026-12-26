@@ -15,6 +15,17 @@ type VersionProvider interface {
 	InstalledVersion(ctx context.Context, m *Manager, p Package) string
 }
 
+// LatestProvider is an optional interface implemented by providers that can
+// cheaply tell the newest available version of an installed package (typically
+// from one memoized "outdated" query), so [Manager.Upgrade] can skip the
+// upgrade command for packages that are already current.
+type LatestProvider interface {
+	// LatestVersion returns the newest available version of the installed
+	// package p. ok is false when the provider cannot tell, in which case
+	// the caller must run the upgrade to find out.
+	LatestVersion(ctx context.Context, m *Manager, p Package) (latest string, ok bool)
+}
+
 // InstalledVersions resolves currently installed versions for pkgs using fast
 // Tier 1 provider lookups ([VersionProvider]) across concurrent workers.
 //

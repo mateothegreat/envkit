@@ -1,6 +1,7 @@
 package packages
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -138,6 +139,7 @@ type editModel struct {
 	menuItems  []editMenuItem
 	menuCursor int
 	provCursor int
+	metaNote   string
 	done       bool
 	cancelled  bool
 }
@@ -201,9 +203,70 @@ func (m *editModel) rebuildMenu() {
 	}
 }
 
-func (m editModel) Init() tea.Cmd { return textinput.Blink }
+func (m editModel) Init() tea.Cmd {
+	return tea.Batch(textinput.Blink, m.fetchMissingMetadataCmd())
+}
+
+// fetchMissingMetadataCmd looks up the package description and documentation
+// URL when either is empty, using the source that matches the provider (see
+// [defaultFetchMetadata]).
+func (m editModel) fetchMissingMetadataCmd() tea.Cmd {
+	p := m.wiz.res.Package
+	if p.Description != "" && p.Docs != "" {
+		return nil
+	}
+	prov := p.Provider
+	key, tap := metadataLookupKey(p)
+	if key == "" {
+		return nil
+	}
+	return func() tea.Msg {
+		meta, err := metadataFetcher(context.Background(), prov, key, tap)
+		if err != nil {
+			return nil
+		}
+		return metadataFetchedMsg{provider: prov, key: key, meta: meta}
+	}
+}
+
+// applyMetadata fills the description and documentation URL from meta, but
+// only where the package has no value, so existing values are never replaced.
+func (m *editModel) applyMetadata(msg metadataFetchedMsg) {
+	p := &m.wiz.res.Package
+	if msg.provider != p.Provider {
+		return
+	}
+	var filled []string
+	if p.Description == "" && msg.meta.Description != "" {
+		p.Description = msg.meta.Description
+		filled = append(filled, "description")
+	}
+	if p.Docs == "" && msg.meta.Docs != "" {
+		p.Docs = msg.meta.Docs
+		filled = append(filled, "docs")
+	}
+	if len(filled) == 0 {
+		return
+	}
+	m.metaNote = fmt.Sprintf("auto-filled %s from %s (save to keep)", strings.Join(filled, " and "), msg.meta.Source)
+	// Show the fetched value when that field is open and still empty.
+	if m.stage == editStageField && m.wiz.input.Value() == "" {
+		switch m.wiz.currentStep().key {
+		case "docs":
+			m.wiz.input.SetValue(p.Docs)
+			m.wiz.input.CursorEnd()
+		case "description":
+			m.wiz.input.SetValue(p.Description)
+			m.wiz.input.CursorEnd()
+		}
+	}
+}
 
 func (m editModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if meta, isMeta := msg.(metadataFetchedMsg); isMeta {
+		m.applyMetadata(meta)
+		return m, nil
+	}
 	km, ok := msg.(tea.KeyMsg)
 	if !ok {
 		if m.stage == editStageField && m.wiz.currentStep().kind != stepConfirm && m.wiz.currentStep().kind != stepChoice {
@@ -328,6 +391,9 @@ func (m editModel) View() string {
 		data, err := yaml.Marshal(m.wiz.res.Package)
 		if err == nil {
 			b.WriteString(wizBoxStyle.Render(strings.TrimSpace(string(data))) + "\n\n")
+		}
+		if m.metaNote != "" {
+			b.WriteString(wizSelectedStyle.Render("✓ "+m.metaNote) + "\n\n")
 		}
 		b.WriteString(wizSubtitleStyle.Render("Choose a field to edit (or Save changes):"))
 		b.WriteString("\n\n")
