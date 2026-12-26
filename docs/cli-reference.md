@@ -33,6 +33,8 @@ envkit packages add goku \
 
 `envkit --version` (or `envkit -v`) prints the build version, for example `envkit v0.3.0`. Release builds set it with `-ldflags "-X main.version=<version>"` (`make install-cli` does this from `git describe`); other builds report the module version recorded by the Go toolchain, or `dev` under `go run`.
 
+`envkit config path` prints the packages file envkit uses, followed by every location it considers in precedence order and whether a file exists there. The location in use is marked `<- used`. Pass `--quiet` (`-q`) to print only the path, for example `$EDITOR "$(envkit config path -q)"`.
+
 #### Config File Discovery
 
 When `--file` is not set, `envkit` resolves the base config directory and `packages.yaml` in this order:

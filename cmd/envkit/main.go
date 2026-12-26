@@ -2,7 +2,7 @@
 // uninstalling, and inspecting developer tools declared in packages.yaml.
 //
 // Root persistent flags (--config, --file, --dry-run, --workers) are bound
-// here and shared with every subcommand group (currently `packages`).
+// here and shared with every subcommand group (`packages` and `config`).
 package main
 
 import (
@@ -69,5 +69,6 @@ func newRootCmd() *cobra.Command {
 	root.SetVersionTemplate("envkit {{.Version}}\n")
 
 	root.AddCommand(packages.NewCmd(opts))
+	root.AddCommand(newConfigCmd())
 	return root
 }
