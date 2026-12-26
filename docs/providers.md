@@ -75,7 +75,7 @@ plugins:
 
 Running via the command line:
 
-```sh
+```bash
 envkit packages add gobackup \
   --provider asdf \
   --bin gobackup \
