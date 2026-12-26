@@ -1011,7 +1011,7 @@ func (m browseModel) View() string {
 	const boxFrame = 4 // border (2) + horizontal padding (2)
 	innerH := max(height-4-2, 3)
 
-	leftInner := min(max(width*45/100-boxFrame, 36), 64)
+	leftInner := min(max(width*2/3-boxFrame, 36), 64)
 	rightInner := width - (leftInner + boxFrame) - 1 - boxFrame
 	p, hasCurrent := m.currentPackage()
 	showDetail := hasCurrent && rightInner >= 24
