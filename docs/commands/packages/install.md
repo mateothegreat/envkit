@@ -2,7 +2,6 @@
 
 Install missing packages (along with their transitive dependencies) declared in `packages.yaml`.
 
-[← Back to CLI Reference](../../cli-reference.md)
 [← Back to `envkit packages` Reference](index.md)
 
 ## Usage

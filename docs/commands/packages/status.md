@@ -2,7 +2,7 @@
 
 Print a compact 3-column installation status table (`NAME`, `PROVIDER`, `STATUS`) for packages in `packages.yaml`.
 
-[← Back to CLI Reference](../../cli-reference.md)
+[← Back to `envkit packages` Reference](index.md)
 
 ## Usage
 

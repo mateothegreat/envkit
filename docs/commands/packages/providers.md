@@ -2,7 +2,7 @@
 
 `envkit` manages tools across twelve package managers and package sources. Each provider handles installation, upgrade, uninstall, and version detection through native package manager queries.
 
-[← Back to CLI Reference](../../cli-reference.md)
+[← Back to `envkit packages` Reference](index.md)
 
 ## Provider Reference
 

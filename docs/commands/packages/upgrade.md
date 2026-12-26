@@ -2,7 +2,7 @@
 
 Upgrade selected, filtered, or all packages declared in `packages.yaml`.
 
-[← Back to CLI Reference](../../cli-reference.md)
+[← Back to `envkit packages` Reference](index.md)
 
 ## Usage
 

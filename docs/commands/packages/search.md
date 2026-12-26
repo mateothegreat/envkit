@@ -2,7 +2,7 @@
 
 Search packages in `packages.yaml` across all fields (name, executable, provider, description, tags, URL, package), check `PATH`, and detect installed versions.
 
-[← Back to CLI Reference](../../cli-reference.md)
+[← Back to `envkit packages` Reference](index.md)
 
 ## Usage
 

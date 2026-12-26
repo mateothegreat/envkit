@@ -2,7 +2,7 @@
 
 Uninstall packages from the system, with an interactive multi-select picker by default and optional manifest entry removal (`--remove`).
 
-[← Back to CLI Reference](../../cli-reference.md)
+[← Back to `envkit packages` Reference](index.md)
 
 ## Usage
 

@@ -2,7 +2,7 @@
 
 Check installation status and installed versions for packages in `packages.yaml` and print them as a table, JSON, or YAML.
 
-[← Back to CLI Reference](../../cli-reference.md)
+[← Back to `envkit packages` Reference](index.md)
 
 ## Usage
 

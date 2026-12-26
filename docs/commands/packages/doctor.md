@@ -2,7 +2,7 @@
 
 Validate `packages.yaml`, check required provider CLIs on `PATH`, verify `install_path`, report missing package binaries, and flag untrusted Homebrew taps.
 
-[← Back to CLI Reference](../../cli-reference.md)
+[← Back to `envkit packages` Reference](index.md)
 
 ## Usage
 

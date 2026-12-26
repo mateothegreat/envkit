@@ -2,7 +2,7 @@
 
 Interactively edit an existing package entry in `packages.yaml` via a Bubbletea form without hand-editing YAML.
 
-[← Back to CLI Reference](../../cli-reference.md)
+[← Back to `envkit packages` Reference](index.md)
 
 ## Usage
 

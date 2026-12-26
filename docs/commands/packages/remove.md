@@ -2,7 +2,7 @@
 
 Remove a package entry from `packages.yaml` without uninstalling the binary from the system.
 
-[← Back to CLI Reference](../../cli-reference.md)
+[← Back to `envkit packages` Reference](index.md)
 
 ## Usage
 

@@ -2,7 +2,7 @@
 
 Validate and add a package entry to `packages.yaml` (or launch the interactive Bubbletea wizard when invoked with no arguments and no flags).
 
-[← Back to CLI Reference](../../cli-reference.md)
+[← Back to `envkit packages` Reference](index.md)
 
 ## Usage
 

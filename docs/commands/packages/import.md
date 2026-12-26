@@ -2,7 +2,7 @@
 
 Discover locally installed tools missing from `packages.yaml` across `brew`, `uvx`, `asdf`, `npm`, `pnpm`, `helm`, `macports`, and `go` and import them.
 
-[← Back to CLI Reference](../../cli-reference.md)
+[← Back to `envkit packages` Reference](index.md)
 
 ## Usage
 
