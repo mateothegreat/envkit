@@ -55,17 +55,38 @@ func (m *Manager) InstalledVersions(ctx context.Context, pkgs []Package) map[str
 			defer wg.Done()
 			for i := range jobs {
 				p := pkgs[i]
+				m.logMu.Lock()
+				if m.OnStatusProgress != nil {
+					m.OnStatusProgress(ProgressEvent{Phase: "start", Package: p})
+				}
+				m.logMu.Unlock()
+
 				prov, err := m.provider(p)
 				if err != nil {
+					m.logMu.Lock()
+					if m.OnStatusProgress != nil {
+						m.OnStatusProgress(ProgressEvent{Phase: "done", Package: p})
+					}
+					m.logMu.Unlock()
 					continue
 				}
 				vp, ok := prov.(VersionProvider)
 				if !ok {
+					m.logMu.Lock()
+					if m.OnStatusProgress != nil {
+						m.OnStatusProgress(ProgressEvent{Phase: "done", Package: p})
+					}
+					m.logMu.Unlock()
 					continue
 				}
 				if v := strings.TrimSpace(vp.InstalledVersion(ctx, m, p)); v != "" {
 					results[i] = item{label: p.Label(), ver: v}
 				}
+				m.logMu.Lock()
+				if m.OnStatusProgress != nil {
+					m.OnStatusProgress(ProgressEvent{Phase: "done", Package: p})
+				}
+				m.logMu.Unlock()
 			}
 		}()
 	}
