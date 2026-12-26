@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/mateothegreat/envkit/envkit/util"
 )
 
 const (
@@ -107,7 +109,7 @@ func SearchDirs(opts PathOptions) []string {
 
 	// 4. $XDG_CONFIG_HOME/envkit and ~/.config/envkit
 	if opts.XDGConfigHome != "" {
-		add(filepath.Join(expandTilde(opts.XDGConfigHome, opts.HomeDir), "envkit"))
+		add(filepath.Join(util.ExpandTilde(opts.XDGConfigHome), "envkit"))
 	}
 	if opts.HomeDir != "" {
 		add(filepath.Join(opts.HomeDir, ".config", "envkit"))
@@ -132,10 +134,10 @@ func ResolvePackagesFile(opts PathOptions) string {
 	opts = fillPathDefaults(opts)
 
 	if opts.ConfigFlag != "" {
-		return resolveConfigTarget(expandTilde(opts.ConfigFlag, opts.HomeDir), DefaultPackagesFile)
+		return resolveConfigTarget(util.ExpandTilde(opts.ConfigFlag), DefaultPackagesFile)
 	}
 	if opts.EnvPath != "" {
-		return resolveConfigTarget(expandTilde(opts.EnvPath, opts.HomeDir), DefaultPackagesFile)
+		return resolveConfigTarget(util.ExpandTilde(opts.EnvPath), DefaultPackagesFile)
 	}
 
 	searchDirs := SearchDirs(opts)
@@ -168,10 +170,10 @@ func ResolveConfigDir(opts PathOptions) string {
 	opts = fillPathDefaults(opts)
 
 	if opts.ConfigFlag != "" {
-		return resolveConfigDirTarget(expandTilde(opts.ConfigFlag, opts.HomeDir))
+		return resolveConfigDirTarget(util.ExpandTilde(opts.ConfigFlag))
 	}
 	if opts.EnvPath != "" {
-		return resolveConfigDirTarget(expandTilde(opts.EnvPath, opts.HomeDir))
+		return resolveConfigDirTarget(util.ExpandTilde(opts.EnvPath))
 	}
 
 	searchDirs := SearchDirs(opts)
@@ -202,19 +204,6 @@ func fillPathDefaults(opts PathOptions) PathOptions {
 		opts.HomeDir, _ = os.UserHomeDir()
 	}
 	return opts
-}
-
-func expandTilde(p, home string) string {
-	if p == "" || home == "" {
-		return p
-	}
-	if p == "~" {
-		return home
-	}
-	if strings.HasPrefix(p, "~/") {
-		return filepath.Join(home, p[2:])
-	}
-	return p
 }
 
 func resolveConfigTarget(p, defaultFile string) string {
@@ -286,10 +275,10 @@ func PackagesFileCandidates(opts PathOptions) (string, []PathCandidate) {
 
 	config, env := "", ""
 	if opts.ConfigFlag != "" {
-		config = resolveConfigTarget(expandTilde(opts.ConfigFlag, opts.HomeDir), DefaultPackagesFile)
+		config = resolveConfigTarget(util.ExpandTilde(opts.ConfigFlag), DefaultPackagesFile)
 	}
 	if opts.EnvPath != "" {
-		env = resolveConfigTarget(expandTilde(opts.EnvPath, opts.HomeDir), DefaultPackagesFile)
+		env = resolveConfigTarget(util.ExpandTilde(opts.EnvPath), DefaultPackagesFile)
 	}
 	add("--config", config)
 	add(EnvPathVar, env)

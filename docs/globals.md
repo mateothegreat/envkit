@@ -4,6 +4,18 @@ All `envkit` commands inherit a shared set of root persistent flags and environm
 
 [← Back to CLI Reference](cli-reference.md)
 
+- [Global CLI Flags \& Environment](#global-cli-flags--environment)
+  - [Global Persistent Flags](#global-persistent-flags)
+    - [Root-Only Flag](#root-only-flag)
+  - [Flag Details](#flag-details)
+    - [`--config`, `-c`](#--config--c)
+    - [`--dry-run`, `-n`](#--dry-run--n)
+    - [`--workers`, `-w`](#--workers--w)
+  - [Environment Variables](#environment-variables)
+  - [Config File Discovery Precedence](#config-file-discovery-precedence)
+  - [Signal Handling \& TTY Behavior](#signal-handling--tty-behavior)
+  - [Examples](#examples)
+
 ## Global Persistent Flags
 
 These flags can be placed anywhere on the command line (before or after a subcommand):
@@ -63,11 +75,11 @@ Sets the maximum number of concurrent workers for status checks, metadata lookup
 
 1. `--config` / `-c`
 2. `ENVKIT_PATH`
-3. `./.envkit/packages.yaml` in the current working directory (highest priority in search)
-4. Recursive upward search for `.envkit/packages.yaml` from parent directories (`../.envkit/`, `../../.envkit/`, ...)
-5. `~/.envkit/packages.yaml`
-6. `$XDG_CONFIG_HOME/envkit/packages.yaml` (when set) and `~/.config/envkit/packages.yaml`
-7. `./packages.yaml` in the current working directory (fallback)
+3. `./packages.yaml` in the current working directory (fallback)
+4. `./.envkit/packages.yaml` in the current working directory (highest priority in search)
+5. Recursive upward search for `.envkit/packages.yaml` from parent directories (`../.envkit/`, `../../.envkit/`, ...)
+6. `~/.envkit/packages.yaml`
+7. `$XDG_CONFIG_HOME/envkit/packages.yaml` (when set) and `~/.config/envkit/packages.yaml`
 
 Use [`envkit config path`](commands/config.md) to inspect which path is active and see every searched location.
 

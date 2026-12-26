@@ -16,6 +16,7 @@ import (
 func newUpgradeCmd(opts *Options) *cobra.Command {
 	var provs []string
 	var tags []string
+	var verbose bool
 	cmd := &cobra.Command{
 		Use:               "upgrade [package...]",
 		Short:             "Upgrade packages (all when none given; supports --provider and --tags)",
@@ -32,11 +33,12 @@ func newUpgradeCmd(opts *Options) *cobra.Command {
 				return nil
 			}
 			stream := len(pkgs) == 1 && len(args) > 0
-			return runPackagesAction(cmd, opts, pkgs, actionOpts{actionName: "upgrade", stream: stream}, (*envkit.Manager).Upgrade)
+			return runPackagesAction(cmd, opts, pkgs, actionOpts{actionName: "upgrade", stream: stream, verbose: verbose}, (*envkit.Manager).Upgrade)
 		},
 	}
 	cmd.Flags().StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
 	cmd.Flags().StringSliceVar(&tags, "tags", nil, "filter packages by tag(s) (e.g. --tags k8s,cli)")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "print timestamped progress lines for each package")
 	_ = cmd.RegisterFlagCompletionFunc("provider", completeProviders())
 	_ = cmd.RegisterFlagCompletionFunc("tags", completeTags(opts))
 	return cmd

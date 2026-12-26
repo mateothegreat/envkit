@@ -97,6 +97,9 @@ type Manager struct {
 	// Install, Upgrade, and Uninstall, plus an end-of-run summary for Install.
 	// When nil, progress output is suppressed.
 	Progress io.Writer
+	// Verbose enables timestamped progress lines on Progress when true.
+	// When false, only the final summary is written (for TUI or non-verbose mode).
+	Verbose bool
 	// Color enables ANSI escape codes on Progress and summary lines. Callers
 	// typically enable this only when Progress is a TTY and NO_COLOR is unset.
 	Color bool
@@ -825,9 +828,6 @@ func newTracker(pkgs []Package) *tracker {
 //   - err: nil on success, errNoProvider or errAlreadyInstalled when skipped,
 //     or the failure error.
 func (m *Manager) reportStart(tr *tracker, action string, p Package) {
-	if m.OnProgress == nil {
-		return
-	}
 	m.logMu.Lock()
 	defer m.logMu.Unlock()
 	c := tr.byProv[p.Provider]
@@ -835,15 +835,25 @@ func (m *Manager) reportStart(tr *tracker, action string, p Package) {
 	if c != nil {
 		provDone, provTotal = c.done, c.total
 	}
-	m.OnProgress(ProgressEvent{
-		Action:    action,
-		Phase:     "start",
-		Package:   p,
-		ProvDone:  provDone,
-		ProvTotal: provTotal,
-		TotalDone: tr.done,
-		Total:     tr.total,
-	})
+	if m.OnProgress != nil {
+		m.OnProgress(ProgressEvent{
+			Action:    action,
+			Phase:     "start",
+			Package:   p,
+			ProvDone:  provDone,
+			ProvTotal: provTotal,
+			TotalDone: tr.done,
+			Total:     tr.total,
+		})
+	}
+	// Print first-line message to Progress when verbose mode is enabled
+	if m.Progress != nil && m.Verbose {
+		fmt.Fprintf(m.Progress, "%s %s %s with %s provider\n",
+			time.Now().Format("2006-01-02 15:04:05"),
+			m.paint(colorGreen, action+"ing"),
+			p.Label(),
+			p.Provider)
+	}
 }
 
 func (m *Manager) report(tr *tracker, action string, p Package, err error) {
@@ -910,7 +920,7 @@ func (m *Manager) report(tr *tracker, action string, p Package, err error) {
 			Total:       tr.total,
 		})
 	}
-	if m.Progress == nil {
+	if m.Progress == nil || !m.Verbose {
 		return
 	}
 	count := fmt.Sprintf("%d/%d", c.done, c.total)

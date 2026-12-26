@@ -28,6 +28,7 @@ import (
 func newUninstallCmd(opts *Options) *cobra.Command {
 	var all bool
 	var remove bool
+	var verbose bool
 	var provs []string
 	var tags []string
 	cmd := &cobra.Command{
@@ -76,7 +77,7 @@ func newUninstallCmd(opts *Options) *cobra.Command {
 			}
 
 			stream := len(pkgs) == 1 && len(args) > 0
-			if err := runPackagesAction(cmd, opts, pkgs, actionOpts{actionName: "uninstall", stream: stream}, (*envkit.Manager).Uninstall); err != nil {
+			if err := runPackagesAction(cmd, opts, pkgs, actionOpts{actionName: "uninstall", stream: stream, verbose: verbose}, (*envkit.Manager).Uninstall); err != nil {
 				return err
 			}
 			if !remove || opts.DryRun {
@@ -99,6 +100,7 @@ func newUninstallCmd(opts *Options) *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "uninstall all packages in the packages file")
 	cmd.Flags().BoolVar(&remove, "remove", false, "remove uninstalled package(s) from the packages file")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "print timestamped progress lines for each package")
 	cmd.Flags().StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
 	cmd.Flags().StringSliceVar(&tags, "tags", nil, "filter packages by tag(s) (e.g. --tags k8s,cli)")
 	_ = cmd.RegisterFlagCompletionFunc("provider", completeProviders())
