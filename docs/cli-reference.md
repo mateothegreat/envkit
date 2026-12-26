@@ -2,11 +2,12 @@
 
 `envkit` exposes package management operations under `envkit packages <subcommand>`, plus configuration inspection under `envkit config` and shell completions under `envkit completion`. All commands share [global persistent flags](globals.md) for manifest location, dry-run mode, and worker concurrency.
 
-## Quick Example
+## Quick Examples
 
-```bash
-# List every package and its installation status
-$ envkit packages list
+List every package and its installation status:
+
+```properties
+envkit packages list
 
 NAME                         VERSION     PROVIDER  EXECUTABLE                  DESCRIPTION                                                                                                                                                                                   STATUS
 @opencode/cli                2.6.7       npm       opencode                    The open source coding agent.                                                                                                                                                                 installed
@@ -22,18 +23,36 @@ zoxide                       0.9.9       brew      zoxide                      S
 
 ```
 
-```sh
+Dry-run installing a single package and its transitive dependencies:
 
-# Dry-run installing a single package and its transitive dependencies
-envkit -n packages install fzf-tab
+```properties
+envkit --dry-run packages install fzf-tab
 
-# Add a curl installer script, run it via sh, and save it to packages.yaml
+$ git clone https://github.com/Aloxaf/fzf-tab /Users/mateo/.fzf-tab
+
+summary (1 total, 0s): 1 installed, 0 already installed, 0 failed
+```
+
+Add a curl installer script, run it via sh, and save it to packages.yaml:
+
+```properties
 envkit packages add goku \
   --provider curl \
   --url https://raw.githubusercontent.com/jcaromiq/goku/v3.0.0/scripts/install.sh \
   --interpreter sh \
   --target /usr/local/bin \
   --install
+
+goku-macOS-x86_64
+Downloading goku from https://github.com/jcaromiq/goku/releases/download/v3.0.0/goku-macOS-x86_64.tar.gz ...
+
+2026-12-26 09:22:37 (24.3 MB/s) - ‘/var/folders/jl/sjm9dx655cs24z0s93zmfx7r0000gn/T/tmp.vsmi5wpfdu/input.tar.gz’ saved [2547489/2547489]
+
+Moving /var/folders/jl/sjm9dx655cs24z0s93zmfx7r0000gn/T/tmp.vsmi5wpfdu/goku to ./goku ...
+
+You can now run the goku using './goku'
+
+summary (1 total, 2.71s): 1 installed, 0 already installed, 0 failed
 ```
 
 ## Global Flags
@@ -41,6 +60,13 @@ envkit packages add goku \
 See [Global CLI Flags & Environment](globals.md) for full details on `--config` (`-c`), `--dry-run` (`-n`), `--workers` (`-w`), `--version` (`-v`), `ENVKIT_PATH`, `NO_COLOR`, config file discovery precedence, and `Ctrl+C` handling.
 
 ## Commands
+
+### Top-Level Commands
+
+| Command                                | Usage                                             | Purpose                                                                  |
+| -------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
+| [`config`](commands/config.md)         | `envkit config path [-q]`                         | Print the resolved `packages.yaml` path and every search location        |
+| [`completion`](commands/completion.md) | `envkit completion <bash\|zsh\|fish\|powershell>` | Generate shell completions with dynamic package, tag, and provider hints |
 
 ### Package Subcommands (`envkit packages`)
 
@@ -59,13 +85,6 @@ See [Global CLI Flags & Environment](globals.md) for full details on `--config` 
 | [`status`](commands/packages/status.md)             | `envkit packages status [package...]`     | Print compact 3-column status (`NAME`, `PROVIDER`, `STATUS`)                                                                            |
 | [`uninstall`](commands/packages/uninstall.md)       | `envkit packages uninstall [package...]`  | Uninstall packages (interactive multi-select picker when bare; `--all` or filters for batch)                                            |
 | [`upgrade`](commands/packages/upgrade.md)           | `envkit packages upgrade [package...]`    | Upgrade selected, filtered, or all packages                                                                                             |
-
-### Top-Level Commands
-
-| Command                                | Usage                                             | Purpose                                                                  |
-| -------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
-| [`config`](commands/config.md)         | `envkit config path [-q]`                         | Print the resolved `packages.yaml` path and every search location        |
-| [`completion`](commands/completion.md) | `envkit completion <bash\|zsh\|fish\|powershell>` | Generate shell completions with dynamic package, tag, and provider hints |
 
 ## Shared Execution Model
 
