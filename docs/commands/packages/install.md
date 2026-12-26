@@ -12,15 +12,16 @@ envkit packages install [package...] [flags]
 
 ## Flags
 
-| Flag           | Short | Type       | Default | Description                                                                                                |
-| -------------- | ----- | ---------- | ------- | ---------------------------------------------------------------------------------------------------------- |
-| `--all`        | `-a`  | `bool`     | `false` | Install all packages in `packages.yaml` non-interactively                                                  |
-| `--missing`    | —     | `bool`     | `false` | Install only packages that are not currently installed                                                     |
-| `--provider`   | —     | `[]string` | `nil`   | Filter packages by provider(s) (e.g. `--provider brew,uvx`)                                                |
-| `--tags`       | —     | `[]string` | `nil`   | Filter by tag(s) when no package names given, or attach/save tags onto targeted package(s)                 |
-| `--dependency` | —     | `[]string` | `nil`   | Repeatable dependency name(s) to install first and save onto targeted package(s)                           |
-| `--command`    | —     | `[]string` | `nil`   | Repeatable post-install command(s) to run (even if already installed) and save onto targeted package(s)    |
-| `--sudo`       | —     | `bool`     | `false` | Run post-install commands (and `curl` installs) with `sudo` and save `sudo: true` onto targeted package(s) |
+| Flag           | Short | Type       | Default | Description                                                                                                                    |
+| -------------- | ----- | ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `--all`        | `-a`  | `bool`     | `false` | Install all packages in `packages.yaml` non-interactively                                                                      |
+| `--missing`    | —     | `bool`     | `false` | Install only packages that are not currently installed                                                                         |
+| `--provider`   | —     | `[]string` | `nil`   | Filter packages by provider(s): `asdf`, `brew`, `curl`, `github`, `git`, `go`, `helm`, `macports`, `npm`, `pnpm`, `pip`, `uvx` |
+| `--tags`       | —     | `[]string` | `nil`   | Filter by tag(s) when no package names given, or attach/save tags onto targeted package(s)                                     |
+| `--dependency` | —     | `[]string` | `nil`   | Repeatable dependency name(s) to install first and save onto targeted package(s)                                               |
+| `--command`    | —     | `[]string` | `nil`   | Repeatable post-install command(s) to run (even if already installed) and save onto targeted package(s)                        |
+| `--sudo`       | —     | `bool`     | `false` | Run post-install commands (and `curl` installs) with `sudo` and save `sudo: true` onto targeted package(s)                     |
+| `--verbose`    | `-v`  | `bool`     | `false` | Print timestamped progress lines for each package (instead of TUI or summary-only mode)                                        |
 
 [Global flags](../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
 
@@ -58,6 +59,15 @@ envkit packages install git-split-diffs \
 
 # Run a git package's ./install script under sudo and save sudo: true
 envkit packages install goto --sudo
+
+# Print timestamped progress lines instead of TUI progress bar
+envkit packages install --verbose
+# Output: 2026-12-26 01:13:00 installing ripgrep with brew provider
+#         2026-12-26 01:13:05 [ripgrep:brew] 1/3 installed
+#         2026-12-26 01:13:06 installing jq with brew provider
+#         2026-12-26 01:13:10 [jq:brew] 2/3 already installed
+#         ...
+#         summary (3 total, 15s): 1 installed, 2 already installed, 0 failed
 ```
 
 ## Notes

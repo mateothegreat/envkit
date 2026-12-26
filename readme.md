@@ -5,6 +5,16 @@ Declare, install, upgrade, and inspect your developer tools across twelve packag
 > [!NOTE]
 > Full documentation lives in [docs/](docs/readme.md) — jump straight to the [CLI Reference](docs/cli-reference.md) or [Configuration Guide](docs/configuration.md).
 
+## Table of Contents
+
+- [Documentation Index](docs/readme.md)
+- [CLI Reference](docs/cli-reference.md)
+- [Global CLI Flags](docs/globals.md)
+- [Configuration (](docs/configuration.md)`packages.yaml`[)](docs/configuration.md)
+- [Providers](docs/providers.md)
+- [Dependencies & Post-Install Commands](docs/dependencies-and-commands.md)
+- [Go Library API](docs/go-library.md)
+
 ## Features
 
 - One `packages.yaml` manifest for twelve providers: `asdf`, `brew`, `go`, `npm`, `pnpm`, `curl`, `github`, `git`, `helm`, `macports`, `pip`, and `uvx` 📦.
@@ -25,7 +35,7 @@ You need Go `1.27.5` or newer (as declared in [go.mod](go.mod)) plus whichever p
 Install the latest tagged release into `$(go env GOPATH)/bin/envkit`:
 
 ```bash
-go install github.com/mateothegreat/envkit/cmd/envkit@v0.12.0
+go install github.com/mateothegreat/envkit/cmd/envkit@latest
 ```
 
 Or build from source:
@@ -131,16 +141,6 @@ envkit packages add diff-so-fancy \
 > [!NOTE]
 > `envkit packages upgrade` has no `--all` flag — running it with no package names upgrades every package in your manifest. Same goes for `envkit packages install` with no arguments: it installs everything non-interactively.
 
-## Table of Contents
-
-- [Documentation Index](docs/readme.md)
-- [CLI Reference](docs/cli-reference.md)
-- [Global CLI Flags](docs/globals.md)
-- [Configuration (](docs/configuration.md)`packages.yaml`[)](docs/configuration.md)
-- [Providers](docs/providers.md)
-- [Dependencies & Post-Install Commands](docs/dependencies-and-commands.md)
-- [Go Library API](docs/go-library.md)
-
 ## How it works
 
 When you run a command, `envkit` loads and validates your manifest, topologically sorts any cross-provider dependencies, and fans out work by provider—running shared-lock package managers (`brew`, `macports`, `npm`, `pnpm`, `pip`) serially while running all others concurrently up to `--workers` (default `10`).
@@ -169,3 +169,31 @@ Under the hood, a few design choices keep runs fast and your manifest clean:
 - **PATH-first status detection**: Before shelling out to slower package managers, `envkit` checks `PATH` via `exec.LookPath` and memoizes read-only queries like `brew list --versions` once per run.
 - **Transitive dependencies & post-install commands**: Dependencies install first across providers via per-package completion gates, followed by sequential `sh -c` commands (or `sudo sh -c` when `sudo: true`).
 - **Safe dry-run & pre-write validation**: `--dry-run` (`-n`) logs mutating commands without running them or saving flag updates, and `packages add --install` validates and installs before writing to `packages.yaml`.
+
+## Development & Releases
+
+**Version management:** Versions are hardcoded in [`cmd/envkit/version.go`](cmd/envkit/version.go) and automatically updated at build time. The makefile automates the full release workflow:
+
+```bash
+make release  # Bumps version (via svu minor), commits, tags, pushes, and builds
+```
+
+This command:
+
+1. Calculates next semantic version via [`svu`](https://github.com/caarlos0/svu) (e.g., `0.14.0` → `0.15.0`)
+2. Updates `cmd/envkit/version.go` with the new version
+3. Commits and tags the change on the main branch
+4. Pushes commits and tags to GitHub
+5. Builds and installs the CLI to `$GOPATH/bin/envkit`
+
+**Installing a specific release:** Users install tagged releases explicitly:
+
+```bash
+go install github.com/mateothegreat/envkit/cmd/envkit@v0.15.0
+```
+
+**Testing locally:** `make install-cli` builds from the current `cmd/envkit/version.go`:
+
+```bash
+make install-cli
+```

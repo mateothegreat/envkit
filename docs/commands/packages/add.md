@@ -14,7 +14,7 @@ envkit packages add [name] [flags]
 
 | Flag            | Type       | Default                   | Description                                                                                                                      |
 | --------------- | ---------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `--provider`    | `string`   | _(required)_              | Provider name: `asdf`, `brew`, `go`, `npm`, `pnpm`, `curl`, `github`, `git`, `helm`, `macports`, `pip`, `uvx`                    |
+| `--provider`    | `string`   | _(required)_              | Provider name: `asdf`, `brew`, `curl`, `github`, `git`, `go`, `helm`, `macports`, `npm`, `pnpm`, `pip`, `uvx`                    |
 | `--version`     | `string`   | `latest`                  | Version/tag pin or `latest`                                                                                                      |
 | `--bin`         | `string`   | `<name>`                  | Executable filename written to YAML `executable:` for `PATH` checks and binary placement                                         |
 | `--url`         | `string`   | `""`                      | Provider-specific source URL, Go module path, or GitHub `owner/repo`                                                             |
