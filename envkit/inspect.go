@@ -191,6 +191,10 @@ func (m *Manager) runVersionProbe(
 ) (string, error) {
 	if _, ok := m.runner().(ExecRunner); ok {
 		cmd := exec.CommandContext(ctx, binPath, args...)
+		// Without WaitDelay, a child that inherits the output pipe (for example a
+		// version wrapper that spawns a daemon) keeps Wait blocked after the
+		// timeout kills the probe, which hangs `packages search` and `list`.
+		cmd.WaitDelay = 500 * time.Millisecond
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}

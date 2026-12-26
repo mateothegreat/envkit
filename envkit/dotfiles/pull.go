@@ -3,7 +3,8 @@ package dotfiles
 
 import (
 	"fmt"
-	"os/exec"
+
+	"github.com/go-git/go-git/v5"
 )
 
 // PullOptions holds configuration for pull operations.
@@ -51,20 +52,34 @@ func PullDotfile(dotfile *Dotfile, opts PullOptions) (string, error) {
 
 // gitPull pulls commits from the remote repository.
 func gitPull(sourcePath, branch string, dryRun bool) error {
-	pullArgs := []string{"-C", sourcePath, "pull"}
-
-	if branch != "" {
-		pullArgs = append(pullArgs, "origin", branch)
-	}
-
 	if dryRun {
-		fmt.Printf("[dry-run] git %v\n", pullArgs)
+		args := []string{"pull"}
+		if branch != "" {
+			args = append(args, "origin", branch)
+		}
+		fmt.Printf("[dry-run] git %v\n", args)
 		return nil
 	}
 
-	gitCmd := exec.Command("git", pullArgs...)
-	if output, err := gitCmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s", string(output))
+	repo, err := git.PlainOpen(sourcePath)
+	if err != nil {
+		return fmt.Errorf("failed to open repository: %w", err)
+	}
+
+	worktree, err := repo.Worktree()
+	if err != nil {
+		return fmt.Errorf("failed to get worktree: %w", err)
+	}
+
+	opts := &git.PullOptions{
+		RemoteName:        "origin",
+		RecurseSubmodules: git.DefaultSubmoduleRecursionDepth,
+		Force:             true,
+	}
+
+	err = worktree.Pull(opts)
+	if err != nil && err != git.NoErrAlreadyUpToDate {
+		return fmt.Errorf("failed to pull changes: %w", err)
 	}
 
 	return nil

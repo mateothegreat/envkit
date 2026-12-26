@@ -4,8 +4,11 @@ package dotfiles
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"time"
+
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
 // PushOptions holds configuration for push operations.
@@ -95,18 +98,26 @@ func isGitRepository(sourcePath string, dryRun bool) error {
 }
 
 // gitAdd stages all changes in the working directory, including untracked files.
-// Uses 'git add -A' to stage everything for commit.
+// Uses go-git worktree.Add to stage everything for commit.
 func gitAdd(sourcePath string, dryRun bool) error {
-	addArgs := []string{"-C", sourcePath, "add", "-A"}
-
 	if dryRun {
-		fmt.Printf("[dry-run] git %v\n", addArgs)
+		fmt.Printf("[dry-run] git add -A\n")
 		return nil
 	}
 
-	gitCmd := exec.Command("git", addArgs...)
-	if output, err := gitCmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s", string(output))
+	repo, err := git.PlainOpen(sourcePath)
+	if err != nil {
+		return fmt.Errorf("failed to open repository: %w", err)
+	}
+
+	worktree, err := repo.Worktree()
+	if err != nil {
+		return fmt.Errorf("failed to get worktree: %w", err)
+	}
+
+	_, err = worktree.Add(".")
+	if err != nil {
+		return fmt.Errorf("failed to add changes: %w", err)
 	}
 
 	return nil
@@ -118,61 +129,124 @@ func hasChangesInIndex(sourcePath string, dryRun bool) (bool, error) {
 		return true, nil
 	}
 
-	// Use git diff --cached to check for staged changes
-	diffCmd := exec.Command("git", "-C", sourcePath, "diff", "--cached", "--exit-code")
-	err := diffCmd.Run()
-	if err == nil {
-		// exit code 0 means no changes
-		return false, nil
+	repo, err := git.PlainOpen(sourcePath)
+	if err != nil {
+		return false, fmt.Errorf("failed to open repository: %w", err)
 	}
 
-	// Check if it's the expected "no changes" exit code (1)
-	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
-		// exit code 1 means there are changes
-		return true, nil
+	worktree, err := repo.Worktree()
+	if err != nil {
+		return false, fmt.Errorf("failed to get worktree: %w", err)
 	}
 
-	// Any other error
-	return false, err
+	status, err := worktree.Status()
+	if err != nil {
+		return false, fmt.Errorf("failed to get status: %w", err)
+	}
+
+	// Check if any files are staged (not Unmodified and not Untracked in worktree)
+	for _, change := range status {
+		if change.Staging != git.Unmodified {
+			return true, nil
+		}
+	}
+
+	return false, nil
 }
 
 // gitCommit creates a commit with the given message.
 func gitCommit(sourcePath, message string, dryRun bool) error {
-	commitArgs := []string{"-C", sourcePath, "commit", "-m", message}
-
 	if dryRun {
-		fmt.Printf("[dry-run] git %v\n", commitArgs)
+		fmt.Printf("[dry-run] git commit -m %q\n", message)
 		return nil
 	}
 
-	gitCmd := exec.Command("git", commitArgs...)
-	if output, err := gitCmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s", string(output))
+	repo, err := git.PlainOpen(sourcePath)
+	if err != nil {
+		return fmt.Errorf("failed to open repository: %w", err)
+	}
+
+	worktree, err := repo.Worktree()
+	if err != nil {
+		return fmt.Errorf("failed to get worktree: %w", err)
+	}
+
+	// Get git user info from system config
+	name, email, err := getGitUserInfo(sourcePath)
+	if err != nil {
+		// Use defaults if we can't read config
+		name = "dotfiles"
+		email = "dotfiles@localhost"
+	}
+
+	signature := &object.Signature{
+		Name:  name,
+		Email: email,
+		When:  time.Now(),
+	}
+
+	_, err = worktree.Commit(message, &git.CommitOptions{
+		All:       false,
+		Author:    signature,
+		Committer: signature,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to commit changes: %w", err)
 	}
 
 	return nil
 }
 
+// getGitUserInfo retrieves git user name and email from git config
+func getGitUserInfo(path string) (name, email string, err error) {
+	repo, err := git.PlainOpen(path)
+	if err != nil {
+		return "", "", err
+	}
+
+	cfg, err := repo.Config()
+	if err == nil && cfg != nil {
+		if user := cfg.User.Name; user != "" {
+			name = user
+		}
+		if mail := cfg.User.Email; mail != "" {
+			email = mail
+		}
+	}
+
+	return name, email, nil
+}
+
 // gitPush pushes commits to the remote repository.
 func gitPush(sourcePath, branch string, force, dryRun bool) error {
-	pushArgs := []string{"-C", sourcePath, "push"}
-
-	if force {
-		pushArgs = append(pushArgs, "--force")
-	}
-
-	if branch != "" {
-		pushArgs = append(pushArgs, "origin", branch)
-	}
-
 	if dryRun {
-		fmt.Printf("[dry-run] git %v\n", pushArgs)
+		args := []string{"push"}
+		if force {
+			args = append(args, "--force")
+		}
+		if branch != "" {
+			args = append(args, "origin", branch)
+		}
+		fmt.Printf("[dry-run] git %v\n", args)
 		return nil
 	}
 
-	gitCmd := exec.Command("git", pushArgs...)
-	if output, err := gitCmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s", string(output))
+	repo, err := git.PlainOpen(sourcePath)
+	if err != nil {
+		return fmt.Errorf("failed to open repository: %w", err)
+	}
+
+	opts := &git.PushOptions{
+		RemoteName: "origin",
+		Force:      force,
+	}
+
+	err = repo.Push(opts)
+	if err != nil {
+		if err == git.NoErrAlreadyUpToDate {
+			return nil
+		}
+		return fmt.Errorf("failed to push changes: %w", err)
 	}
 
 	return nil
