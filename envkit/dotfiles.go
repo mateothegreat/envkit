@@ -66,6 +66,35 @@ type Dotfile struct {
 
 	// Sudo, when true, executes post-link commands through `sudo`.
 	Sudo bool `yaml:"sudo,omitempty"`
+
+	// Profiles groups profiles with their own rules.
+	// Each profile can have different rules for different environments.
+	// Example: "dev" profile with dev-specific rules, "prod" for production.
+	Profiles map[string]*Profile `yaml:"profiles,omitempty"`
+}
+
+// Profile represents a collection of rules for a specific environment or profile.
+type Profile struct {
+	// Rules are file/directory rules specific to this profile.
+	Rules []*Rule `yaml:"rules,omitempty"`
+}
+
+// Rule represents a single file or directory rule within a profile.
+type Rule struct {
+	// Source is the file/directory path within the dotfiles repository.
+	Source string `yaml:"source,omitempty"`
+
+	// Target is the destination path where this rule's source is linked/copied.
+	Target string `yaml:"target,omitempty"`
+
+	// Link determines whether to symlink (true) or copy (false).
+	Link bool `yaml:"link,omitempty"`
+
+	// Commands are post-link shell commands executed for this rule.
+	Commands []string `yaml:"commands,omitempty"`
+
+	// Backup, when true, saves the original target to `<target>.bak`.
+	Backup bool `yaml:"backup,omitempty"`
 }
 
 // Label returns the canonical identifier for d (always d.Name).

@@ -99,6 +99,8 @@ func NewCmd(opts *Options) *cobra.Command {
 		newAddCmd(opts),
 		newBrowseCmd(opts),
 		newDoctorCmd(opts),
+		newPullCmd(opts),
+		newPushCmd(opts),
 	)
 
 	return cmd
