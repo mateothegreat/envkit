@@ -69,7 +69,7 @@ func newInstallCmd(opts *Options) *cobra.Command {
 				for _, p := range filtered {
 					names = append(names, p.Label())
 				}
-				return runAction(cmd, opts, names, true, (*envkit.Manager).Install, false)
+			return runAction(cmd, opts, names, true, (*envkit.Manager).Install, verbose)
 			}
 
 			if len(tags) == 0 && len(deps) == 0 && len(cmds) == 0 && !sudo {
@@ -97,9 +97,9 @@ func newInstallCmd(opts *Options) *cobra.Command {
 					for _, p := range filtered {
 						names = append(names, p.Label())
 					}
-				return runAction(cmd, opts, names, true, (*envkit.Manager).Install, false)
-			}
-			return runAction(cmd, opts, selected, true, (*envkit.Manager).Install, false)
+					return runAction(cmd, opts, names, true, (*envkit.Manager).Install, verbose)
+				}
+				return runAction(cmd, opts, selected, true, (*envkit.Manager).Install, verbose)
 			}
 			if len(selected) == 0 {
 				switch {
