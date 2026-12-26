@@ -25,7 +25,7 @@ zoxide                       0.9.9       brew      zoxide                      S
 
 Dry-run installing a single package and its transitive dependencies:
 
-```properties
+```bash
 envkit --dry-run packages install fzf-tab
 
 $ git clone https://github.com/Aloxaf/fzf-tab /Users/mateo/.fzf-tab
