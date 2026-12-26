@@ -4,9 +4,25 @@
 
 ## Quick Example
 
-```sh
+```bash
 # List every package and its installation status
-envkit packages list
+$ envkit packages list
+
+NAME                         VERSION     PROVIDER  EXECUTABLE                  DESCRIPTION                                                                                                                                                                                   STATUS
+@opencode/cli                2.6.7       npm       opencode                    The open source coding agent.                                                                                                                                                                 installed
+aicommit                     1.0.0       brew      aicommit                    AI-assisted Git commit messages                                                                                                                                                               installed
+air                          0.13.0      brew      air                         Fast and opinionated formatter for R code                                                                                                                                                     installed
+
+...[snipped]...
+
+yamllint                     1.38.0      asdf      yamllint                    Linter for YAML files                                                                                                                                                                         installed
+yq                           4.55.1      asdf      yq                          Command-line YAML, JSON, and XML processor                                                                                                                                                    installed
+zedis                        0.8.3       brew      zedis                       Redis GUI built with Rust and GPUI                                                                                                                                                            installed
+zoxide                       0.9.9       brew      zoxide                      Shell extension to navigate your filesystem faster                                                                                                                                            installed
+
+```
+
+```sh
 
 # Dry-run installing a single package and its transitive dependencies
 envkit -n packages install fzf-tab
