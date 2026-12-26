@@ -1,0 +1,229 @@
+package packages
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"text/tabwriter"
+
+	"github.com/mateothegreat/envkit/envkit"
+	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+)
+
+// listRow is the serialized row structure emitted by `packages list` across
+// table, JSON, and YAML output formats.
+type listRow struct {
+	// Name is the package's canonical [envkit.Package.Label].
+	Name string `json:"name" yaml:"name"`
+	// Version is the detected installed version when available, falling back to
+	// the configured version pin or "latest".
+	Version string `json:"version" yaml:"version"`
+	// InstalledVersion is the detected currently installed version (omitted
+	// when unavailable).
+	InstalledVersion string `json:"installed_version,omitempty" yaml:"installed_version,omitempty"`
+	// Provider is the package manager name (such as "brew" or "asdf").
+	Provider string `json:"provider" yaml:"provider"`
+	// Executable is the binary name declared in packages.yaml.
+	Executable string `json:"executable" yaml:"executable"`
+	// URL is the install source URL/module path, if configured.
+	URL string `json:"url" yaml:"url"`
+	// Description is the optional human-readable package summary (included in
+	// JSON/YAML when non-empty).
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
+	// Tags holds optional user-defined labels configured for the package.
+	Tags []string `json:"tags,omitempty" yaml:"tags,omitempty"`
+	// Dependencies lists names of packages that must be installed first.
+	Dependencies []string `json:"dependencies,omitempty" yaml:"dependencies,omitempty"`
+	// Commands lists post-install shell commands configured for the package.
+	Commands []string `json:"commands,omitempty" yaml:"commands,omitempty"`
+	// Status is the human-readable installation state produced by [statusText].
+	Status string `json:"status" yaml:"status"`
+}
+
+// newListCmd builds the `packages list [package...]` subcommand, which checks
+// installation status concurrently via [envkit.Manager.Status] and renders the
+// results as a formatted table (default), JSON, or YAML (`--output` / `-o`).
+//
+// Parameters:
+//   - opts: shared root CLI options providing File and Workers.
+func newListCmd(opts *Options) *cobra.Command {
+	var output string
+	var provs []string
+	var tags []string
+	var missing bool
+	cmd := &cobra.Command{
+		Use:               "list [package...]",
+		Short:             "List packages from the file",
+		ValidArgsFunction: completePackageNames(opts),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			pkgs, err := loadPackages(opts, args)
+			if err != nil {
+				return err
+			}
+			pkgs = envkit.FilterByProviders(pkgs, provs)
+			pkgs = envkit.FilterByTags(pkgs, tags)
+
+			mgr := newManager(cmd, opts)
+			mgr.Color = useColor(cmd.OutOrStdout())
+			results := mgr.Status(cmd.Context(), pkgs)
+			installedPkgs := make([]envkit.Package, 0, len(results))
+			for _, r := range results {
+				if r.Installed {
+					installedPkgs = append(installedPkgs, r.Package)
+				}
+			}
+			versions := mgr.InstalledVersions(cmd.Context(), installedPkgs)
+			rows := make([]listRow, 0, len(results))
+			for _, r := range results {
+				if missing && r.Installed {
+					continue
+				}
+				var depNames []string
+				for _, d := range r.Package.Dependencies {
+					depNames = append(depNames, d.Name)
+				}
+				installedVer := versions[r.Package.Label()]
+				displayVer := r.Package.Version
+				if installedVer != "" {
+					displayVer = installedVer
+				}
+				rows = append(rows, listRow{
+					Name:             r.Package.Label(),
+					Version:          displayVer,
+					InstalledVersion: installedVer,
+					Provider:         r.Package.Provider,
+					Executable:       r.Package.Executable,
+					URL:              r.Package.URL,
+					Description:      r.Package.Description,
+					Tags:             r.Package.Tags,
+					Dependencies:     depNames,
+					Commands:         r.Package.Commands,
+					Status:           statusText(r),
+				})
+			}
+			out := cmd.OutOrStdout()
+			switch output {
+			case "table":
+				return writeTable(out, rows, mgr)
+			case "json":
+				enc := json.NewEncoder(out)
+				enc.SetIndent("", "  ")
+				return enc.Encode(rows)
+			case "yaml":
+				data, err := yaml.Marshal(rows)
+				if err != nil {
+					return err
+				}
+				_, err = out.Write(data)
+				return err
+			default:
+				return fmt.Errorf("unknown output %q (want table, json, or yaml)", output)
+			}
+		},
+	}
+	cmd.Flags().StringVarP(&output, "output", "o", "table", "output format: table, json, yaml")
+	cmd.Flags().StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
+	cmd.Flags().StringSliceVar(&tags, "tags", nil, "filter packages by tag(s) (e.g. --tags a,b,c)")
+	cmd.Flags().BoolVar(&missing, "missing", false, "show only packages that are not installed")
+	_ = cmd.RegisterFlagCompletionFunc("provider", completeProviders())
+	_ = cmd.RegisterFlagCompletionFunc("tags", completeTags(opts))
+	return cmd
+}
+
+// writeTable renders rows as an aligned column table to w.
+//
+// When mgr.Color is false, [text/tabwriter.Writer] computes dynamic column
+// widths. When mgr.Color is true, fixed-width formatting is used before
+// wrapping each row in ANSI escape codes, because tabwriter counts escape
+// bytes as visible characters and would misalign columns.
+//
+// Parameters:
+//   - w: destination output writer.
+//   - rows: package rows to render.
+//   - mgr: manager consulted for mgr.Color.
+func writeTable(w io.Writer, rows []listRow, mgr *envkit.Manager) error {
+	// Without color, use tabwriter for alignment.
+	if !mgr.Color {
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "NAME\tVERSION\tPROVIDER\tEXECUTABLE\tURL\tSTATUS")
+		for _, r := range rows {
+			fmt.Fprintf(
+				tw,
+				"%s\t%s\t%s\t%s\t%s\t%s\n",
+				r.Name,
+				r.Version,
+				r.Provider,
+				r.Executable,
+				r.URL,
+				r.Status,
+			)
+		}
+		return tw.Flush()
+	}
+
+	// With color, write plain text with ANSI codes (tabwriter breaks colors).
+	fmt.Fprintf(
+		w,
+		"NAME                  VERSION  PROVIDER  EXECUTABLE     URL                                                     STATUS\n",
+	)
+	for _, r := range rows {
+		line := fmt.Sprintf(
+			"%-21s %-8s %-9s %-14s %-55s %s",
+			r.Name,
+			r.Version,
+			r.Provider,
+			r.Executable,
+			r.URL,
+			r.Status,
+		)
+		fmt.Fprintf(w, "%s\n", colorizeText(r.Provider, line))
+	}
+	return nil
+}
+
+// colorizeText wraps text in the ANSI SGR foreground color assigned to
+// provider by [providerColor].
+//
+// Parameters:
+//   - provider: provider name used to select the color.
+//   - text: line content to wrap in ANSI color escapes.
+func colorizeText(provider, text string) string {
+	code := providerColor(provider)
+	return fmt.Sprintf("\x1b[%sm%s\x1b[0m", code, text)
+}
+
+// providerColor maps a provider name to an ANSI SGR foreground color code so
+// rows from each package manager stand out visually in `packages list`.
+//
+// Parameters:
+//   - provider: provider name from [envkit.Package.Provider].
+func providerColor(provider string) string {
+	switch provider {
+	case "asdf":
+		return "92" // bright green
+	case "brew":
+		return "33" // yellow
+	case "go":
+		return "34" // blue
+	case "npm":
+		return "96" // bright cyan
+	case "pnpm":
+		return "93" // bright yellow
+	case "curl":
+		return "94" // bright blue
+	case "github":
+		return "95" // bright magenta
+	case "git":
+		return "91" // bright red
+	case "helm":
+		return "36" // cyan
+	case "macports":
+		return "31" // red
+	case "uvx":
+		return "35" // magenta
+	case "pip":
+		return "32" // green
+	}
+	return "37" // white
+}
