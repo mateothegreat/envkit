@@ -1,6 +1,6 @@
 # envkit — One Manifest for Every Dev Tool 🛠️
 
-Declare, install, upgrade, and inspect your developer tools across twelve package managers from a single `packages.yaml` file.
+Declare, install, upgrade, and inspect your developer tools and dependencies across thirteen different package managers seamlessly from a single centralized `packages.yaml` configuration file. Streamline your entire development environment setup and management process with unified control, eliminating the need to work with multiple separate configuration files or commands across different package management systems.
 
 ![](docs/assets/browse.png)
 
@@ -19,7 +19,7 @@ Declare, install, upgrade, and inspect your developer tools across twelve packag
 
 ## Features
 
-- One `packages.yaml` manifest for twelve providers: `asdf`, `brew`, `go`, `npm`, `pnpm`, `curl`, `github`, `git`, `helm`, `macports`, `pip`, and `uvx` 📦.
+- One `packages.yaml` manifest for thirteen providers: `asdf`, `brew`, `go`, `npm`, `pnpm`, `curl`, `github`, `git`, `helm`, `macports`, `pip`, `uvx`, and `docker` 📦.
 - Interactive TUI dashboard (`envkit packages browse`) with fuzzy search, live status, and single-key install, upgrade, edit, uninstall, and docs actions 🖥️.
 - Bulk `install` and `upgrade` with parallel execution and live Bubbletea progress bars on TTYs ⚡.
 - Before-and-after version reporting on `upgrade`, skipping tools already at the latest version.
@@ -33,7 +33,6 @@ Declare, install, upgrade, and inspect your developer tools across twelve packag
 ## Installation
 
 You need Go `1.27.5` or newer (as declared in [go.mod](go.mod)) plus whichever package managers your manifest uses (`brew`, `asdf`, `go`, `npm`, `pnpm`, `curl`, `git`, `helm`, `macports`, `pip`, `uvx`).
-
 Install the latest tagged release into `$(go env GOPATH)/bin/envkit`:
 
 ```bash
@@ -45,7 +44,7 @@ Or build from source:
 ```bash
 git clone https://github.com/mateothegreat/envkit
 cd envkit
-make install-cli    # Installs to $GOPATH/bin/envkit
+make install-cli # Installs to $GOPATH/bin/envkit
 # or
 go run ./cmd/envkit packages list
 ```
@@ -65,80 +64,48 @@ envkit packages list
 
 Create a `packages.yaml` manifest:
 
-```yaml
----
+## ```yaml
+
 install_path: ~/.local/bin
-plugins:
-  - name: fzf
-    executable: fzf
-    provider: github
-    url: junegunn/fzf
-    version: latest
-    target: /usr/local/bin
-  - name: git-lfs
-    executable: git-lfs
-    provider: brew
-    version: latest
-    commands:
-      - git lfs install
-  - name: ripgrep
-    executable: rg
-    provider: brew
-    version: latest
-```
+plugins: - name: fzf executable: fzf provider: github url: junegunn/fzf version: latest target: /usr/local/bin - name: git-lfs executable: git-lfs provider: brew version: latest commands: - git lfs install - name: ripgrep executable: rg provider: brew version: latest
 
+````
 Inspect what is installed, preview with `--dry-run`, then install or manage your tools:
-
 ```bash
 # Check status in a colorized table (or -o json / -o yaml), optionally filtered
 envkit packages list
 envkit packages list --tags cli,git --missing
 envkit packages list --provider brew
-
 # Open the interactive TUI dashboard
 envkit packages
 envkit packages browse
-
 # Search packages, check PATH, and detect installed versions (--verbose for all fields)
 envkit packages search ripgrep
 envkit packages search ripgrep --verbose
-
 # Preview commands without making changes
 envkit --dry-run packages install
-
 # Launch the interactive wizard to add a package (auto-fetches description, docs, and brew Formula/Cask)
 envkit packages add
-
 # Install every package in the manifest (same as --all)
 envkit packages install
 envkit packages install --all
-
 # Filter batch installs and upgrades by tags, provider, or missing status
 envkit packages install --tags k8s
 envkit packages install --missing --provider brew
 envkit packages upgrade
 envkit packages upgrade --provider brew
-
 # Interactively edit an existing package without hand-editing YAML
 envkit packages edit ripgrep
-
 # Validate manifest, check provider CLIs, missing binaries, and untrusted brew taps
 envkit packages doctor
-
 # Discover locally installed tools not yet in packages.yaml and import them
-envkit packages import                  # scan brew, uvx, and asdf together
-envkit packages import --provider brew  # scan one provider
-
+envkit packages import # scan brew, uvx, and asdf together
+envkit packages import --provider brew # scan one provider
 # Enable dynamic shell completions (zsh, bash, fish, powershell)
 eval "$(envkit completion zsh)"
-
 # Add and install a new tool with post-install git configuration
-envkit packages add diff-so-fancy \
-  --provider github \
-  --url so-fancy/diff-so-fancy \
-  --command 'git config --global core.pager "diff-so-fancy | less --tabs=4 -RF"' \
-  --install
-```
+envkit packages add diff-so-fancy \ --provider github \ --url so-fancy/diff-so-fancy \ --command 'git config --global core.pager "diff-so-fancy | less --tabs=4 -RF"' \ --install
+````
 
 > [!NOTE]
 > `envkit packages upgrade` has no `--all` flag — running it with no package names upgrades every package in your manifest. Same goes for `envkit packages install` with no arguments: it installs everything non-interactively.
@@ -148,21 +115,12 @@ envkit packages add diff-so-fancy \
 When you run a command, `envkit` loads and validates your manifest, topologically sorts any cross-provider dependencies, and fans out work by provider—running shared-lock package managers (`brew`, `macports`, `npm`, `pnpm`, `pip`) serially while running all others concurrently up to `--workers` (default `10`).
 
 ```text
-packages.yaml
-   │
-   ▼  Load + Validate (provider URL rules, dependency refs, cycle check)
-Select / SelectWithDeps ──► topoSort
-   │
-   ▼  Group by provider (run groups concurrently)
+packages.yaml │ ▼ Load + Validate (provider URL rules, dependency refs, cycle check)
+Select / SelectWithDeps ──► topoSort │ ▼ Group by provider (run groups concurrently)
 ┌──────────────┬───────────────┬───────────────────────────────┐
-│ brew / npm / │ asdf / go /   │ curl / github / git / helm    │
-│ pnpm (1 wrk) │ (N workers)   │ (N workers)                   │
-└──────┬───────┴───────┬───────┴───────────────┬───────────────┘
-       ▼               ▼                       ▼
-   waitDeps ──► isInstalled? ──► Provider.Install ──► post-install commands
-       │
-       ▼
-   Per-provider progress lines + summary + collected error block
+│ brew / npm / │ asdf / go / │ curl / github / git / helm │
+│ pnpm (1 wrk) │ (N workers) │ (N workers) │
+└──────┬───────┴───────┬───────┴───────────────┬───────────────┘ ▼ ▼ ▼ waitDeps ──► isInstalled? ──► Provider.Install ──► post-install commands │ ▼ Per-provider progress lines + summary + collected error block
 ```
 
 Under the hood, a few design choices keep runs fast and your manifest clean:
@@ -177,7 +135,7 @@ Under the hood, a few design choices keep runs fast and your manifest clean:
 **Version management:** Versions are hardcoded in [`cmd/envkit/version.go`](cmd/envkit/version.go) and automatically updated at build time. The makefile automates the full release workflow:
 
 ```bash
-make release  # Bumps version (via svu minor), commits, tags, pushes, and builds
+make release # Bumps version (via svu minor), commits, tags, pushes, and builds
 ```
 
 This command:
@@ -187,8 +145,7 @@ This command:
 3. Commits and tags the change on the main branch
 4. Pushes commits and tags to GitHub
 5. Builds and installs the CLI to `$GOPATH/bin/envkit`
-
-**Installing a specific release:** Users install tagged releases explicitly:
+   **Installing a specific release:** Users install tagged releases explicitly:
 
 ```bash
 go install github.com/mateothegreat/envkit/cmd/envkit@v0.15.0

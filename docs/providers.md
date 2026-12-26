@@ -1,12 +1,14 @@
 # Providers
 
-`envkit` ships with eleven built-in providers registered by `providers.All()`. Each provider encapsulates its own install, upgrade, uninstall, status check, URL validation, and concurrency behavior.
+> `envkit` includes eleven built-in providers, all registered via `providers.All()`. Each provider manages its own installation, upgrades, uninstallation, status checks, URL validation, and concurrency controls independently, allowing every provider to handle these responsibilities according to its own internal logic and operational requirements.
+
+![Providers](assets/1798281866534.png)
 
 - [Providers](#providers)
-  - [Quick Example](#quick-example)
+  - [Quick Examples](#quick-examples)
   - [Configuration \& Options Reference](#configuration--options-reference)
     - [Provider Capability Matrix](#provider-capability-matrix)
-  - [Variations \& Common Patterns](#variations--common-patterns)
+  - [Provider Usage](#provider-usage)
     - [`asdf` - Version-Managed Tools](#asdf---version-managed-tools)
     - [`brew` - Homebrew Formulae and Taps](#brew---homebrew-formulae-and-taps)
     - [`go` - Go CLI Tools](#go---go-cli-tools)
@@ -18,10 +20,12 @@
     - [`macports` - macOS Ports via MacPorts](#macports---macos-ports-via-macports)
     - [`pip` - Python Packages via pip3](#pip---python-packages-via-pip3)
     - [`uvx` - Python Tools via uv tool](#uvx---python-tools-via-uv-tool)
+    - [`docker` - Containers from a docker run Command](#docker---containers-from-a-docker-run-command)
   - [How It Works / Order of Operations](#how-it-works--order-of-operations)
   - [Edge Cases \& Gotchas](#edge-cases--gotchas)
+  - [See Also](#see-also)
 
-## Quick Example
+## Quick Examples
 
 ```yaml
 plugins:
@@ -68,8 +72,9 @@ plugins:
 | `macports` | macOS alternative package manager             | Serial (`1` worker)                                    | Forbidden (use `package` / `docs`)                             |
 | `pip`      | Python package manager                        | Serial (`1` worker)                                    | Optional (`git+`, `http://`, or `https://`)                    |
 | `uvx`      | Python uv tool runner (isolated environments) | Parallel (`--workers`)                                 | Optional (`git+`, `http://`, or `https://`)                    |
+| `docker`   | Containers from a `docker run` command        | Parallel (`--workers`)                                 | Derived from `-p` (`http://localhost:<port>`); do not set      |
 
-## Variations & Common Patterns
+## Provider Usage
 
 ### `asdf` - Version-Managed Tools
 
@@ -596,6 +601,34 @@ envkit packages add mypy \
 - **Status**: Runs `uv tool list` at most once per `Manager` via `Manager.Memo` and compares PEP 503-normalized package names.
 - `packages add --provider uvx`: Always persists `package:` in `packages.yaml` (defaulting to `<name>` when `--package` is omitted).
 
+### `docker` - Containers from a docker run Command
+
+Pass the full `docker run` line to `--package`. envkit runs it with `sh -c`, so `$HOME` and other variables expand. Line continuations (`\`) are allowed:
+
+```sh
+envkit packages add taskwarrior-webui \
+  --provider docker \
+  --package 'docker run -d -p 8080:80 --name taskwarrior-webui \
+    -v $HOME/.taskrc:/.taskrc -v $HOME/.task:/.task \
+    dcsunset/taskwarrior-webui:3' \
+  --description "Web UI for Taskwarrior" \
+  --install
+```
+
+```yaml
+- name: taskwarrior-webui
+  provider: docker
+  package: "docker run -d -p 8080:80 --name taskwarrior-webui -v $HOME/.taskrc:/.taskrc -v $HOME/.task:/.task dcsunset/taskwarrior-webui:3"
+  url: http://localhost:8080
+```
+
+- **Required**: `--name <container>`. Without it, validation fails because uninstall needs the container name.
+- **URL**: The first `-p host:container` mapping sets `url: http://localhost:<host>`, written at add time. Ports without a host part (`-p 80`) leave `url` empty.
+- **Install**: Runs the command with `sh -c`. Fails if a container with that name already exists.
+- **Upgrade**: Runs `docker rm -f <name>`, then the command again.
+- **Uninstall**: Runs `docker rm -f <name>`, which deletes the container and any data kept only inside it.
+- **Status**: Runs `docker container inspect` on the container name. If Docker is not running, the package shows as not installed.
+
 ## How It Works / Order of Operations
 
 Destination directory resolution (`binDir`) used by `curl`, `github`, and saved `git` packages:
@@ -612,3 +645,9 @@ Destination directory resolution (`binDir`) used by `curl`, `github`, and saved 
 - **GitHub API rate limits**: Unauthenticated requests to `api.github.com` are limited to 60/hour. Export `GITHUB_TOKEN` or `GH_TOKEN` when installing many `github` packages.
 - **Unsupported GitHub archive formats**: `GitHubProvider` only extracts `.tar.gz`, `.tgz`, `.zip`, and raw binaries. Releases shipping exclusively `.tar.xz`, `.tar.bz2`, or `.zst` will fail asset selection.
 - **Dry-run with** `asdf` **and** `github`: In `--dry-run` mode, `asdf latest` falls back to `<latest>` if the plugin is not installed yet; `github` still calls the GitHub Releases API (read-only) so the dry-run log shows the exact release tag and asset URL that would be downloaded.
+
+## See Also
+
+- [`envkit packages providers list`](commands/packages/providers/list.md) — Print this provider table from the CLI
+- [`envkit packages add`](commands/packages/add.md) — Add packages with provider-specific options
+- [`envkit packages import`](commands/packages/import.md) — Discover and import installed tools from providers

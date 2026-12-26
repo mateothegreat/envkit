@@ -25,7 +25,7 @@ zoxide                       0.9.9       brew      zoxide                      S
 
 Dry-run installing a single package and its transitive dependencies:
 
-```bash
+```properties
 envkit --dry-run packages install fzf-tab
 
 $ git clone https://github.com/Aloxaf/fzf-tab /Users/mateo/.fzf-tab
@@ -85,6 +85,19 @@ See [Global CLI Flags & Environment](globals.md) for full details on `--config` 
 | [`status`](commands/packages/status.md)             | `envkit packages status [package...]`     | Print compact 3-column status (`NAME`, `PROVIDER`, `STATUS`)                                                                            |
 | [`uninstall`](commands/packages/uninstall.md)       | `envkit packages uninstall [package...]`  | Uninstall packages (interactive multi-select picker when bare; `--all` or filters for batch)                                            |
 | [`upgrade`](commands/packages/upgrade.md)           | `envkit packages upgrade [package...]`    | Upgrade selected, filtered, or all packages                                                                                             |
+
+### Dotfile Subcommands (`envkit dotfiles`)
+
+| Subcommand                                      | Usage                               | Purpose                                                                             |
+| ----------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------- |
+| [`link`](commands/dotfiles/link.md)             | `envkit dotfiles link [name...]`    | Link or copy dotfiles to their target locations                                    |
+| [`unlink`](commands/dotfiles/unlink.md)         | `envkit dotfiles unlink [name...]`  | Remove dotfile links and optionally restore backups                                 |
+| [`list`](commands/dotfiles/list.md)             | `envkit dotfiles list [name...]`    | List dotfiles with status, provider, and other metadata                             |
+| [`status`](commands/dotfiles/status.md)         | `envkit dotfiles status [name...]`  | Show detailed link status and detect drift                                          |
+| [`add`](commands/dotfiles/add.md)               | `envkit dotfiles add [name]`        | Interactive wizard to add a new dotfile entry                                       |
+| [`edit`](commands/dotfiles/edit.md)             | `envkit dotfiles edit [name]`       | Interactively edit an existing dotfile entry                                        |
+| [`browse`](commands/dotfiles/browse.md)         | `envkit dotfiles browse`            | Full-screen TUI dashboard for dotfiles (auto-opens on TTY for `envkit dotfiles`)    |
+| [`doctor`](commands/dotfiles/doctor.md)         | `envkit dotfiles doctor`            | Validate manifest and check dotfile status and drift                                |
 
 ## Shared Execution Model
 

@@ -23,7 +23,7 @@ envkit packages install [package...] [flags]
 | `--sudo`       | —     | `bool`     | `false` | Run post-install commands (and `curl` installs) with `sudo` and save `sudo: true` onto targeted package(s)                     |
 | `--verbose`    | `-v`  | `bool`     | `false` | Print timestamped progress lines for each package (instead of TUI or summary-only mode)                                        |
 
-[Global flags](../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
+[Global flags](./../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
 
 ## Behavior
 

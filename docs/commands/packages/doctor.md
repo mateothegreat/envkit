@@ -16,7 +16,7 @@ envkit packages doctor [flags]
 | ---------- | ----- | -------- | ------- | ----------------------------------------- |
 | `--output` | `-o`  | `string` | `table` | Output format: `table`, `json`, or `yaml` |
 
-[Global flags](../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
+[Global flags](./../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
 
 ## What It Checks
 

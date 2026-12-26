@@ -20,7 +20,7 @@ envkit packages uninstall [package...] [flags]
 | `--remove`   | —     | `bool`     | `false` | Also remove uninstalled package(s) from `packages.yaml`     |
 | `--verbose`  | `-v`  | `bool`     | `false` | Print timestamped progress lines for each package           |
 
-[Global flags](../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
+[Global flags](./../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
 
 ## Behavior
 

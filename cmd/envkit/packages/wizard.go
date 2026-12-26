@@ -93,13 +93,14 @@ type providerOption struct {
 	desc string
 }
 
-// wizardProviders lists all 12 supported providers shown in `stageProvider` and
+// wizardProviders lists all 13 supported providers shown in `stageProvider` and
 // in `edit.go`'s provider selector. Must stay in sync with [providers.All]
 // (enforced by TestWizardAllProvidersAskOptionalTagsAndIgnorePastedEnter).
 var wizardProviders = []providerOption{
 	{name: "asdf", desc: "Version-managed tools via asdf plugins"},
 	{name: "brew", desc: "Homebrew formulae, casks, and taps"},
 	{name: "curl", desc: "Direct binary download or interpreter script"},
+	{name: "docker", desc: "Containers from a docker run command"},
 	{name: "git", desc: "Git repository build checkout or saved clone"},
 	{name: "github", desc: "Prebuilt binaries from GitHub Releases"},
 	{name: "go", desc: "Go CLI tools via go install"},
@@ -666,7 +667,9 @@ func (m wizardModel) updateForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case stepCommands:
-		if msg.String() == "enter" && m.isPastedEnter(msg) {
+		// A paste's trailing Enter is ignored only when nothing is typed yet;
+		// with text in the input the Enter submits the command.
+		if msg.String() == "enter" && m.input.Value() == "" && m.isPastedEnter(msg) {
 			return m, nil
 		}
 		if msg.Paste && len(msg.Runes) > 0 {
@@ -1104,6 +1107,28 @@ func (m wizardModel) buildNewPackageSteps(provider string) []wizardStep {
 				},
 			},
 			versionStep("latest", "Go module version tag (e.g. v1.61.0) or latest"),
+		)
+
+	case "docker":
+		steps = append(steps,
+			wizardStep{
+				key:         "package",
+				title:       "Docker run command (required)",
+				help:        "Full docker run line. -p sets the URL to localhost; --name identifies the container for uninstall",
+				placeholder: "docker run -d -p 8080:80 --name app image:tag",
+				kind:        stepText,
+				required:    true,
+				load:        func(r *wizardResult) string { return r.Package.Package },
+				apply: func(val string, r *wizardResult) error {
+					tmp := r.Package
+					tmp.Package = val
+					if err := (providers.DockerProvider{}).CheckURL(tmp); err != nil {
+						return err
+					}
+					r.Package.Package = val
+					return applyDockerURL(&r.Package)
+				},
+			},
 		)
 
 	case "macports":

@@ -109,7 +109,7 @@ func newAddCmd(opts *Options) *cobra.Command {
 		&p.Provider,
 		"provider",
 		"",
-		"provider: asdf, brew, go, npm, pnpm, curl, github, git, helm, macports, pip, uvx (required when non-interactive)",
+		"provider: asdf, brew, go, npm, pnpm, curl, github, git, helm, macports, pip, uvx, docker (required when non-interactive)",
 	)
 	f.StringVar(&p.Version, "version", "latest", "version to pin, or latest")
 	f.StringVar(&p.Executable, "bin", "", "executable name (default: name)")
@@ -211,6 +211,9 @@ func executeAdd(cmd *cobra.Command, opts *Options, p envkit.Package, install, fo
 		p.Package = p.Name
 	}
 	p.Interpreter = strings.TrimSpace(p.Interpreter)
+	if err := applyDockerURL(&p); err != nil {
+		return err
+	}
 
 	cfg, err := envkit.Load(opts.File)
 	if err != nil {
@@ -363,4 +366,34 @@ func notAddedError(cmd *cobra.Command, name, file string, err error) error {
 		notice = "\x1b[33m" + notice + "\x1b[0m"
 	}
 	return fmt.Errorf("%w\n%s", err, notice)
+}
+
+// applyDockerURL sets p.URL to http://localhost:<port> from the first published
+// port in a docker provider's `docker run` command. Non-docker packages and
+// commands without a host port are left unchanged.
+//
+// Impact: overwrites p.URL when the command publishes a host port, so the URL
+// always matches the command in packages.yaml.
+//
+// Arguments:
+//   - p: package entry to update in place.
+//
+// Returns the parse error for a malformed docker command, or nil.
+//
+// Examples:
+//
+//	p := envkit.Package{Provider: "docker", Package: "docker run -p 8080:80 --name web nginx"}
+//	_ = applyDockerURL(&p) // p.URL == "http://localhost:8080"
+func applyDockerURL(p *envkit.Package) error {
+	if p.Provider != "docker" {
+		return nil
+	}
+	run, err := providers.ParseDockerRun(p.PkgName())
+	if err != nil {
+		return err
+	}
+	if run.HostPort != "" {
+		p.URL = "http://localhost:" + run.HostPort
+	}
+	return nil
 }

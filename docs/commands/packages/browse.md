@@ -4,7 +4,7 @@ Full-screen interactive Bubbletea TUI dashboard for browsing, filtering, and man
 
 [← Back to](index.md) `envkit packages` [Reference](index.md)
 
-![browse](../../assets/browse.png)
+![browse](./../../assets/browse.png)
 
 ## Usage
 
@@ -12,7 +12,7 @@ Full-screen interactive Bubbletea TUI dashboard for browsing, filtering, and man
 envkit packages browse
 ```
 
-[Global flags](../../globals.md) (`--config`, `--dry-run`, `--workers`) apply.
+[Global flags](./../../globals.md) (`--config`, `--dry-run`, `--workers`) apply.
 
 ## Keybindings
 

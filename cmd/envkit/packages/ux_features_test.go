@@ -89,11 +89,11 @@ func TestCompletionsDynamic(t *testing.T) {
 		t.Fatalf("expected helm and ruff with descriptions, got: %v", items)
 	}
 
-	// Provider completion lists all 12 providers and supports comma-separated values.
+	// Provider completion lists all 13 providers and supports comma-separated values.
 	pfn := completeProviders()
 	allProvs, _ := pfn(nil, nil, "")
-	if len(allProvs) != 12 {
-		t.Fatalf("expected 12 providers, got %d: %v", len(allProvs), allProvs)
+	if len(allProvs) != 13 {
+		t.Fatalf("expected 13 providers, got %d: %v", len(allProvs), allProvs)
 	}
 	commaProvs, _ := pfn(nil, nil, "brew,m")
 	if len(commaProvs) != 1 || !strings.HasPrefix(commaProvs[0], "brew,macports\t") {

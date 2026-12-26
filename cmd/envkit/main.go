@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/mateothegreat/envkit/cmd/envkit/dotfiles"
 	"github.com/mateothegreat/envkit/cmd/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit"
 	"github.com/spf13/cobra"
@@ -93,6 +94,11 @@ func newRootCmd() *cobra.Command {
 	root.SetVersionTemplate("envkit {{.Version}}\n")
 
 	root.AddCommand(packages.NewCmd(opts))
+	root.AddCommand(dotfiles.NewCmd(&dotfiles.Options{
+		File:    opts.File,
+		DryRun:  opts.DryRun,
+		Workers: opts.Workers,
+	}))
 	root.AddCommand(newConfigCmd())
 	return root
 }

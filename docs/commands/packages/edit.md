@@ -10,7 +10,7 @@ Interactively edit an existing package entry in `packages.yaml` via a Bubbletea 
 envkit packages edit [name]
 ```
 
-[Global flags](../../globals.md) (`--config`, `--dry-run`, `--workers`) apply.
+[Global flags](./../../globals.md) (`--config`, `--dry-run`, `--workers`) apply.
 
 ## Behavior
 

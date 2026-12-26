@@ -1,10 +1,8 @@
 # Supported Providers
 
-`envkit` manages tools across twelve package managers and package sources. Each provider handles installation, upgrade, uninstall, and version detection through native package manager queries.
+`envkit` manages tools across thirteen package managers and package sources. Each provider handles installation, upgrade, uninstall, and version detection through native package manager queries.
 
 [← Back to `envkit packages` Reference](index.md)
-
-![alt text](../../assets/1798281866534.png)
 
 ## Provider Reference
 
@@ -22,6 +20,7 @@
 | `pnpm`     | Node.js package manager (pnpm variant)        | Installing Node.js CLI tools via pnpm (faster than npm)             |
 | `pip`      | Python package manager                        | Installing Python CLI tools and utilities                           |
 | `uvx`      | Python uv tool runner (isolated environments) | Installing Python tools without polluting global Python environment |
+| `docker`   | Containers from a `docker run` command        | Running long-lived services such as web UIs, with the port as a localhost URL |
 
 ## Provider-Specific Fields
 

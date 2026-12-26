@@ -63,7 +63,7 @@ type doctorReport struct {
 	Issues            int                   `json:"issues"                 yaml:"issues"`
 }
 
-// providerCLIMap lists all 12 built-in providers in display order together with
+// providerCLIMap lists all 13 built-in providers in display order together with
 // the executable checked on PATH (for example "github" checks "curl",
 // "macports" checks "port", "pip" checks "pip3", and "uvx" checks "uv").
 var providerCLIMap = []struct {
@@ -73,6 +73,7 @@ var providerCLIMap = []struct {
 	{"asdf", "asdf"},
 	{"brew", "brew"},
 	{"curl", "curl"},
+	{"docker", "docker"},
 	{"git", "git"},
 	{"github", "curl"},
 	{"go", "go"},

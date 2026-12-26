@@ -1142,15 +1142,6 @@ func (m browseModel) detailLines(p envkit.Package) string {
 	if p.Sudo {
 		fmt.Fprintf(&detail, "sudo: true\n")
 	}
-	if len(p.Tags) > 0 {
-		fmt.Fprintf(&detail, "tags: %s\n", browseTagsStyle.Render(strings.Join(p.Tags, ", ")))
-	}
-	if p.Description != "" {
-		fmt.Fprintf(&detail, "description: %s\n", p.Description)
-	}
-	if p.Docs != "" {
-		fmt.Fprintf(&detail, "docs: %s\n", p.Docs)
-	}
 	if len(p.Dependencies) > 0 {
 		var dn []string
 		for _, d := range p.Dependencies {
@@ -1163,6 +1154,15 @@ func (m browseModel) detailLines(p envkit.Package) string {
 		for _, cmd := range p.Commands {
 			fmt.Fprintf(&detail, "  • %s\n", cmd)
 		}
+	}
+	if len(p.Tags) > 0 {
+		fmt.Fprintf(&detail, "tags: %s\n", browseTagsStyle.Render(strings.Join(p.Tags, ", ")))
+	}
+	if p.Description != "" {
+		fmt.Fprintf(&detail, "description: %s\n", p.Description)
+	}
+	if p.Docs != "" {
+		fmt.Fprintf(&detail, "docs: %s\n", p.Docs)
 	}
 	return strings.TrimSpace(detail.String())
 }
@@ -1290,7 +1290,9 @@ func (m browseModel) View() string {
 		wrapped := lipgloss.NewStyle().Width(rightInner).Render(m.detailLines(p))
 		lines := strings.Split(wrapped, "\n")
 		if len(lines) > innerH {
-			lines = lines[:innerH]
+			// Keep the last visible row as an overflow marker so the cut is obvious.
+			hidden := len(lines) - (innerH - 1)
+			lines = append(lines[:innerH-1], wizHelpStyle.Render(fmt.Sprintf("… %d more lines", hidden)))
 		}
 		main = lipgloss.JoinHorizontal(
 			lipgloss.Top,

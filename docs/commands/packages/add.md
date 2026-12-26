@@ -4,7 +4,7 @@ Validate and add a package entry to `packages.yaml` (or launch the interactive B
 
 [← Back to `envkit packages` Reference](index.md)
 
-![envkit packages add](../../assets/packages-add.gif)
+![envkit packages add](./../../assets/packages-add.gif)
 
 ## Usage
 
@@ -34,7 +34,7 @@ Flags:
       --install               install the package before adding it
       --interpreter string    interpreter to run downloaded curl script (e.g. sh, bash, python3)
       --package string        provider package identifier (default: name)
-      --provider string       provider: asdf, brew, go, npm, pnpm, curl, github, git, helm, macports, pip, uvx (required when non-interactive)
+      --provider string       provider: asdf, brew, go, npm, pnpm, curl, github, git, helm, macports, pip, uvx, docker (required when non-interactive)
       --save                  keep cloned git repository on disk instead of using a temporary directory
       --sudo                  run post-install commands (and curl installer scripts) with sudo
       --tags strings          comma-separated tag(s) to associate with the package (e.g. --tags a,b,c)
@@ -51,28 +51,28 @@ Global Flags:
 
 ## Flags
 
-| Flag            | Type       | Default                   | Description                                                                                                                      |
-| --------------- | ---------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `--provider`    | `string`   | _(required)_              | Provider name: `asdf`, `brew`, `curl`, `github`, `git`, `go`, `helm`, `macports`, `npm`, `pnpm`, `pip`, `uvx`                    |
-| `--version`     | `string`   | `latest`                  | Version/tag pin or `latest`                                                                                                      |
-| `--bin`         | `string`   | `<name>`                  | Executable filename written to YAML `executable:` for `PATH` checks and binary placement                                         |
-| `--url`         | `string`   | `""`                      | Provider-specific source URL, Go module path, or GitHub `owner/repo`                                                             |
-| `--package`     | `string`   | `""` (`<name>` for `uvx`) | Provider package identifier override (e.g. `robscott/tap/kube-capacity` or `httpie`); always written to YAML for `provider: uvx` |
-| `--tap`         | `string`   | `""`                      | Homebrew tap name in `owner/repo` format (e.g. `robscott/tap`)                                                                   |
-| `--cask`        | `bool`     | `false`                   | Install Homebrew package as a cask (`--cask`, `brew` provider only)                                                              |
-| `--target`      | `string`   | `""`                      | Install directory override for `curl`/`github` binaries or `git` checkouts                                                       |
-| `--interpreter` | `string`   | `""`                      | Interpreter for `curl` installer scripts (e.g. `sh`, `bash -e`, `python3`)                                                       |
-| `--save`        | `bool`     | `false`                   | Keep `git` repository checkout on disk instead of using a temporary directory                                                    |
-| `--sudo`        | `bool`     | `false`                   | Execute post-install commands (and `curl` scripts/downloads) via `sudo`                                                          |
-| `--docs`        | `string`   | `""`                      | Informational documentation URL (never executed)                                                                                 |
-| `--description` | `string`   | `""`                      | Human-readable summary                                                                                                           |
-| `--tags`        | `[]string` | `nil`                     | Comma-separated (or repeatable) tags to associate with the package (e.g. `--tags a,b,c`)                                         |
-| `--dependency`  | `[]string` | `nil`                     | Repeatable (or comma-separated) package labels that must install first                                                           |
-| `--command`     | `[]string` | `nil`                     | Repeatable post-install shell command (preserves commas and quotes)                                                              |
-| `--install`     | `bool`     | `false`                   | Install the package (and missing dependencies) before writing it to the manifest                                                 |
-| `--force`       | `bool`     | `false`                   | Overwrite an existing manifest entry, reinstall even if already installed, and run commands                                      |
+| Flag            | Type       | Default                   | Description                                                                                                                                                                                                     |
+| --------------- | ---------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--provider`    | `string`   | _(required)_              | Provider name: `asdf`, `brew`, `curl`, `github`, `git`, `go`, `helm`, `macports`, `npm`, `pnpm`, `pip`, `uvx`, `docker`                                                                                         |
+| `--version`     | `string`   | `latest`                  | Version/tag pin or `latest`                                                                                                                                                                                     |
+| `--bin`         | `string`   | `<name>`                  | Executable filename written to YAML `executable:` for `PATH` checks and binary placement                                                                                                                        |
+| `--url`         | `string`   | `""`                      | Provider-specific source URL, Go module path, or GitHub `owner/repo`                                                                                                                                            |
+| `--package`     | `string`   | `""` (`<name>` for `uvx`) | Provider package identifier override (e.g. `robscott/tap/kube-capacity` or `httpie`); always written to YAML for `provider: uvx`. For `provider: docker`, the full `docker run` command (must include `--name`) |
+| `--tap`         | `string`   | `""`                      | Homebrew tap name in `owner/repo` format (e.g. `robscott/tap`)                                                                                                                                                  |
+| `--cask`        | `bool`     | `false`                   | Install Homebrew package as a cask (`--cask`, `brew` provider only)                                                                                                                                             |
+| `--target`      | `string`   | `""`                      | Install directory override for `curl`/`github` binaries or `git` checkouts                                                                                                                                      |
+| `--interpreter` | `string`   | `""`                      | Interpreter for `curl` installer scripts (e.g. `sh`, `bash -e`, `python3`)                                                                                                                                      |
+| `--save`        | `bool`     | `false`                   | Keep `git` repository checkout on disk instead of using a temporary directory                                                                                                                                   |
+| `--sudo`        | `bool`     | `false`                   | Execute post-install commands (and `curl` scripts/downloads) via `sudo`                                                                                                                                         |
+| `--docs`        | `string`   | `""`                      | Informational documentation URL (never executed)                                                                                                                                                                |
+| `--description` | `string`   | `""`                      | Human-readable summary                                                                                                                                                                                          |
+| `--tags`        | `[]string` | `nil`                     | Comma-separated (or repeatable) tags to associate with the package (e.g. `--tags a,b,c`)                                                                                                                        |
+| `--dependency`  | `[]string` | `nil`                     | Repeatable (or comma-separated) package labels that must install first                                                                                                                                          |
+| `--command`     | `[]string` | `nil`                     | Repeatable post-install shell command (preserves commas and quotes)                                                                                                                                             |
+| `--install`     | `bool`     | `false`                   | Install the package (and missing dependencies) before writing it to the manifest                                                                                                                                |
+| `--force`       | `bool`     | `false`                   | Overwrite an existing manifest entry, reinstall even if already installed, and run commands                                                                                                                     |
 
-[Global flags](../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
+[Global flags](./../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
 
 ## Interactive Mode
 

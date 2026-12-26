@@ -12,18 +12,32 @@ envkit packages status [package...] [flags]
 
 ## Flags
 
-| Flag         | Short | Type       | Default | Description                                                 |
-| ------------ | ----- | ---------- | ------- | ----------------------------------------------------------- |
-| `--provider` | —     | `[]string` | `nil`   | Filter packages by provider(s) (e.g. `--provider brew,uvx`) |
-| `--tags`     | —     | `[]string` | `nil`   | Filter packages by tag(s) (e.g. `--tags k8s,cli`)           |
-| `--missing`  | —     | `bool`     | `false` | Show only packages that are not installed                   |
+| Flag         | Short | Type       | Default | Description                                                                         |
+| ------------ | ----- | ---------- | ------- | ----------------------------------------------------------------------------------- |
+| `--provider` | —     | `[]string` | `nil`   | Filter packages by provider(s) (e.g. `--provider brew,uvx`)                         |
+| `--tags`     | —     | `[]string` | `nil`   | Filter packages by tag(s) (e.g. `--tags k8s,cli`)                                   |
+| `--missing`  | —     | `bool`     | `false` | Show only packages that are not installed                                           |
+| `--drift`    | —     | `bool`     | `false` | Report manifest entries not installed and installed tools missing from the manifest |
 
-[Global flags](../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
+[Global flags](./../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
 
 ## Behavior
 
 - Checks installation status concurrently (bounded by `--workers`) without probing full version strings, making it faster than `packages list` when you only need installed/missing state.
 - Renders a bordered, provider-colored table on a TTY and plain tab-aligned columns when piped or redirected.
+
+## Drift
+
+`--drift` compares `packages.yaml` with the host:
+
+- **In manifest, not installed**: entries whose status check fails.
+- **Installed, not in manifest**: tools found by the same scan as `envkit packages import` that the manifest does not declare.
+
+The report is read-only. Providers that cannot be scanned (for example `port` missing) print a warning and are skipped. `--provider` and `--tags` do not apply to `--drift`.
+
+```sh
+envkit packages status --drift
+```
 
 ## Examples
 

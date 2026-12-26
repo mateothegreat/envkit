@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -336,7 +337,8 @@ func renderList(
 // When mgr.Color is false (piped or redirected output), [text/tabwriter.Writer]
 // writes plain aligned columns that stay easy to parse. When mgr.Color is
 // true, [writeStyledTable] draws a bordered table colored by provider and
-// truncates the DESCRIPTION column (index 4) to fit the terminal width. The
+// truncates the DESCRIPTION column (index 4) to fit the terminal width. TAGS
+// (index 5) is shown comma-separated after DESCRIPTION. The
 // install URL is omitted from table output; it remains in JSON and YAML output.
 //
 // Arguments:
@@ -354,16 +356,17 @@ func writeTable(w io.Writer, rows []listRow, mgr *envkit.Manager) error {
 	// Without color, use tabwriter for alignment.
 	if !mgr.Color {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tVERSION\tPROVIDER\tEXECUTABLE\tDESCRIPTION\tSTATUS")
+		fmt.Fprintln(tw, "NAME\tVERSION\tPROVIDER\tEXECUTABLE\tDESCRIPTION\tTAGS\tSTATUS")
 		for _, r := range rows {
 			fmt.Fprintf(
 				tw,
-				"%s\t%s\t%s\t%s\t%s\t%s\n",
+				"%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 				r.Name,
 				r.Version,
 				r.Provider,
 				r.Executable,
 				r.Description,
+				strings.Join(r.Tags, ","),
 				r.Status,
 			)
 		}
@@ -376,14 +379,22 @@ func writeTable(w io.Writer, rows []listRow, mgr *envkit.Manager) error {
 	for _, r := range rows {
 		cells = append(
 			cells,
-			[]string{r.Name, r.Version, r.Provider, r.Executable, r.Description, r.Status},
+			[]string{
+				r.Name,
+				r.Version,
+				r.Provider,
+				r.Executable,
+				r.Description,
+				strings.Join(r.Tags, ","),
+				r.Status,
+			},
 		)
 		provs = append(provs, r.Provider)
 	}
 	// The description column (index 4) absorbs truncation on narrow terminals.
 	return writeStyledTable(
 		w,
-		[]string{"NAME", "VERSION", "PROVIDER", "EXECUTABLE", "DESCRIPTION", "STATUS"},
+		[]string{"NAME", "VERSION", "PROVIDER", "EXECUTABLE", "DESCRIPTION", "TAGS", "STATUS"},
 		cells,
 		provs,
 		4,

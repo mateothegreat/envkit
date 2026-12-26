@@ -59,6 +59,8 @@ func providerColor(provider string) string {
 		return "38;5;141" // lavender (256-color); red is reserved for errors
 	case "uvx":
 		return "35" // magenta
+	case "docker":
+		return "38;5;39" // azure (256-color)
 	case "pip":
 		return "32" // green
 	}

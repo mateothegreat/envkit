@@ -27,7 +27,7 @@ type providerInfo struct {
 	UseWhen string
 }
 
-// builtinProviderInfos lists the twelve built-in providers in display order.
+// builtinProviderInfos lists the thirteen built-in providers in display order.
 // Keep it in sync with the table in docs/commands/packages/providers.md.
 var builtinProviderInfos = []providerInfo{
 	{"asdf", "Multi-language version manager", "Managing versioned tools (Node, Python, Ruby, Go, etc.) in projects"},
@@ -42,6 +42,7 @@ var builtinProviderInfos = []providerInfo{
 	{"pnpm", "Node.js package manager (pnpm variant)", "Installing Node.js CLI tools via pnpm (faster than npm)"},
 	{"pip", "Python package manager", "Installing Python CLI tools and utilities"},
 	{"uvx", "Python uv tool runner (isolated environments)", "Installing Python tools without polluting global Python environment"},
+	{"docker", "Containers from a free-form docker run command", "Running long-lived services such as web UIs, with the published port as a localhost URL"},
 }
 
 // newProvidersCmd builds the `packages providers` parent command, which groups

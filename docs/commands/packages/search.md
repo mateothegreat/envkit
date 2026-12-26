@@ -20,7 +20,7 @@ envkit packages search [query...] [flags]
 | `--missing`  | —     | `bool`     | `false` | Show only packages whose executable is not found on `PATH`             |
 | `--verbose`  | `-v`  | `bool`     | `false` | Show all `packages.yaml` fields in the extended multi-line detail view |
 
-[Global flags](../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
+[Global flags](./../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
 
 ## Behavior
 

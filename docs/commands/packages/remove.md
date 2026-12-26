@@ -13,7 +13,7 @@ envkit packages rm <name>
 
 **Alias:** `rm`
 
-[Global flags](../../globals.md) (`--config`, `--dry-run`, `--workers`) apply.
+[Global flags](./../../globals.md) (`--config`, `--dry-run`, `--workers`) apply.
 
 ## Behavior
 

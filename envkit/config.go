@@ -144,6 +144,8 @@ type Config struct {
 	InstallPath string `yaml:"install_path,omitempty"`
 	// Plugins is the ordered list of packages managed by envkit.
 	Plugins []Package `yaml:"plugins"`
+	// Dotfiles is the ordered list of configuration files managed by envkit.
+	Dotfiles []Dotfile `yaml:"dotfiles"`
 }
 
 // Label returns the canonical identifier for p: p.Name when non-empty,
@@ -342,6 +344,52 @@ func (c *Config) Validate(providers map[string]Provider) error {
 	if _, err := topoSort(c.Plugins); err != nil {
 		errs = append(errs, err)
 	}
+
+	// Validate dotfiles
+	dotfileSeen := make(map[string]bool, len(c.Dotfiles))
+	for i, d := range c.Dotfiles {
+		if d.Name == "" {
+			errs = append(errs, fmt.Errorf("dotfiles[%d]: needs a name", i))
+		} else if dotfileSeen[d.Name] {
+			errs = append(errs, fmt.Errorf("duplicate dotfile %q", d.Name))
+		}
+		dotfileSeen[d.Name] = true
+
+		if d.Target == "" {
+			errs = append(errs, fmt.Errorf("dotfiles[%d] %q: target is required", i, d.Name))
+		}
+		if d.Source == "" && d.URL == "" {
+			errs = append(errs, fmt.Errorf("dotfiles[%d] %q: needs either source or url", i, d.Name))
+		}
+
+		provider := d.ProviderOrDefault()
+		if provider != "local" && provider != "git" && provider != "github" && provider != "curl" {
+			errs = append(errs, fmt.Errorf("dotfiles[%d] %q: unknown provider %q", i, d.Name, provider))
+		}
+
+		if d.URL != "" && provider != "git" && provider != "github" && provider != "curl" {
+			errs = append(errs, fmt.Errorf(
+				"dotfiles[%d] %q: url is only valid for git, github, or curl providers",
+				i, d.Name,
+			))
+		}
+
+		for _, tag := range d.Tags {
+			if strings.TrimSpace(tag) == "" {
+				errs = append(errs, fmt.Errorf("dotfiles[%d] %q: tag cannot be empty", i, d.Name))
+			}
+		}
+
+		// Validate dotfile dependencies (can reference both packages and dotfiles)
+		for _, dep := range d.Dependencies {
+			if dep.Name == "" {
+				errs = append(errs, fmt.Errorf("dotfiles[%d] %q: dependency needs a name", i, d.Name))
+			} else if !seen[dep.Name] {
+				errs = append(errs, fmt.Errorf("dotfiles[%d] %q: unknown dependency %q", i, d.Name, dep.Name))
+			}
+		}
+	}
+
 	return errors.Join(errs...)
 }
 

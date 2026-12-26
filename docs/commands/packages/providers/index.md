@@ -2,7 +2,7 @@
 
 Inspect the built-in package providers that `envkit` uses to install, upgrade, and uninstall packages.
 
-[← Back to `envkit packages` Reference](../index.md)
+[← Back to `envkit packages` Reference](./../index.md)
 
 ## Usage
 
@@ -47,5 +47,5 @@ envkit packages providers list | grep -i npm
 
 ## See Also
 
-- [`envkit packages providers`](../providers.md) — Provider-specific YAML fields and filtering
-- [`envkit packages add`](../add.md) — Add a package using one of these providers
+- [`envkit packages providers`](./../providers.md) — Provider-specific YAML fields and filtering
+- [`envkit packages add`](./../add.md) — Add a package using one of these providers

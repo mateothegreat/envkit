@@ -2,7 +2,7 @@
 
 Generate shell completion scripts with dynamic completion for commands, package names, flags like`--tags`, and `--provider`.
 
-[← Back to CLI Reference](../cli-reference.md)
+[← Back to CLI Reference](./../cli-reference.md)
 
 ## Usage
 

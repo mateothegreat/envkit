@@ -2,7 +2,7 @@
 
 Print the resolved packages file path and all locations searched for it, in precedence order.
 
-[← Back to CLI Reference](../../cli-reference.md)
+[← Back to CLI Reference](./../../cli-reference.md)
 
 ## Usage
 
@@ -16,7 +16,7 @@ envkit config path [flags]
 | --------- | ----- | ------ | ------- | ------------------- |
 | `--quiet` | `-q`  | `bool` | `false` | Print only the path |
 
-[Global flags](../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
+[Global flags](./../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
 
 ## Behavior
 
@@ -51,4 +51,4 @@ envkit --config ~/dotfiles/envkit config path --quiet
 
 ## See Also
 
-- [Global Flags](../../globals.md) — `ENVKIT_PATH`, `--config`, config discovery precedence
+- [Global Flags](./../../globals.md) — `ENVKIT_PATH`, `--config`, config discovery precedence

@@ -2,7 +2,7 @@
 
 Inspect how `envkit` locates its configuration file.
 
-[← Back to CLI Reference](../cli-reference.md)
+[← Back to CLI Reference](./../cli-reference.md)
 
 ## Subcommands
 
