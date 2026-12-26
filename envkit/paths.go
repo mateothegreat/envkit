@@ -1,3 +1,18 @@
+// Manifest and config directory path discovery for envkit.
+//
+// Purpose: resolve where envkit reads and writes packages.yaml from a single
+// precedence chain covering CLI flags, environment variables, project-local
+// .envkit directories, and user-level XDG/home defaults.
+//
+// Value: callers and diagnostic commands share identical resolution rules,
+// directory-vs-file handling, and deduplicated search ordering without
+// reimplementing path probes.
+//
+// Impact: every `envkit packages` subcommand (via Options.Resolve) and
+// `envkit config path` (via PackagesFileCandidates) depends on these functions.
+// Changing precedence order or fallback rules alters which manifest existing
+// users load without warning.
+
 package envkit
 
 import (
@@ -8,44 +23,88 @@ import (
 	"github.com/mateothegreat/envkit/envkit/util"
 )
 
+// Configuration path defaults shared across discovery and CLI diagnostics.
+// Changing either constant breaks existing user environments that set
+// ENVKIT_PATH or store manifests under the standard filename.
 const (
-	// EnvPathVar names the environment variable specifying the base directory
-	// for envkit configuration files (for example `ENVKIT_PATH=~/dotfiles/envkit`).
+	// EnvPathVar names the environment variable specifying an explicit base
+	// config directory or direct YAML manifest path (for example
+	// `ENVKIT_PATH=~/dotfiles/envkit`).
 	EnvPathVar = "ENVKIT_PATH"
 
-	// DefaultPackagesFile is the default packages manifest filename looked up
-	// inside a resolved envkit config directory.
+	// DefaultPackagesFile is the manifest filename appended when resolving a
+	// config directory and used as the relative fallback when no candidate
+	// directory exists.
 	DefaultPackagesFile = "packages.yaml"
 )
 
-// PathOptions configures how [ResolveConfigDir] and [ResolvePackagesFile]
-// locate the envkit base config directory and packages manifest.
+// PathOptions configures how [SearchDirs], [ResolvePackagesFile],
+// [ResolveConfigDir], and [PackagesFileCandidates] locate envkit configuration.
 //
-// Zero-valued environment/filesystem fields (CWD, HomeDir) are populated from
-// the current process environment when calling [ResolveConfigDir] or
-// [ResolvePackagesFile]. Use [DefaultPathOptions] to also populate EnvPath and
-// XDGConfigHome from os.Getenv.
+// Role and lifecycle: a value-type input struct constructed per resolution call
+// (either from the process environment via [DefaultPathOptions] or directly in
+// tests with isolated directories). It holds no resources and is safe to copy
+// or reuse concurrently.
+//
+// Zero value: usable. Empty CWD and HomeDir fields are filled from os.Getwd
+// and os.UserHomeDir during resolution; empty EnvPath and XDGConfigHome remain
+// unset so tests can construct isolated inputs without mutating process env.
+//
+// Field invariants: ConfigFlag takes precedence over EnvPath, and either one
+// bypasses default discovery through SearchDirs and CWD. Leading `~` in
+// ConfigFlag, EnvPath, and XDGConfigHome is expanded via [util.ExpandTilde]
+// (which reads os.UserHomeDir rather than HomeDir).
 type PathOptions struct {
-	// ConfigFlag is an explicit `--config` / `-c` base config directory (or
-	// direct YAML file path).
+	// ConfigFlag is an explicit `--config` / `-c` directory or direct YAML file
+	// path. Highest precedence; empty disables this override.
 	ConfigFlag string
-	// EnvPath is the value of ENVKIT_PATH (base config directory, or direct
-	// YAML file path).
+	// EnvPath is the ENVKIT_PATH directory or direct YAML file path. Used when
+	// ConfigFlag is empty; empty disables this override.
 	EnvPath string
-	// CWD is the starting working directory for upward `.envkit` discovery.
+	// CWD is the working directory used for `./.envkit`, upward `.envkit`
+	// traversal, and the legacy `./packages.yaml` fallback. Empty defaults to
+	// os.Getwd.
 	CWD string
-	// HomeDir is the user's home directory used to expand `~` and resolve
-	// `~/.envkit` and `~/.config/envkit`.
+	// HomeDir is the home directory used to build `<HomeDir>/.envkit` and
+	// `<HomeDir>/.config/envkit` in [SearchDirs] and the fallback in
+	// [ResolveConfigDir]. Empty defaults to os.UserHomeDir. Note: tilde
+	// expansion on ConfigFlag, EnvPath, and XDGConfigHome calls
+	// [util.ExpandTilde], which queries os.UserHomeDir directly.
 	HomeDir string
-	// XDGConfigHome optionally overrides the base XDG config directory
-	// (`<XDGConfigHome>/envkit`); `~/.config/envkit` is also checked when it
-	// differs.
+	// XDGConfigHome overrides the XDG base directory so
+	// `<XDGConfigHome>/envkit` is searched ahead of `<HomeDir>/.config/envkit`.
+	// Empty omits the XDG override entry.
 	XDGConfigHome string
 }
 
 // DefaultPathOptions builds a [PathOptions] populated from the current process
-// environment (ENVKIT_PATH, XDG_CONFIG_HOME, os.Getwd, and os.UserHomeDir)
-// combined with any CLI `--config` flag value.
+// environment and an optional `--config` flag value.
+//
+// Purpose: centralizes reading ENVKIT_PATH, XDG_CONFIG_HOME, working directory,
+// and user home directory so CLI entry points do not duplicate env lookups.
+//
+// Value: callers pass only the parsed flag string and receive a complete input
+// ready for [ResolvePackagesFile], [ResolveConfigDir], or
+// [PackagesFileCandidates].
+//
+// Impact: used by `envkit packages` (Options.Resolve) and `envkit config path`.
+// Errors from os.Getwd and os.UserHomeDir are silently ignored, leaving CWD or
+// HomeDir empty if unavailable.
+//
+// Arguments:
+//   - configFlag: raw value of `--config` / `-c`; empty string means no CLI
+//     override.
+//
+// Returns a [PathOptions] snapshot of the current process environment. Safe for
+// concurrent use (reads only process environment and OS working/home dir).
+//
+// Examples:
+//
+//	opts := envkit.DefaultPathOptions("")
+//	file := envkit.ResolvePackagesFile(opts)
+//
+//	opts = envkit.DefaultPathOptions("~/dotfiles/envkit")
+//	resolved, candidates := envkit.PackagesFileCandidates(opts)
 func DefaultPathOptions(configFlag string) PathOptions {
 	cwd, _ := os.Getwd()
 	home, _ := os.UserHomeDir()
@@ -59,15 +118,47 @@ func DefaultPathOptions(configFlag string) PathOptions {
 }
 
 // SearchDirs returns the ordered, deduplicated list of default config
-// directories searched when neither `--config` nor `ENVKIT_PATH` is explicitly
-// provided:
+// directories searched when neither `--config` nor ENVKIT_PATH is set.
 //
-//  1. `./.envkit` in the current working directory (highest priority).
-//  2. `<dir>/.envkit` walking recursively up from parent of CWD to the filesystem root
-//     (covering `../.envkit`, `../../.envkit`, ..., and `~/.envkit` when inside $HOME).
-//  3. `~/.envkit` (when not already visited during the upward walk).
-//  4. `$XDG_CONFIG_HOME/envkit` (when XDG_CONFIG_HOME is set) and
-//     `~/.config/envkit`.
+// Purpose: defines the canonical project-local to user-global fallback order
+// for automatic `.envkit` and XDG config discovery.
+//
+// Value: callers get a cleaned, duplicate-free directory list where closer
+// `.envkit` directories always take priority over ancestor and user defaults.
+//
+// Impact: drives directory discovery in [ResolvePackagesFile],
+// [ResolveConfigDir], and [PackagesFileCandidates]. Reordering steps changes
+// which manifest wins in nested workspaces.
+//
+// Why it exists: separating search-order construction from filesystem probing
+// lets resolution and `envkit config path` diagnostics stay strictly in sync.
+//
+// Arguments:
+//   - opts: path inputs; empty CWD and HomeDir are filled from the OS
+//     environment, while ConfigFlag and EnvPath are ignored.
+//
+// Returns a slice of cleaned directory paths in priority order:
+//  1. `<CWD>/.envkit` (when CWD is non-empty).
+//  2. `<ancestor>/.envkit` walking up from the parent of CWD and stopping
+//     before the filesystem root (root's `/.envkit` is not included).
+//  3. `<HomeDir>/.envkit` (when HomeDir is non-empty and not already listed).
+//  4. `<XDGConfigHome>/envkit` (tilde-expanded when XDGConfigHome is set),
+//     followed by `<HomeDir>/.config/envkit`.
+//
+// Performs no filesystem stat checks; safe for concurrent use.
+//
+// Examples:
+//
+//	dirs := envkit.SearchDirs(envkit.PathOptions{
+//		CWD:     "/Users/alice/work/app",
+//		HomeDir: "/Users/alice",
+//	})
+//	// []string{
+//	//   "/Users/alice/work/app/.envkit",
+//	//   "/Users/alice/work/.envkit",
+//	//   "/Users/alice/.envkit",
+//	//   "/Users/alice/.config/envkit",
+//	// }
 func SearchDirs(opts PathOptions) []string {
 	opts = fillPathDefaults(opts)
 
@@ -118,18 +209,50 @@ func SearchDirs(opts PathOptions) []string {
 	return dirs
 }
 
-// ResolvePackagesFile determines the packages YAML file path according to the
-// following precedence:
+// ResolvePackagesFile returns the packages YAML manifest path selected for
+// opts according to envkit's precedence rules.
 //
-//  1. Explicit `--config` / `-c` (`opts.ConfigFlag`): directory -> `<dir>/packages.yaml`,
-//     or direct file path if it is an existing file or ends in `.yaml`/`.yml`.
-//  2. `ENVKIT_PATH` (`opts.EnvPath`): same directory-or-file rule.
-//  3. Default search via [SearchDirs] (recursive upward `.envkit/` from CWD,
-//     `~/.envkit/`, `~/.config/envkit/`), picking the first directory
-//     containing `packages.yaml`.
-//  4. `./packages.yaml` in CWD if present (backwards-compatible repo root fallback).
-//  5. First existing directory in [SearchDirs] + `/packages.yaml`, or
-//     `"packages.yaml"` if none exist.
+// Purpose: resolves a single manifest file path from explicit overrides or
+// automatic directory discovery so all CLI subcommands operate on the same
+// file.
+//
+// Value: callers avoid reimplementing directory-vs-file detection, tilde
+// expansion, upward `.envkit` lookup, and legacy `./packages.yaml` fallbacks.
+//
+// Impact: invoked on every `envkit packages` command via Options.Resolve and
+// reused by [PackagesFileCandidates]. Performs read-only os.Stat probes on
+// candidate paths; never creates files or directories.
+//
+// Why it exists: `--config` and ENVKIT_PATH each accept either a base config
+// directory or a direct YAML file path, unifying directory-based config and
+// single-file overrides into one precedence chain.
+//
+// Arguments:
+//   - opts: path inputs; empty CWD and HomeDir default to the current process
+//     environment.
+//
+// Returns the resolved file path (which may not yet exist on disk) using this
+// precedence:
+//  1. opts.ConfigFlag (when non-empty): existing non-directory or `.yaml`/`.yml`
+//     path as-is; otherwise `<ConfigFlag>/packages.yaml`. Wins even if missing.
+//  2. opts.EnvPath (when non-empty): same directory-or-file rule. Wins even if
+//     missing.
+//  3. First directory in [SearchDirs] containing an existing `packages.yaml`.
+//  4. `<CWD>/packages.yaml` when that file exists.
+//  5. First existing directory in [SearchDirs] joined with `packages.yaml`, or
+//     the bare relative path [DefaultPackagesFile] ("packages.yaml") if none
+//     exist.
+//
+// Safe for concurrent use; result reflects filesystem state at call time.
+//
+// Examples:
+//
+//	path := envkit.ResolvePackagesFile(envkit.DefaultPathOptions(""))
+//	path = envkit.ResolvePackagesFile(envkit.DefaultPathOptions("/tmp/custom.yaml"))
+//	path = envkit.ResolvePackagesFile(envkit.PathOptions{
+//		CWD:     "/Users/alice/repo",
+//		HomeDir: "/Users/alice",
+//	})
 func ResolvePackagesFile(opts PathOptions) string {
 	opts = fillPathDefaults(opts)
 
@@ -164,8 +287,32 @@ func ResolvePackagesFile(opts PathOptions) string {
 	return DefaultPackagesFile
 }
 
-// ResolveConfigDir returns the resolved base directory for envkit config files
-// following the same precedence as [ResolvePackagesFile].
+// ResolveConfigDir returns the base directory for envkit configuration files
+// using the same precedence as [ResolvePackagesFile].
+//
+// Purpose: locates the directory containing envkit's active configuration when
+// a caller needs sibling config files rather than specifically `packages.yaml`.
+//
+// Value: normalizes both directory overrides and direct YAML file overrides
+// (by taking filepath.Dir) into a single cleaned directory path.
+//
+// Impact: performs read-only os.Stat probes matching [ResolvePackagesFile]
+// steps 1–5; never creates directories. Note: on the final fallback when no
+// manifest or search directory exists, returns `<HomeDir>/.config/envkit` (or
+// `"."` if HomeDir is empty), whereas [ResolvePackagesFile] returns bare
+// `"packages.yaml"`.
+//
+// Arguments:
+//   - opts: path inputs; empty CWD and HomeDir default to the current process
+//     environment.
+//
+// Returns the cleaned config directory path (which may not yet exist on disk).
+// Safe for concurrent use; result reflects filesystem state at call time.
+//
+// Examples:
+//
+//	dir := envkit.ResolveConfigDir(envkit.DefaultPathOptions(""))
+//	dir = envkit.ResolveConfigDir(envkit.DefaultPathOptions("/tmp/custom.yaml")) // "/tmp"
 func ResolveConfigDir(opts PathOptions) string {
 	opts = fillPathDefaults(opts)
 
@@ -196,6 +343,9 @@ func ResolveConfigDir(opts PathOptions) string {
 	return "."
 }
 
+// fillPathDefaults returns a copy of opts with empty CWD and HomeDir filled
+// from os.Getwd and os.UserHomeDir (ignoring errors); EnvPath and
+// XDGConfigHome are intentionally left untouched so callers can isolate tests.
 func fillPathDefaults(opts PathOptions) PathOptions {
 	if opts.CWD == "" {
 		opts.CWD, _ = os.Getwd()
@@ -206,6 +356,9 @@ func fillPathDefaults(opts PathOptions) PathOptions {
 	return opts
 }
 
+// resolveConfigTarget interprets an explicit override path p as a manifest file
+// if it already exists as a non-directory or ends in `.yaml`/`.yml` (case-
+// insensitive); otherwise it treats p as a directory and appends defaultFile.
 func resolveConfigTarget(p, defaultFile string) string {
 	if isRegularFile(p) {
 		return p
@@ -220,6 +373,9 @@ func resolveConfigTarget(p, defaultFile string) string {
 	return filepath.Join(p, defaultFile)
 }
 
+// resolveConfigDirTarget mirrors resolveConfigTarget, returning filepath.Dir(p)
+// for existing non-directories or `.yaml`/`.yml` paths and filepath.Clean(p)
+// for directories.
 func resolveConfigDirTarget(p string) string {
 	if isRegularFile(p) {
 		return filepath.Dir(p)
@@ -234,6 +390,9 @@ func resolveConfigDirTarget(p string) string {
 	return filepath.Clean(p)
 }
 
+// isRegularFile reports whether os.Stat succeeds for p and the target is not a
+// directory (returns true for regular files, symlinks to files, and non-dir
+// special files).
 func isRegularFile(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && !fi.IsDir()
@@ -244,33 +403,76 @@ func isDir(p string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// PathCandidate describes one location considered while resolving the packages
-// file, in the order [ResolvePackagesFile] consults them.
+// PathCandidate describes one manifest location inspected while resolving the
+// active packages file.
+//
+// Role and lifecycle: immutable diagnostic record produced in precedence order
+// by [PackagesFileCandidates] and rendered by `envkit config path`. The zero
+// value represents an unset, unselected, missing candidate.
 type PathCandidate struct {
-	// Source names where the candidate comes from: "--config", [EnvPathVar],
-	// "search" (a [SearchDirs] entry), or "cwd" (`./packages.yaml`).
+	// Source identifies the lookup tier: "--config", [EnvPathVar], "search"
+	// (an entry from [SearchDirs]), or "cwd" (`<CWD>/packages.yaml`).
 	Source string
-	// Path is the packages file path for this candidate. It is empty when the
-	// flag or environment variable is not set.
+	// Path is the candidate packages file path, or empty when Source is
+	// "--config" or [EnvPathVar] and that override is not set.
 	Path string
-	// Found reports whether Path is an existing regular file.
+	// Found reports whether Path currently exists on disk as a non-directory
+	// entry. Always false when Path is empty.
 	Found bool
-	// Selected reports whether this candidate is the one
-	// [ResolvePackagesFile] returns.
+	// Selected reports whether this candidate is the first entry matching the
+	// path returned by [ResolvePackagesFile]. At most one candidate in a
+	// returned slice has Selected == true.
 	Selected bool
 }
 
-// PackagesFileCandidates returns the resolved packages file path together with
-// every location [ResolvePackagesFile] considers, in precedence order. Exactly
-// one candidate is marked Selected, unless resolution falls back to a bare
-// `packages.yaml` because no candidate directory exists.
+// PackagesFileCandidates returns the resolved packages file path alongside
+// every candidate location consulted by [ResolvePackagesFile] in precedence
+// order.
+//
+// Purpose: exposes the full resolution trace so users can diagnose why envkit
+// picked (or failed to find) a particular manifest without guessing search
+// order.
+//
+// Value: callers receive both the winning path and per-candidate existence and
+// selection flags computed against the exact same rules as normal CLI runs.
+//
+// Impact: backs `envkit config path`. Performs read-only os.Stat probes for
+// every non-empty candidate path.
+//
+// Why it exists: calling [ResolvePackagesFile] internally guarantees the
+// diagnostic output cannot drift from actual resolution behavior.
+//
+// Arguments:
+//   - opts: path inputs; empty CWD and HomeDir default to the current process
+//     environment.
+//
+// Returns:
+//   - resolved: the path returned by [ResolvePackagesFile](opts).
+//   - candidates: ordered slice containing "--config", [EnvPathVar], each
+//     [SearchDirs] directory + `/packages.yaml`, and `<CWD>/packages.yaml`
+//     (when CWD is non-empty). Exactly one entry has Selected == true unless
+//     resolution falls back to bare `"packages.yaml"` because no candidate
+//     directory exists, in which case no entry is marked Selected.
+//
+// Safe for concurrent use; existence checks reflect filesystem state at call
+// time.
+//
+// Examples:
+//
+//	resolved, cands := envkit.PackagesFileCandidates(envkit.DefaultPathOptions(""))
+//	for _, c := range cands {
+//		fmt.Printf("%-12s %-40s found=%t selected=%t\n", c.Source, c.Path, c.Found, c.Selected)
+//	}
 func PackagesFileCandidates(opts PathOptions) (string, []PathCandidate) {
 	opts = fillPathDefaults(opts)
 	resolved := ResolvePackagesFile(opts)
 
 	var out []PathCandidate
 	add := func(source, path string) {
-		out = append(out, PathCandidate{Source: source, Path: path, Found: path != "" && isRegularFile(path)})
+		out = append(
+			out,
+			PathCandidate{Source: source, Path: path, Found: path != "" && isRegularFile(path)},
+		)
 	}
 
 	config, env := "", ""
