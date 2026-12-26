@@ -32,8 +32,9 @@ func newUninstallCmd(opts *Options) *cobra.Command {
 	var provs []string
 	var tags []string
 	cmd := &cobra.Command{
-		Use:               "uninstall [package...]",
-		Short:             "Uninstall packages (interactive picker when no args/flags; --all for all)",
+		Use:       "uninstall [package...]",
+		Aliases:   []string{"un"},
+		Short:     "Uninstall packages (interactive picker when no args/flags; --all for all)",
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all && len(args) > 0 {

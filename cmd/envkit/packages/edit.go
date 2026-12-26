@@ -21,9 +21,10 @@ import (
 // updated without hand-editing YAML.
 func newEditCmd(opts *Options) *cobra.Command {
 	return &cobra.Command{
-		Use:               "edit [name]",
-		Short:             "Interactively edit an existing package in the packages file",
-		Args:              cobra.MaximumNArgs(1),
+		Use:       "edit [name]",
+		Aliases:   []string{"e"},
+		Short:     "Interactively edit an existing package in the packages file",
+		Args:      cobra.MaximumNArgs(1),
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := envkit.Load(opts.File)

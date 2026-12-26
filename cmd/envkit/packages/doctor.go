@@ -62,8 +62,9 @@ var providerCLIMap = []struct {
 func newDoctorCmd(opts *Options) *cobra.Command {
 	var output string
 	cmd := &cobra.Command{
-		Use:   "doctor",
-		Short: "Check manifest validity, provider CLIs, missing binaries, and untrusted brew taps",
+		Use:     "doctor",
+		Aliases: []string{"-d"},
+		Short:   "Check manifest validity, provider CLIs, missing binaries, and untrusted brew taps",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			rep := runDoctor(cmd.Context(), opts, exec.LookPath, envkit.ExecRunner{})
 			out := cmd.OutOrStdout()

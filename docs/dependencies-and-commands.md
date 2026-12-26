@@ -43,7 +43,7 @@ envkit packages install gat
 
 ## Variations & Common Patterns
 
-### 1. Cross-Provider Transitive Dependencies
+### Cross-Provider Transitive Dependencies
 
 If package `a` (`git`) depends on `b` (`go`), which depends on `c` (`brew`):
 
@@ -55,11 +55,11 @@ envkit packages install a
 - `Manager.Install` runs the `brew`, `go`, and `git` provider groups concurrently, while per-package `depGate` channels block `b` until `c` completes and block `a` until `b` completes.
 - If `c` is already installed, `c`'s gate closes cleanly and `b` starts immediately.
 
-### 2. Same-Provider Dependencies in Serial Providers
+### Same-Provider Dependencies in Serial Providers
 
 When both dependent and dependency use a serial provider (`brew`, `npm`, or `pnpm`), `Manager.Install` calls `topoSort` before grouping packages by provider. Even if the dependent appears earlier in `packages.yaml`, the single worker processes the dependency first and never deadlocks.
 
-### 3. Dependency Failure Propagation
+### Dependency Failure Propagation
 
 When a dependency fails (either in `Provider.Install` or in one of its post-install `commands`):
 
@@ -67,13 +67,13 @@ When a dependency fails (either in `Provider.Install` or in one of its post-inst
 - Every dependent waiting on that gate fails immediately with `dependency "<dep>" failed` without invoking the dependent's provider.
 - Unrelated packages in the same run continue normally; all errors are printed together at the end.
 
-### 4. Post-Install Commands on Fresh Install vs. Already Installed
+### Post-Install Commands on Fresh Install vs. Already Installed
 
 - **Fresh install**: After `Provider.Install` succeeds, `envkit` runs every string in `p.Commands` in order via `sh -c <cmd>` (or `sudo sh -c <cmd>` when `p.Sudo` is `true`).
 - **Already installed (no** `--command` **on CLI)**: `p.Commands` are skipped so repeated `envkit packages install` runs stay fast and idempotent.
 - **Already installed (explicit** `--command` **passed on CLI)**: Only the explicitly supplied CLI commands run (via `Manager.ExtraCommands`), and if they succeed in a non-dry-run invocation they are appended (deduplicated) to `commands:` in `packages.yaml`.
 
-### 5. Running Installer Commands With `--sudo`
+### Running Installer Commands With `--sudo`
 
 ```sh
 # Add a git package whose ./install script requires root privileges
@@ -92,7 +92,7 @@ Execution sequence:
 3. `<tmpDir>` is removed on completion.
 4. `goto` is written to `packages.yaml` with `sudo: true`.
 
-### 6. Reinstalling and Running Commands With `packages add --force`
+### Reinstalling and Running Commands With `packages add --force`
 
 ```sh
 envkit packages add diff-so-fancy \                                                 in zsh at

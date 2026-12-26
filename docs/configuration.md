@@ -84,7 +84,7 @@ plugins:
 
 ## Variations & Common Patterns
 
-### 1. Package Name vs. Executable Name (`name` vs. `executable`)
+### Package Name vs. Executable Name (`name` vs. `executable`)
 
 When the CLI binary differs from the package manager name, set both `name` and `executable`:
 
@@ -99,7 +99,7 @@ When the CLI binary differs from the package manager name, set both `name` and `
 - `PkgName()` returns `"azure-cli"` (passed to `brew install azure-cli`).
 - `BinName()` returns `"az"` (checked via `exec.LookPath("az")`).
 
-### 2. Scoped npm Package or Homebrew Tap Formula (`package` and `tap`)
+### Scoped npm Package or Homebrew Tap Formula (`package` and `tap`)
 
 ```yaml
 - name: kube-capacity
@@ -114,7 +114,7 @@ When the CLI binary differs from the package manager name, set both `name` and `
 - `PkgName()` returns `"robscott/tap/kube-capacity"`.
 - `BrewProvider.Install` runs `brew tap robscott/tap` followed by `brew install robscott/tap/kube-capacity`.
 
-### 3. Minimal Go Entry Deriving `BinName()` From `url`
+### Minimal Go Entry Deriving `BinName()` From `url`
 
 ```yaml
 - name: goimports
@@ -125,7 +125,7 @@ When the CLI binary differs from the package manager name, set both `name` and `
 
 Because `executable` is omitted, `BinName()` strips any `@version` suffix from `url` and takes `path.Base(...)`, yielding `"goimports"`.
 
-### 4. Unmanaged / Document-Only Entry (Empty `provider`)
+### Unmanaged / Document-Only Entry (Empty `provider`)
 
 ```yaml
 - name: custom-internal-cli

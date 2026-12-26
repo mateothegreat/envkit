@@ -33,8 +33,9 @@ func newInstallCmd(opts *Options) *cobra.Command {
 	var cmds []string
 	var sudo bool
 	cmd := &cobra.Command{
-		Use:               "install [package...]",
-		Short:             "Install packages (all when no package names; --missing, --provider, or --tags to filter)",
+		Use:       "install [package...]",
+		Aliases:   []string{"i"},
+		Short:     "Install packages (all when no package names; --missing, --provider, or --tags to filter)",
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			selected := args

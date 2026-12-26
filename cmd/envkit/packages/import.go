@@ -37,8 +37,9 @@ func newImportCmd(opts *Options) *cobra.Command {
 	var provider string
 	var all bool
 	cmd := &cobra.Command{
-		Use:   "import",
-		Short: "Discover locally installed tools missing from packages.yaml and import them",
+		Use:     "import",
+		Aliases: []string{"im"},
+		Short:   "Discover locally installed tools missing from packages.yaml and import them",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := envkit.Load(opts.File)
 			if err != nil {

@@ -120,7 +120,7 @@ func main() {
 
 ## Variations & Common Patterns
 
-### 1. Implementing a Custom Provider
+### Implementing a Custom Provider
 
 ```go
 package myproviders
@@ -179,7 +179,7 @@ provs := providers.All()
 provs["cargo"] = myproviders.CargoProvider{}
 ```
 
-### 2. Deterministic Unit Testing With a Fake `Runner` and `LookPath`
+### Deterministic Unit Testing With a Fake `Runner` and `LookPath`
 
 ```go
 package envkit_test

@@ -21,8 +21,9 @@ func newStatusCmd(opts *Options) *cobra.Command {
 	var tags []string
 	var missing bool
 	cmd := &cobra.Command{
-		Use:               "status [package...]",
-		Short:             "Show whether packages are installed",
+		Use:       "status [package...]",
+		Aliases:   []string{"st"},
+		Short:     "Show whether packages are installed",
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pkgs, err := loadPackages(opts, args)

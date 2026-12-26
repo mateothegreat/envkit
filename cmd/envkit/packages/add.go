@@ -33,9 +33,10 @@ func newAddCmd(opts *Options) *cobra.Command {
 	var install bool
 	var force bool
 	cmd := &cobra.Command{
-		Use:   "add [name]",
-		Short: "Add a package to the file (interactive wizard when called with no args/flags)",
-		Args:  cobra.MaximumNArgs(1),
+		Use:       "add [name]",
+		Aliases:   []string{"a"},
+		Short:     "Add a package to the file (interactive wizard when called with no args/flags)",
+		Args:      cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 && !hasLocalFlags(cmd) {
 				cfg, err := envkit.Load(opts.File)

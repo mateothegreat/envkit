@@ -28,8 +28,9 @@ import (
 // edit, uninstall, open docs).
 func newBrowseCmd(opts *Options) *cobra.Command {
 	return &cobra.Command{
-		Use:   "browse",
-		Short: "Interactive TUI dashboard for browsing and managing packages",
+		Use:     "browse",
+		Aliases: []string{"b"},
+		Short:   "Interactive TUI dashboard for browsing and managing packages",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runBrowse(cmd, opts)
 		},

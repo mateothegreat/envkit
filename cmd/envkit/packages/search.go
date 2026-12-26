@@ -53,8 +53,9 @@ func newSearchCmd(opts *Options) *cobra.Command {
 	var missing bool
 	var verbose bool
 	cmd := &cobra.Command{
-		Use:               "search [query...]",
-		Short:             "Search packages and show PATH status and installed version",
+		Use:       "search [query...]",
+		Aliases:   []string{"s"},
+		Short:     "Search packages and show PATH status and installed version",
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pkgs, err := loadPackages(opts, nil)

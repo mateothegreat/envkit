@@ -18,8 +18,9 @@ func newUpgradeCmd(opts *Options) *cobra.Command {
 	var tags []string
 	var verbose bool
 	cmd := &cobra.Command{
-		Use:               "upgrade [package...]",
-		Short:             "Upgrade packages (all when none given; supports --provider and --tags)",
+		Use:       "upgrade [package...]",
+		Aliases:   []string{"up"},
+		Short:     "Upgrade packages (all when none given; supports --provider and --tags)",
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pkgs, err := loadPackages(opts, args)

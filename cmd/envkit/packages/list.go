@@ -58,8 +58,9 @@ func newListCmd(opts *Options) *cobra.Command {
 	var tags []string
 	var missing bool
 	cmd := &cobra.Command{
-		Use:               "list [package...]",
-		Short:             "List packages from the file",
+		Use:       "list [package...]",
+		Aliases:   []string{"l"},
+		Short:     "List packages from the file",
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pkgs, err := loadPackages(opts, args)

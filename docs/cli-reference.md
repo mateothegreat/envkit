@@ -28,20 +28,20 @@ See [Global CLI Flags & Environment](globals.md) for full details on `--config` 
 
 ### Package Subcommands (`envkit packages`)
 
-| Subcommand                                    | Alias | Usage                                     | Purpose                                                                                                                               |
-| --------------------------------------------- | ----- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| [`add`](commands/packages/add.md)             | —     | `envkit packages add [name]`              | Validate and insert (or with `--force`, overwrite) a package in `packages.yaml`, or run the interactive wizard                        |
-| [`browse`](commands/packages/browse.md)       | —     | `envkit packages browse`                  | Full-screen interactive Bubbletea TUI dashboard with fuzzy filter and single-key actions (default on TTY for `envkit packages`)       |
-| [`doctor`](commands/packages/doctor.md)       | —     | `envkit packages doctor`                  | Validate manifest, check provider CLIs, `install_path`, missing binaries, and untrusted Homebrew taps                                 |
-| [`edit`](commands/packages/edit.md)           | —     | `envkit packages edit [name]`             | Interactively edit an existing package entry in `packages.yaml` via Bubbletea                                                         |
-| [`import`](commands/packages/import.md)       | —     | `envkit packages import [--provider ...]` | Discover locally installed tools across `brew`, `uvx`, `asdf`, `npm`, `pnpm`, `helm`, `macports`, and `go` missing from `packages.yaml` |
-| [`install`](commands/packages/install.md)     | —     | `envkit packages install [package...]`    | Install missing packages (plus transitive dependencies)                                                                               |
-| [`list`](commands/packages/list.md)           | —     | `envkit packages list [package...]`       | Check installation status and detected versions; print as a table, JSON, or YAML                                                      |
-| [`remove`](commands/packages/remove.md)       | `rm`  | `envkit packages remove <name>`           | Remove a package entry from `packages.yaml` without uninstalling the binary                                                           |
-| [`search`](commands/packages/search.md)       | —     | `envkit packages search [query...]`       | Search packages across all fields, check `PATH`, and detect installed versions                                                        |
-| [`status`](commands/packages/status.md)       | —     | `envkit packages status [package...]`     | Print compact 3-column status (`NAME`, `PROVIDER`, `STATUS`)                                                                          |
-| [`uninstall`](commands/packages/uninstall.md) | —     | `envkit packages uninstall [package...]`  | Uninstall packages (interactive multi-select picker when bare; `--all` or filters for batch)                                          |
-| [`upgrade`](commands/packages/upgrade.md)     | —     | `envkit packages upgrade [package...]`    | Upgrade selected, filtered, or all packages                                                                                           |
+| Subcommand                                    | Usage                                     | Purpose                                                                                                                                 |
+| --------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [`add`](commands/packages/add.md)             | `envkit packages add [name]`              | Validate and insert (or with `--force`, overwrite) a package in `packages.yaml`, or run the interactive wizard                          |
+| [`browse`](commands/packages/browse.md)       | `envkit packages browse`                  | Full-screen interactive Bubbletea TUI dashboard with fuzzy filter and single-key actions (default on TTY for `envkit packages`)         |
+| [`doctor`](commands/packages/doctor.md)       | `envkit packages doctor`                  | Validate manifest, check provider CLIs, `install_path`, missing binaries, and untrusted Homebrew taps                                   |
+| [`edit`](commands/packages/edit.md)           | `envkit packages edit [name]`             | Interactively edit an existing package entry in `packages.yaml` via Bubbletea                                                           |
+| [`import`](commands/packages/import.md)       | `envkit packages import [--provider ...]` | Discover locally installed tools across `brew`, `uvx`, `asdf`, `npm`, `pnpm`, `helm`, `macports`, and `go` missing from `packages.yaml` |
+| [`install`](commands/packages/install.md)     | `envkit packages install [package...]`    | Install missing packages (plus transitive dependencies)                                                                                 |
+| [`list`](commands/packages/list.md)           | `envkit packages list [package...]`       | Check installation status and detected versions; print as a table, JSON, or YAML                                                        |
+| [`remove`](commands/packages/remove.md)       | `envkit packages remove <name>`           | Remove a package entry from `packages.yaml` without uninstalling the binary                                                             |
+| [`search`](commands/packages/search.md)       | `envkit packages search [query...]`       | Search packages across all fields, check `PATH`, and detect installed versions                                                          |
+| [`status`](commands/packages/status.md)       | `envkit packages status [package...]`     | Print compact 3-column status (`NAME`, `PROVIDER`, `STATUS`)                                                                            |
+| [`uninstall`](commands/packages/uninstall.md) | `envkit packages uninstall [package...]`  | Uninstall packages (interactive multi-select picker when bare; `--all` or filters for batch)                                            |
+| [`upgrade`](commands/packages/upgrade.md)     | `envkit packages upgrade [package...]`    | Upgrade selected, filtered, or all packages                                                                                             |
 
 ### Top-Level Commands
 
@@ -56,13 +56,27 @@ See [Global CLI Flags & Environment](globals.md) for full details on `--config` 
 
 When a single package is explicitly targeted as a positional argument (and no extra dependencies expand the run to multiple packages), `envkit` streams subprocess `stdout`/`stderr` live and attaches `stdin` so interactive prompts such as `sudo` work directly.
 
+```bash
+$ envkit packages add --install --provider brew gat
+
+==> Pouring gat--0.32.0.arm64_tahoe.bottle.tar.gz
+🍺  /opt/homebrew/Cellar/gat/0.32.0: 11 files, 16.5MB
+==> Caveats
+zsh completions have been installed to:
+  /opt/homebrew/share/zsh/site-functions
+
+summary (1 total, 3.37s): 1 installed, 0 already installed, 0 failed
+added gat (brew, latest) to /Users/mateo/.envkit/packages.yaml
+```
+
 When no packages are named or multiple packages run (including a single package whose dependencies must also be checked/installed), command output is captured quietly and `envkit` prints timestamped progress lines (or a Bubbletea progress bar on a TTY) plus a summary:
 
-```text
-2026-12-25 10:46:33 [git-lfs:brew] 1/1 (1/2) already installed
-2026-12-25 10:46:33 [fzf-tab:git] 1/1 (2/2) already installed
+```bash
+$ envkit packages install
 
-summary (2 total, 0s): 0 installed, 2 already installed, 0 failed
+  ✓ Progress: ██████████████████████ 152/152
+
+summary (152 total, 3.2s): 2 installed, 150 already installed, 0 failed
 ```
 
 ### Order of Operations
