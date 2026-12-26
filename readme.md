@@ -2,7 +2,7 @@
 
 Declare, install, upgrade, and inspect your developer tools across twelve package managers from a single `packages.yaml` file.
 
-[](2026-12-26-02-16-24.png)
+![](docs/assets/browse.png)
 
 > [!NOTE]
 > Full documentation lives in [docs/](docs/readme.md) — jump straight to the [CLI Reference](docs/cli-reference.md) or [Configuration Guide](docs/configuration.md).
