@@ -22,18 +22,19 @@ Declare, install, upgrade, and inspect your developer tools across twelve packag
 
 You need Go `1.27.5` or newer (as declared in [go.mod](go.mod)) plus whichever package managers your manifest uses (`brew`, `asdf`, `go`, `npm`, `pnpm`, `curl`, `git`, `helm`, `macports`, `pip`, `uvx`).
 
-Install the CLI into `$(go env GOPATH)/bin/envkit`:
+Install the latest tagged release into `$(go env GOPATH)/bin/envkit`:
 
 ```bash
-go install github.com/mateothegreat/envkit/cmd/envkit@latest
+go install github.com/mateothegreat/envkit/cmd/envkit@v0.12.0
 ```
 
-Or build directly, or run without installing:
+Or build from source:
 
 ```bash
 git clone https://github.com/mateothegreat/envkit
 cd envkit
-go build -o "$(go env GOPATH)/bin/envkit" ./cmd/envkit
+make install-cli    # Installs to $GOPATH/bin/envkit
+# or
 go run ./cmd/envkit packages list
 ```
 
