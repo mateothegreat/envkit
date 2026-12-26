@@ -974,7 +974,11 @@ func (m browseModel) listRows(rows, width int) []string {
 			cursor = wizSelectedStyle.Render("> ")
 			nameRendered = wizSelectedStyle.Render(name)
 		}
-		row := fmt.Sprintf("%s%s %s %s %s", cursor, dot, nameRendered, provRendered, tags)
+		desc := ""
+		if p.Description != "" {
+			desc = wizHelpStyle.Render(truncateCell(p.Description, 40))
+		}
+		row := fmt.Sprintf("%s%s %s %s %s %s", cursor, dot, nameRendered, provRendered, tags, desc)
 		out = append(out, ansi.Truncate(row, width, "…"))
 	}
 	return out
@@ -1011,12 +1015,12 @@ func (m browseModel) View() string {
 	const boxFrame = 4 // border (2) + horizontal padding (2)
 	innerH := max(height-4-2, 3)
 
-	leftInner := min(max(width*2/3-boxFrame, 36), 64)
+	leftInner := max(width*2/3-boxFrame, 36)
 	rightInner := width - (leftInner + boxFrame) - 1 - boxFrame
 	p, hasCurrent := m.currentPackage()
 	showDetail := hasCurrent && rightInner >= 24
 	if !showDetail {
-		leftInner = width - boxFrame
+		leftInner = width - boxFrame - 1
 	}
 
 	box := func(content string, inner int) string {
