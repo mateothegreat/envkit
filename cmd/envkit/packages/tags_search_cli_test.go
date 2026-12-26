@@ -103,8 +103,8 @@ plugins:
 	}
 	tableText := out.String()
 	for _, want := range []string{
-		"NAME", "PROVIDER", "EXECUTABLE", "IN_PATH", "INSTALLED_VERSION", "PATH", "TAGS", "DOCS",
-		"mytool", "brew", "yes", "mytool 3.4.5", fakeTool, "cli, dev, search", "https://example.com/mytool",
+		"NAME", "PROVIDER", "EXECUTABLE", "IN_PATH", "INSTALLED_VERSION", "DESCRIPTION", "TAGS", "DOCS",
+		"mytool", "brew", "yes", "mytool 3.4.5", "Sample tool", "cli, dev, search", "https://example.com/mytool",
 	} {
 		if !strings.Contains(tableText, want) {
 			t.Errorf("search table missing %q:\n%s", want, tableText)

@@ -144,3 +144,49 @@ func TestResolvePackagesFileRecursiveUpwardAndFallbacks(t *testing.T) {
 		t.Fatalf("nearest ./.envkit = %q, want %q", got, cwdDotFile)
 	}
 }
+
+func TestPackagesFileCandidates(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	cwd := filepath.Join(root, "work", "proj")
+	for _, d := range []string{home, cwd, filepath.Join(home, ".config", "envkit")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	xdgFile := filepath.Join(home, ".config", "envkit", DefaultPackagesFile)
+	if err := os.WriteFile(xdgFile, []byte("plugins: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default search: the only existing file is selected and marked found.
+	opts := PathOptions{CWD: cwd, HomeDir: home}
+	resolved, cands := PackagesFileCandidates(opts)
+	if resolved != xdgFile || resolved != ResolvePackagesFile(opts) {
+		t.Fatalf("resolved = %q, want %q", resolved, xdgFile)
+	}
+	selected := 0
+	for _, c := range cands {
+		if c.Selected {
+			selected++
+			if c.Path != xdgFile || !c.Found || c.Source != "search" {
+				t.Fatalf("unexpected selected candidate: %+v", c)
+			}
+		} else if c.Found {
+			t.Fatalf("unexpected found candidate: %+v", c)
+		}
+	}
+	if selected != 1 {
+		t.Fatalf("want exactly 1 selected candidate, got %d", selected)
+	}
+	if cands[0].Source != "--file" || cands[0].Path != "" {
+		t.Fatalf("unset --file must be listed with an empty path: %+v", cands[0])
+	}
+
+	// An explicit --file wins even when the file does not exist.
+	missing := filepath.Join(root, "nope.yaml")
+	resolved, cands = PackagesFileCandidates(PathOptions{FileFlag: missing, CWD: cwd, HomeDir: home})
+	if resolved != missing || !cands[0].Selected || cands[0].Found {
+		t.Fatalf("--file candidate = %+v (resolved %q)", cands[0], resolved)
+	}
+}

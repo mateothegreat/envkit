@@ -258,3 +258,64 @@ func isDir(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
 }
+
+// PathCandidate describes one location considered while resolving the packages
+// file, in the order [ResolvePackagesFile] consults them.
+type PathCandidate struct {
+	// Source names where the candidate comes from: "--file", "--config",
+	// [EnvPathVar], "search" (a [SearchDirs] entry), or "cwd"
+	// (`./packages.yaml`).
+	Source string
+	// Path is the packages file path for this candidate. It is empty when the
+	// flag or environment variable is not set.
+	Path string
+	// Found reports whether Path is an existing regular file.
+	Found bool
+	// Selected reports whether this candidate is the one
+	// [ResolvePackagesFile] returns.
+	Selected bool
+}
+
+// PackagesFileCandidates returns the resolved packages file path together with
+// every location [ResolvePackagesFile] considers, in precedence order. Exactly
+// one candidate is marked Selected, unless resolution falls back to a bare
+// `packages.yaml` because no candidate directory exists.
+func PackagesFileCandidates(opts PathOptions) (string, []PathCandidate) {
+	opts = fillPathDefaults(opts)
+	resolved := ResolvePackagesFile(opts)
+
+	var out []PathCandidate
+	add := func(source, path string) {
+		out = append(out, PathCandidate{Source: source, Path: path, Found: path != "" && isRegularFile(path)})
+	}
+
+	file, config, env := "", "", ""
+	if opts.FileFlag != "" {
+		file = expandTilde(opts.FileFlag, opts.HomeDir)
+	}
+	if opts.ConfigFlag != "" {
+		config = resolveConfigTarget(expandTilde(opts.ConfigFlag, opts.HomeDir), DefaultPackagesFile)
+	}
+	if opts.EnvPath != "" {
+		env = resolveConfigTarget(expandTilde(opts.EnvPath, opts.HomeDir), DefaultPackagesFile)
+	}
+	add("--file", file)
+	add("--config", config)
+	add(EnvPathVar, env)
+	for _, dir := range SearchDirs(opts) {
+		add("search", filepath.Join(dir, DefaultPackagesFile))
+	}
+	if opts.CWD != "" {
+		add("cwd", filepath.Join(opts.CWD, DefaultPackagesFile))
+	}
+
+	// An explicit flag or ENVKIT_PATH wins even when its file is missing, so
+	// the first candidate whose path equals the resolved path is the one used.
+	for i := range out {
+		if out[i].Path != "" && out[i].Path == resolved {
+			out[i].Selected = true
+			break
+		}
+	}
+	return resolved, out
+}

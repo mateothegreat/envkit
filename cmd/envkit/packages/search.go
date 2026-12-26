@@ -152,7 +152,7 @@ func writeSearchTable(w io.Writer, rows []searchRow, color bool) error {
 	}
 	if !color {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tPROVIDER\tEXECUTABLE\tIN_PATH\tINSTALLED_VERSION\tPATH\tTAGS\tDOCS")
+		fmt.Fprintln(tw, "NAME\tPROVIDER\tEXECUTABLE\tIN_PATH\tINSTALLED_VERSION\tDESCRIPTION\tTAGS\tDOCS")
 		for _, r := range rows {
 			fmt.Fprintf(
 				tw,
@@ -162,7 +162,7 @@ func writeSearchTable(w io.Writer, rows []searchRow, color bool) error {
 				dashIfEmpty(r.Executable),
 				yesNo(r.InPath),
 				dashIfEmpty(r.InstalledVersion),
-				dashIfEmpty(r.Path),
+				dashIfEmpty(r.Description),
 				joinOrDash(r.Tags),
 				dashIfEmpty(r.Docs),
 			)
@@ -179,14 +179,14 @@ func writeSearchTable(w io.Writer, rows []searchRow, color bool) error {
 			dashIfEmpty(r.Executable),
 			yesNo(r.InPath),
 			dashIfEmpty(r.InstalledVersion),
-			dashIfEmpty(r.Path),
+			dashIfEmpty(r.Description),
 			joinOrDash(r.Tags),
 			dashIfEmpty(r.Docs),
 		})
 		provs = append(provs, r.Provider)
 	}
 	return writeStyledTable(w,
-		[]string{"NAME", "PROVIDER", "EXECUTABLE", "IN_PATH", "INSTALLED_VERSION", "PATH", "TAGS", "DOCS"}, cells, provs, -1)
+		[]string{"NAME", "PROVIDER", "EXECUTABLE", "IN_PATH", "INSTALLED_VERSION", "DESCRIPTION", "TAGS", "DOCS"}, cells, provs, 5)
 }
 
 // writeSearchVerbose renders each matching package as a multi-line detail block
