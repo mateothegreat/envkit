@@ -10,6 +10,45 @@ Validate and add a package entry to `packages.yaml` (or launch the interactive B
 envkit packages add [name] [flags]
 ```
 
+```bash
+envkit packages add --help
+Add a package to the file (interactive wizard when called with no args/flags)
+
+Usage:
+  envkit packages add [name] [flags]
+
+Aliases:
+  add, a
+
+Flags:
+      --bin string            executable name (default: name)
+      --cask                  install Homebrew package as a cask (--cask)
+      --command stringArray   post-install shell command(s) to run after install and save to the packages file
+      --dependency strings    package dependency name(s) that must be installed first
+      --description string    package description
+      --docs string           documentation url
+      --force                 overwrite existing entry, install even if already installed, and run commands
+  -h, --help                  help for add
+      --install               install the package before adding it
+      --interpreter string    interpreter to run downloaded curl script (e.g. sh, bash, python3)
+      --package string        provider package identifier (default: name)
+      --provider string       provider: asdf, brew, go, npm, pnpm, curl, github, git, helm, macports, pip, uvx (required when non-interactive)
+      --save                  keep cloned git repository on disk instead of using a temporary directory
+      --sudo                  run post-install commands (and curl installer scripts) with sudo
+      --tags strings          comma-separated tag(s) to associate with the package (e.g. --tags a,b,c)
+      --tap string            brew tap
+      --target string         install directory override for curl/github binaries
+      --url string            repo, module, or plugin url
+      --version string        version to pin, or latest (default "latest")
+
+Global Flags:
+  -c, --config string   base config directory (or packages file); overrides ENVKIT_PATH and default search (.envkit, ~/.envkit, ~/.config/envkit)
+  -n, --dry-run         print commands without executing them
+  -w, --workers int     concurrent workers for status and parallel installs (default 10)
+```
+
+![envkit packages add](../../assets/packages-add.mp4)
+
 ## Flags
 
 | Flag            | Type       | Default                   | Description                                                                                                                      |
