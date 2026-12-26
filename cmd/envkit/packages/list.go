@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
 	"text/tabwriter"
+	"time"
 
 	"github.com/mateothegreat/envkit/envkit"
 	"github.com/spf13/cobra"
@@ -47,6 +49,8 @@ type listRow struct {
 //
 // Parameters:
 //   - opts: shared root CLI options providing File and Workers.
+//
+
 func newListCmd(opts *Options) *cobra.Command {
 	var output string
 	var provs []string
@@ -66,6 +70,17 @@ func newListCmd(opts *Options) *cobra.Command {
 
 			mgr := newManager(cmd, opts)
 			mgr.Color = useColor(cmd.OutOrStdout())
+
+			// Show gathering spinner if TTY and color enabled
+			if mgr.Color && len(pkgs) > 0 {
+				results, versions, err := gatherVersionsWithUI(cmd, pkgs, mgr)
+				if err != nil {
+					return err
+				}
+				return renderList(cmd.OutOrStdout(), results, versions, mgr, missing, output)
+			}
+
+			// Plain mode: no UI
 			results := mgr.Status(cmd.Context(), pkgs)
 			installedPkgs := make([]envkit.Package, 0, len(results))
 			for _, r := range results {
@@ -74,56 +89,12 @@ func newListCmd(opts *Options) *cobra.Command {
 				}
 			}
 			versions := mgr.InstalledVersions(cmd.Context(), installedPkgs)
-			rows := make([]listRow, 0, len(results))
-			for _, r := range results {
-				if missing && r.Installed {
-					continue
-				}
-				var depNames []string
-				for _, d := range r.Package.Dependencies {
-					depNames = append(depNames, d.Name)
-				}
-				installedVer := versions[r.Package.Label()]
-				displayVer := r.Package.Version
-				if installedVer != "" {
-					displayVer = installedVer
-				}
-				rows = append(rows, listRow{
-					Name:             r.Package.Label(),
-					Version:          displayVer,
-					InstalledVersion: installedVer,
-					Provider:         r.Package.Provider,
-					Executable:       r.Package.Executable,
-					URL:              r.Package.URL,
-					Description:      r.Package.Description,
-					Tags:             r.Package.Tags,
-					Dependencies:     depNames,
-					Commands:         r.Package.Commands,
-					Status:           statusText(r),
-				})
-			}
-			out := cmd.OutOrStdout()
-			switch output {
-			case "table":
-				return writeTable(out, rows, mgr)
-			case "json":
-				enc := json.NewEncoder(out)
-				enc.SetIndent("", "  ")
-				return enc.Encode(rows)
-			case "yaml":
-				data, err := yaml.Marshal(rows)
-				if err != nil {
-					return err
-				}
-				_, err = out.Write(data)
-				return err
-			default:
-				return fmt.Errorf("unknown output %q (want table, json, or yaml)", output)
-			}
+			return renderList(cmd.OutOrStdout(), results, versions, mgr, missing, output)
 		},
 	}
 	cmd.Flags().StringVarP(&output, "output", "o", "table", "output format: table, json, yaml")
-	cmd.Flags().StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
+	cmd.Flags().
+		StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
 	cmd.Flags().StringSliceVar(&tags, "tags", nil, "filter packages by tag(s) (e.g. --tags a,b,c)")
 	cmd.Flags().BoolVar(&missing, "missing", false, "show only packages that are not installed")
 	_ = cmd.RegisterFlagCompletionFunc("provider", completeProviders())
@@ -143,6 +114,142 @@ func newListCmd(opts *Options) *cobra.Command {
 //   - w: destination output writer.
 //   - rows: package rows to render.
 //   - mgr: manager consulted for mgr.Color.
+//
+// gatherVersionsWithUI runs Status and InstalledVersions with an animated
+// spinner on stderr showing progress, returning results and versions or an error
+// (including context cancellation). No Bubble Tea, so no TTY deadlock issues.
+func gatherVersionsWithUI(
+	cmd *cobra.Command,
+	pkgs []envkit.Package,
+	mgr *envkit.Manager,
+) ([]envkit.StatusResult, map[string]string, error) {
+	type result struct {
+		results  []envkit.StatusResult
+		versions map[string]string
+		err      error
+	}
+	done := make(chan result, 1)
+
+	var doneCnt int
+	var totalCnt int
+	var mu sync.Mutex
+	oldOnStatusProgress := mgr.OnStatusProgress
+	mgr.OnStatusProgress = func(ev envkit.ProgressEvent) {
+		if ev.Phase == "done" {
+			mu.Lock()
+			doneCnt++
+			mu.Unlock()
+		}
+		if oldOnStatusProgress != nil {
+			oldOnStatusProgress(ev)
+		}
+	}
+	defer func() { mgr.OnStatusProgress = oldOnStatusProgress }()
+
+	go func() {
+		mu.Lock()
+		totalCnt = len(pkgs)
+		mu.Unlock()
+		results := mgr.Status(cmd.Context(), pkgs)
+		mu.Lock()
+		doneCnt = 0
+		installedPkgs := make([]envkit.Package, 0, len(results))
+		mu.Unlock()
+		for _, r := range results {
+			if r.Installed {
+				installedPkgs = append(installedPkgs, r.Package)
+			}
+		}
+		mu.Lock()
+		totalCnt = len(installedPkgs)
+		mu.Unlock()
+		versions := mgr.InstalledVersions(cmd.Context(), installedPkgs)
+		done <- result{results, versions, cmd.Context().Err()}
+	}()
+
+	// Show spinner on stderr while waiting (no Tea, avoid deadlock).
+	chars := "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+	tick := time.NewTicker(80 * time.Millisecond)
+	defer tick.Stop()
+	idx := 0
+	for {
+		select {
+		case res := <-done:
+			fmt.Fprintf(cmd.ErrOrStderr(), "\r                                     \r") // Clear line
+			return res.results, res.versions, res.err
+		case <-tick.C:
+			mu.Lock()
+			c := doneCnt
+			t := totalCnt
+			mu.Unlock()
+			fmt.Fprintf(
+				cmd.ErrOrStderr(),
+				"\r  %c Gathering versions... %d/%d",
+				chars[idx%len(chars)],
+				c,
+				t,
+			)
+			idx++
+		}
+	}
+}
+
+// renderList builds and renders the list output given status results and versions.
+func renderList(
+	w io.Writer,
+	results []envkit.StatusResult,
+	versions map[string]string,
+	mgr *envkit.Manager,
+	missing bool,
+	output string,
+) error {
+	rows := make([]listRow, 0, len(results))
+	for _, r := range results {
+		if missing && r.Installed {
+			continue
+		}
+		var depNames []string
+		for _, d := range r.Package.Dependencies {
+			depNames = append(depNames, d.Name)
+		}
+		installedVer := versions[r.Package.Label()]
+		displayVer := r.Package.Version
+		if installedVer != "" {
+			displayVer = installedVer
+		}
+		rows = append(rows, listRow{
+			Name:             r.Package.Label(),
+			Version:          displayVer,
+			InstalledVersion: installedVer,
+			Provider:         r.Package.Provider,
+			Executable:       r.Package.Executable,
+			URL:              r.Package.URL,
+			Description:      r.Package.Description,
+			Tags:             r.Package.Tags,
+			Dependencies:     depNames,
+			Commands:         r.Package.Commands,
+			Status:           statusText(r),
+		})
+	}
+	switch output {
+	case "table":
+		return writeTable(w, rows, mgr)
+	case "json":
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(rows)
+	case "yaml":
+		data, err := yaml.Marshal(rows)
+		if err != nil {
+			return err
+		}
+		_, err = w.Write(data)
+		return err
+	default:
+		return fmt.Errorf("unknown output %q (want table, json, or yaml)", output)
+	}
+}
+
 func writeTable(w io.Writer, rows []listRow, mgr *envkit.Manager) error {
 	// Without color, use tabwriter for alignment.
 	if !mgr.Color {
@@ -167,11 +274,20 @@ func writeTable(w io.Writer, rows []listRow, mgr *envkit.Manager) error {
 	cells := make([][]string, 0, len(rows))
 	provs := make([]string, 0, len(rows))
 	for _, r := range rows {
-		cells = append(cells, []string{r.Name, r.Version, r.Provider, r.Executable, r.Description, r.Status})
+		cells = append(
+			cells,
+			[]string{r.Name, r.Version, r.Provider, r.Executable, r.Description, r.Status},
+		)
 		provs = append(provs, r.Provider)
 	}
 	// The description column (index 4) absorbs truncation on narrow terminals.
-	return writeStyledTable(w, []string{"NAME", "VERSION", "PROVIDER", "EXECUTABLE", "DESCRIPTION", "STATUS"}, cells, provs, 4)
+	return writeStyledTable(
+		w,
+		[]string{"NAME", "VERSION", "PROVIDER", "EXECUTABLE", "DESCRIPTION", "STATUS"},
+		cells,
+		provs,
+		4,
+	)
 }
 
 // colorizeText wraps text in the ANSI SGR foreground color assigned to

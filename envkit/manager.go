@@ -136,6 +136,11 @@ type Manager struct {
 	// events ("start" and "done") during Install, Upgrade, and Uninstall.
 	// Invocations are serialized under logMu so callbacks do not race.
 	OnProgress func(ProgressEvent)
+
+	// OnStatusProgress, when non-nil, receives per-package progress during
+	// Status and InstalledVersions. Phase is "start" or "done".
+	// Invocations are serialized under logMu so callbacks do not race.
+	OnStatusProgress func(ProgressEvent)
 }
 
 // ProgressEvent describes a single package lifecycle transition emitted to
@@ -519,19 +524,44 @@ func (m *Manager) Status(ctx context.Context, pkgs []Package) []StatusResult {
 //   - ctx: context propagated to Provider.Status if needed.
 //   - p: package entry to check.
 func (m *Manager) status(ctx context.Context, p Package) StatusResult {
+	m.logMu.Lock()
+	if m.OnStatusProgress != nil {
+		m.OnStatusProgress(ProgressEvent{Phase: "start", Package: p})
+	}
+	m.logMu.Unlock()
+
 	res := StatusResult{Package: p}
 	if name := p.BinName(); name != "" && name != "." {
 		if _, err := m.lookPath(name); err == nil {
 			res.Installed = true
+			m.logMu.Lock()
+			if m.OnStatusProgress != nil {
+				m.OnStatusProgress(ProgressEvent{Phase: "done", Package: p, Status: "installed"})
+			}
+			m.logMu.Unlock()
 			return res
 		}
 	}
 	prov, err := m.provider(p)
 	if err != nil {
 		res.Err = err
+		m.logMu.Lock()
+		if m.OnStatusProgress != nil {
+			m.OnStatusProgress(ProgressEvent{Phase: "done", Package: p})
+		}
+		m.logMu.Unlock()
 		return res
 	}
 	res.Installed, res.Err = prov.Status(ctx, m, p)
+	m.logMu.Lock()
+	if m.OnStatusProgress != nil {
+		status := "not installed"
+		if res.Installed {
+			status = "installed"
+		}
+		m.OnStatusProgress(ProgressEvent{Phase: "done", Package: p, Status: status})
+	}
+	m.logMu.Unlock()
 	return res
 }
 
