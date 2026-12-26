@@ -4,6 +4,8 @@ Validate and add a package entry to `packages.yaml` (or launch the interactive B
 
 [← Back to `envkit packages` Reference](index.md)
 
+![envkit packages add](../../assets/packages-add.gif)
+
 ## Usage
 
 ```sh
@@ -46,8 +48,6 @@ Global Flags:
   -n, --dry-run         print commands without executing them
   -w, --workers int     concurrent workers for status and parallel installs (default 10)
 ```
-
-![envkit packages add](../../assets/packages-add.mp4)
 
 ## Flags
 
