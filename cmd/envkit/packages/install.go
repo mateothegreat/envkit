@@ -1,7 +1,6 @@
 package packages
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,11 +12,10 @@ import (
 
 // newInstallCmd builds the `packages install [package...]` subcommand.
 //
-// When called with no positional arguments and no local flags
-// (`envkit packages install`), it launches the interactive Bubbletea wizard to
-// select existing packages by provider or add and install a new package. Pass
-// `--all` (`-a`) to install every package in opts.File non-interactively, or
-// filter by `--provider` and/or `--tags` when no package names are passed.
+// When called with no positional arguments (`envkit packages install`), it
+// installs every package in opts.File non-interactively; `--all` (`-a`) states
+// that explicitly. Filter by `--provider`, `--tags`, and/or `--missing` when no
+// package names are passed.
 //
 // When positional package names are given, `--tags`, `--dependency`,
 // `--command`, and `--sudo` attach and persist those settings onto the targeted
@@ -35,44 +33,17 @@ func newInstallCmd(opts *Options) *cobra.Command {
 	var sudo bool
 	cmd := &cobra.Command{
 		Use:               "install [package...]",
-		Short:             "Install packages (wizard when no args/flags; --all, --missing, --provider, or --tags to filter)",
+		Short:             "Install packages (all when no package names; --missing, --provider, or --tags to filter)",
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			selected := args
-			fromWizard := false
-			if len(args) == 0 && !hasLocalFlags(cmd) {
-				cfg, err := envkit.Load(opts.File)
-				if err != nil {
-					return err
-				}
-				if err := cfg.Validate(providers.All()); err != nil {
-					return fmt.Errorf("%s: %w", opts.File, err)
-				}
-				res, err := runWizard(cmd, wizardModeInstall, cfg, wizardResult{Install: true})
-				if errors.Is(err, ErrWizardCancelled) {
-					fmt.Fprintln(cmd.OutOrStdout(), "cancelled")
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-				if res.IsNewPackage {
-					return executeAdd(cmd, opts, res.Package, true, res.Force)
-				}
-				selected = res.SelectedNames
-				tags = res.ExtraTags
-				deps = res.ExtraDeps
-				cmds = res.ExtraCommands
-				sudo = res.ExtraSudo
-				fromWizard = true
-			}
 			if all && len(selected) > 0 {
 				return fmt.Errorf("--all cannot be combined with package names")
 			}
 
 			// Filter mode: when no positional package names were passed and
 			// --provider, --tags, and/or --missing filters were provided (without mutating flags).
-			if !fromWizard && len(selected) == 0 && (len(provs) > 0 || len(tags) > 0 || missing) && len(deps) == 0 && len(cmds) == 0 && !sudo {
+			if len(selected) == 0 && (len(provs) > 0 || len(tags) > 0 || missing) && len(deps) == 0 && len(cmds) == 0 && !sudo {
 				pkgs, err := loadPackages(opts, nil)
 				if err != nil {
 					return err

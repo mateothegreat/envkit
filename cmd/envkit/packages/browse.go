@@ -4,15 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/mateothegreat/envkit/envkit"
 	"github.com/mateothegreat/envkit/envkit/providers"
 	"github.com/spf13/cobra"
@@ -42,7 +47,12 @@ func runBrowse(cmd *cobra.Command, opts *Options) error {
 			return fmt.Errorf("%s: %w", opts.File, err)
 		}
 		model := newBrowseModel(cmd, opts, cfg)
-		prog := tea.NewProgram(model, tea.WithAltScreen(), tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
+		prog := tea.NewProgram(
+			model,
+			tea.WithAltScreen(),
+			tea.WithInput(cmd.InOrStdin()),
+			tea.WithOutput(cmd.OutOrStdout()),
+		)
 		finalModel, err := prog.Run()
 		if err != nil {
 			return err
@@ -52,13 +62,38 @@ func runBrowse(cmd *cobra.Command, opts *Options) error {
 			return nil
 		}
 		// Run interactive editor outside alt-screen, then return to browse!
-		if _, editErr := editPackageInteractive(cmd, opts, cfg, *fm.pendingEdit); editErr != nil && !errors.Is(editErr, ErrWizardCancelled) {
+		if _, editErr := editPackageInteractive(
+			cmd,
+			opts,
+			cfg,
+			*fm.pendingEdit,
+		); editErr != nil &&
+			!errors.Is(editErr, ErrWizardCancelled) {
 			return editErr
 		}
 	}
 }
 
+// browseStartLoadMsg asks Update to start a fresh streaming status load.
+type browseStartLoadMsg struct{}
+
+// browseStatusItemMsg reports one freshly checked package during a refresh.
+type browseStatusItemMsg struct {
+	gen   int
+	res   envkit.StatusResult
+	done  int
+	total int
+}
+
+// browseStatusPhaseMsg reports that all packages are checked and installed
+// versions are now being resolved.
+type browseStatusPhaseMsg struct {
+	gen int
+}
+
+// browseStatusLoadedMsg carries the complete result of one refresh.
 type browseStatusLoadedMsg struct {
+	gen      int
 	statuses map[string]envkit.StatusResult
 	versions map[string]string
 }
@@ -71,6 +106,7 @@ type browseVersionLoadedMsg struct {
 type browseSudoDoneMsg struct {
 	action string
 	pkg    envkit.Package
+	force  bool
 	err    error
 }
 
@@ -78,7 +114,14 @@ type browseActionDoneMsg struct {
 	action string
 	pkg    string
 	pkgObj envkit.Package
-	err    error
+	// outcome is the per-package status reported by the Manager, such as
+	// "upgraded", "not installed" or "already installed".
+	outcome string
+	// fromVer and toVer are the installed versions before and after an
+	// upgrade, when detected.
+	fromVer string
+	toVer   string
+	err     error
 }
 
 type browseFilterMode int
@@ -87,6 +130,14 @@ const (
 	browseFilterAll browseFilterMode = iota
 	browseFilterInstalled
 	browseFilterMissing
+)
+
+const browseHelpText = "↑/↓: move • /: filter • f: all/installed/missing • a: add • i: install • u: upgrade • e: edit • d: uninstall • o: open docs • r: refresh • q: quit"
+
+var (
+	browseExecStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
+	browseVersionStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
+	browseTagsStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 )
 
 type browseModel struct {
@@ -112,12 +163,28 @@ type browseModel struct {
 	width         int
 	height        int
 	pendingEdit   *envkit.Package
-	lastRefresh   time.Time
+
+	// Streaming refresh state. statusGen identifies the current refresh so
+	// messages from a superseded refresh are dropped.
+	statusGen      int
+	statusCh       chan tea.Msg
+	statusCancel   context.CancelFunc
+	statusDone     int
+	statusTotal    int
+	statusCurrent  string
+	statusVersions bool
+
+	// actionCancel stops the running install, upgrade or uninstall.
+	actionCancel context.CancelFunc
+	cancelling   bool
+
+	// wizard is the add-package dialog shown on top of the list, when open.
+	wizard *wizardModel
 }
 
 func newBrowseModel(cmd *cobra.Command, opts *Options, cfg *envkit.Config) browseModel {
 	fi := textinput.New()
-	fi.Placeholder = "fuzzy filter by name, provider, tag, description..."
+	fi.Placeholder = "type to filter by name, provider, tag, description..."
 	fi.Width = 48
 
 	sp := spinner.New()
@@ -143,62 +210,96 @@ func newBrowseModel(cmd *cobra.Command, opts *Options, cfg *envkit.Config) brows
 }
 
 func (m browseModel) Init() tea.Cmd {
-	return tea.Batch(m.spin.Tick, m.loadStatusCmd())
+	return tea.Batch(m.spin.Tick, func() tea.Msg { return browseStartLoadMsg{} })
 }
 
-func (m browseModel) loadStatusCmd() tea.Cmd {
-	opts := m.opts
-	pkgs := m.pkgs
-	installPath := m.cfg.InstallPath
-	return func() tea.Msg {
-		defer func() {
-			// Recover from panic in case of extreme timeout scenarios
-			if r := recover(); r != nil {
-				m.cmd.PrintErrf("status check panic: %v", r)
-			}
-		}()
-		mgr := &envkit.Manager{
-			Runner:      envkit.ExecRunner{},
-			Workers:     opts.Workers,
-			InstallPath: installPath,
-			Providers:   providers.All(),
-		}
-		// Use a short timeout for status checks (3 seconds total)
-		// This prevents hangs when go env or other provider queries stall
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func (m browseModel) newManager() *envkit.Manager {
+	return &envkit.Manager{
+		Runner:      envkit.ExecRunner{},
+		Workers:     m.opts.Workers,
+		InstallPath: m.cfg.InstallPath,
+		Providers:   providers.All(),
+	}
+}
+
+// startStatusLoad begins a fresh, uncached status check of every package and
+// streams one message per package so the view can show live progress. Any
+// refresh already in flight is cancelled and its messages are ignored.
+func (m *browseModel) startStatusLoad() tea.Cmd {
+	if m.statusCancel != nil {
+		m.statusCancel()
+	}
+	m.statusGen++
+	gen := m.statusGen
+	pkgs := slices.Clone(m.pkgs)
+	total := len(pkgs)
+	// A new Manager per refresh means no memoized results are reused.
+	mgr := m.newManager()
+	workers := m.opts.Workers
+	if workers <= 0 {
+		workers = 8
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	// Every message fits in the buffer, so senders never block even when the
+	// model stops listening.
+	ch := make(chan tea.Msg, total+2)
+	m.statusCancel = cancel
+	m.statusCh = ch
+	m.loading = true
+	m.statusDone = 0
+	m.statusTotal = total
+	m.statusCurrent = ""
+	m.statusVersions = false
+
+	go func() {
 		defer cancel()
-
-		// Use a channel to allow early return on timeout
-		type statusResult struct {
-			results map[string]envkit.StatusResult
-			versions map[string]string
-		}
-		resultChan := make(chan statusResult, 1)
-		go func() {
-			results := mgr.Status(ctx, pkgs)
-			byLabel := make(map[string]envkit.StatusResult, len(results))
-			installed := make([]envkit.Package, 0, len(results))
-			for _, r := range results {
-				byLabel[r.Package.Label()] = r
-				if r.Installed {
-					installed = append(installed, r.Package)
+		defer close(ch)
+		var (
+			mu        sync.Mutex
+			wg        sync.WaitGroup
+			done      int
+			byLabel   = make(map[string]envkit.StatusResult, total)
+			installed []envkit.Package
+		)
+		sem := make(chan struct{}, workers)
+		for _, p := range pkgs {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func() {
+				defer wg.Done()
+				defer func() { <-sem }()
+				res := envkit.StatusResult{Package: p}
+				if out := mgr.Status(ctx, []envkit.Package{p}); len(out) == 1 {
+					res = out[0]
 				}
-			}
-			// Use shorter timeout for version lookups
-			vctx, vcancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer vcancel()
-			versions := mgr.InstalledVersions(vctx, installed)
-			resultChan <- statusResult{results: byLabel, versions: versions}
-		}()
-
-		// Wait for result or timeout
-		select {
-		case sr := <-resultChan:
-			return browseStatusLoadedMsg{statuses: sr.results, versions: sr.versions}
-		case <-ctx.Done():
-			// Return cached status on timeout
-			return browseStatusLoadedMsg{statuses: m.statuses, versions: m.versions}
+				mu.Lock()
+				defer mu.Unlock()
+				done++
+				byLabel[p.Label()] = res
+				if res.Installed {
+					installed = append(installed, p)
+				}
+				ch <- browseStatusItemMsg{gen: gen, res: res, done: done, total: total}
+			}()
 		}
+		wg.Wait()
+		ch <- browseStatusPhaseMsg{gen: gen}
+		versions := mgr.InstalledVersions(ctx, installed)
+		ch <- browseStatusLoadedMsg{gen: gen, statuses: byLabel, versions: versions}
+	}()
+
+	return tea.Batch(m.spin.Tick, waitStatusCmd(ch))
+}
+
+// waitStatusCmd returns a command that delivers the next refresh message.
+func waitStatusCmd(ch <-chan tea.Msg) tea.Cmd {
+	return func() tea.Msg {
+		msg, ok := <-ch
+		if !ok {
+			return nil
+		}
+		return msg
 	}
 }
 
@@ -216,15 +317,8 @@ func (m *browseModel) maybeProbeCurrentCmd() tea.Cmd {
 		return nil
 	}
 	m.probed[label] = true
-	opts := m.opts
-	installPath := m.cfg.InstallPath
+	mgr := m.newManager()
 	return func() tea.Msg {
-		mgr := &envkit.Manager{
-			Runner:      envkit.ExecRunner{},
-			Workers:     opts.Workers,
-			InstallPath: installPath,
-			Providers:   providers.All(),
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		v := mgr.ResolveVersion(ctx, p)
@@ -232,7 +326,7 @@ func (m *browseModel) maybeProbeCurrentCmd() tea.Cmd {
 	}
 }
 
-func (m *browseModel) triggerPkgAction(actionName string, p envkit.Package) tea.Cmd {
+func (m *browseModel) triggerPkgAction(actionName string, p envkit.Package, force bool) tea.Cmd {
 	targets := []envkit.Package{p}
 	if actionName == "install" && m.cfg != nil {
 		if withDeps, err := m.cfg.SelectWithDeps([]string{p.Label()}); err == nil {
@@ -242,44 +336,67 @@ func (m *browseModel) triggerPkgAction(actionName string, p envkit.Package) tea.
 	if !m.opts.DryRun && anyNeedsSudo(targets) && sudoNeedsPromptFn(context.Background()) {
 		c := exec.Command("sudo", "-v")
 		return tea.ExecProcess(c, func(err error) tea.Msg {
-			return browseSudoDoneMsg{action: actionName, pkg: p, err: err}
+			return browseSudoDoneMsg{action: actionName, pkg: p, force: force, err: err}
 		})
 	}
+	return m.startPkgAction(actionName, p, force)
+}
+
+func (m *browseModel) startPkgAction(actionName string, p envkit.Package, force bool) tea.Cmd {
 	m.busy = true
 	m.busyMsg = actionGerund(actionName) + " " + p.Label() + "..."
+	if v := m.versions[p.Label()]; actionName == "upgrade" && v != "" {
+		m.busyMsg = fmt.Sprintf("upgrading %s (current %s), checking for latest...", p.Label(), v)
+	}
 	m.notice = ""
-	return tea.Batch(m.spin.Tick, m.runPkgActionCmd(actionName, p))
+	m.noticeIsErr = false
+	ctx, cancel := context.WithCancel(context.Background())
+	m.actionCancel = cancel
+	m.cancelling = false
+	return tea.Batch(m.spin.Tick, m.runPkgActionCmd(ctx, actionName, p, force))
 }
 
 func actionGerund(actionName string) string {
 	switch actionName {
 	case "install":
-		return "Installing"
+		return "installing"
 	case "upgrade":
-		return "Upgrading"
+		return "upgrading"
 	case "uninstall":
-		return "Uninstalling"
+		return "uninstalling"
 	default:
-		return "Running"
+		return "running"
 	}
 }
 
-func (m browseModel) runPkgActionCmd(actionName string, p envkit.Package) tea.Cmd {
+func (m browseModel) runPkgActionCmd(ctx context.Context, actionName string, p envkit.Package, force bool) tea.Cmd {
 	opts := m.opts
 	cfg := m.cfg
 	return func() tea.Msg {
+		label := p.Label()
+		outcome, fromVer, toVer := "", "", ""
 		mgr := &envkit.Manager{
 			Runner:      envkit.ExecRunner{},
 			DryRun:      opts.DryRun,
 			Workers:     opts.Workers,
 			InstallPath: cfg.InstallPath,
 			Providers:   providers.All(),
+			// The Manager serializes OnProgress calls, and outcome is read
+			// only after the action returns.
+			OnProgress: func(ev envkit.ProgressEvent) {
+				if ev.Phase == "done" && ev.Package.Label() == label {
+					outcome = ev.Status
+					fromVer, toVer = ev.FromVersion, ev.ToVersion
+				}
+			},
 		}
-		ctx := context.Background()
+		if force {
+			mgr.Force = map[string]bool{label: true}
+		}
 		var err error
 		switch actionName {
 		case "install":
-			pkgs, selErr := cfg.SelectWithDeps([]string{p.Label()})
+			pkgs, selErr := cfg.SelectWithDeps([]string{label})
 			if selErr != nil {
 				err = selErr
 			} else {
@@ -290,7 +407,7 @@ func (m browseModel) runPkgActionCmd(actionName string, p envkit.Package) tea.Cm
 		case "uninstall":
 			err = mgr.Uninstall(ctx, []envkit.Package{p})
 		}
-		return browseActionDoneMsg{action: actionName, pkg: p.Label(), pkgObj: p, err: err}
+		return browseActionDoneMsg{action: actionName, pkg: label, pkgObj: p, outcome: outcome, fromVer: fromVer, toVer: toVer, err: err}
 	}
 }
 
@@ -316,25 +433,117 @@ func (m *browseModel) rebuildFilter() {
 	}
 }
 
-// fuzzyMatch reports whether all characters of needle appear in order in hay
-// (case-insensitive).
-func fuzzyMatch(needle, hay string) bool {
-	n := []rune(strings.ToLower(needle))
-	h := []rune(strings.ToLower(hay))
-	ni := 0
-	for _, r := range h {
-		if ni < len(n) && r == n[ni] {
-			ni++
-		}
-	}
-	return ni == len(n)
-}
-
 func (m browseModel) currentPackage() (envkit.Package, bool) {
 	if m.cursor < 0 || m.cursor >= len(m.filtered) {
 		return envkit.Package{}, false
 	}
 	return m.pkgs[m.filtered[m.cursor]], true
+}
+
+// reloadConfig re-reads the packages file after the TUI changed it.
+func (m *browseModel) reloadConfig() {
+	cfg, err := envkit.Load(m.opts.File)
+	if err != nil {
+		return
+	}
+	m.cfg = cfg
+	m.pkgs = cfg.Plugins
+	m.rebuildFilter()
+}
+
+// selectLabel moves the cursor to the package named label when it is visible.
+func (m *browseModel) selectLabel(label string) {
+	for pos, idx := range m.filtered {
+		if m.pkgs[idx].Label() == label {
+			m.cursor = pos
+			return
+		}
+	}
+}
+
+// openAddWizard shows the add-package wizard as a dialog over the list.
+func (m *browseModel) openAddWizard() tea.Cmd {
+	wm := newWizardModel(wizardModeAdd, m.cfg, wizardResult{IsNewPackage: true})
+	wm.pasteGuard = true
+	wm.fetchMeta = true
+	m.wizard = &wm
+	m.notice = ""
+	m.noticeIsErr = false
+	return wm.Init()
+}
+
+// updateWizard forwards msg to the open add dialog and applies its result
+// once the wizard finishes. The wizard's own tea.Quit is swallowed so closing
+// the dialog returns to the list.
+func (m browseModel) updateWizard(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.wizard.Update(msg)
+	wm, ok := next.(wizardModel)
+	if !ok {
+		m.wizard = nil
+		return m, nil
+	}
+	switch {
+	case wm.cancelled:
+		m.wizard = nil
+		m.notice = "add cancelled"
+		m.noticeIsErr = false
+		return m, nil
+	case wm.done:
+		m.wizard = nil
+		return m.applyAdd(wm.res)
+	}
+	m.wizard = &wm
+	return m, cmd
+}
+
+// applyAdd writes the wizard result to the packages file and, when the user
+// asked for it, installs the new package.
+func (m browseModel) applyAdd(res wizardResult) (tea.Model, tea.Cmd) {
+	p := res.Package
+	if p.Executable == "" {
+		p.Executable = p.Name
+	}
+	quiet := &cobra.Command{}
+	quiet.SetOut(io.Discard)
+	quiet.SetErr(io.Discard)
+
+	var err error
+	if res.Force {
+		only := p
+		only.Dependencies = nil
+		err = (&envkit.Config{Plugins: []envkit.Package{only}}).Validate(providers.All())
+		if err == nil && !m.opts.DryRun {
+			err = envkit.UpsertPackage(m.opts.File, p)
+		}
+	} else {
+		err = executeAdd(quiet, m.opts, p, false, false)
+	}
+	if err != nil {
+		m.notice = fmt.Sprintf("add %s failed: %v", p.Label(), err)
+		m.noticeIsErr = true
+		return m, nil
+	}
+	if m.opts.DryRun {
+		m.notice = fmt.Sprintf("[dry-run] would add %s to %s", p.Label(), m.opts.File)
+		m.noticeIsErr = false
+		return m, nil
+	}
+
+	m.reloadConfig()
+	m.selectLabel(p.Label())
+	m.notice = fmt.Sprintf("added %s to %s", p.Label(), m.opts.File)
+	m.noticeIsErr = false
+	if res.Install || res.Force {
+		// Use the entry as written so defaults applied on save are kept.
+		for _, saved := range m.pkgs {
+			if saved.Label() == p.Label() {
+				p = saved
+				break
+			}
+		}
+		return m, m.triggerPkgAction("install", p, res.Force)
+	}
+	return m, m.startStatusLoad()
 }
 
 func (m browseModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -352,14 +561,41 @@ func (m browseModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case browseStartLoadMsg:
+		return m, m.startStatusLoad()
+
+	case browseStatusItemMsg:
+		if msg.gen != m.statusGen {
+			return m, nil
+		}
+		m.statuses[msg.res.Package.Label()] = msg.res
+		m.statusDone = msg.done
+		m.statusTotal = msg.total
+		m.statusCurrent = msg.res.Package.Label()
+		if m.filterMode != browseFilterAll {
+			m.rebuildFilter()
+		}
+		return m, waitStatusCmd(m.statusCh)
+
+	case browseStatusPhaseMsg:
+		if msg.gen != m.statusGen {
+			return m, nil
+		}
+		m.statusVersions = true
+		return m, waitStatusCmd(m.statusCh)
+
 	case browseStatusLoadedMsg:
+		if msg.gen != m.statusGen {
+			return m, nil
+		}
 		m.statuses = msg.statuses
 		if msg.versions != nil {
 			m.versions = msg.versions
 		}
 		m.probed = make(map[string]bool)
 		m.loading = false
-		m.lastRefresh = time.Now()
+		m.statusVersions = false
+		m.statusCurrent = ""
 		m.rebuildFilter()
 		return m, m.maybeProbeCurrentCmd()
 
@@ -375,276 +611,366 @@ func (m browseModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.noticeIsErr = true
 			return m, nil
 		}
-		m.busy = true
-		m.busyMsg = actionGerund(msg.action) + " " + msg.pkg.Label() + "..."
-		m.notice = ""
-		return m, tea.Batch(m.spin.Tick, m.runPkgActionCmd(msg.action, msg.pkg))
+		return m, m.startPkgAction(msg.action, msg.pkg, msg.force)
 
 	case browseActionDoneMsg:
 		m.busy = false
 		m.busyMsg = ""
-		// Remove from YAML after uninstall, even if uninstall itself failed
-		if msg.action == "uninstall" && !m.opts.DryRun {
-			uninstallErr := msg.err
-			if err := envkit.RemovePackage(m.opts.File, msg.pkg); err != nil {
-				// Failed to update YAML
-				if uninstallErr != nil {
-					m.notice = fmt.Sprintf("%s %s failed; also failed to remove from %s: %v", msg.action, msg.pkg, m.opts.File, err)
-				} else {
-					m.notice = fmt.Sprintf("%s %s succeeded; but failed to update %s: %v", msg.action, msg.pkg, m.opts.File, err)
-				}
-				m.noticeIsErr = true
-			} else {
-				// Successfully removed from YAML
-				if uninstallErr != nil {
-					m.notice = fmt.Sprintf("%s %s failed; removed from %s", msg.action, msg.pkg, m.opts.File)
-				} else {
-					m.notice = fmt.Sprintf("%s %s succeeded and removed from %s", msg.action, msg.pkg, m.opts.File)
-				}
-				m.noticeIsErr = uninstallErr != nil
-			}
-			// Reload config to reflect deletion
-			if cfg, err := envkit.Load(m.opts.File); err == nil {
-				m.cfg = cfg
-				m.pkgs = cfg.Plugins
-				m.rebuildFilter()
-			}
-		} else {
-			// Non-uninstall actions
-			if msg.err != nil {
-				m.notice = fmt.Sprintf("%s %s failed: %v", msg.action, msg.pkg, msg.err)
-				m.noticeIsErr = true
-			} else {
-				m.notice = fmt.Sprintf("%s %s succeeded", msg.action, msg.pkg)
-				m.noticeIsErr = false
-			}
+		cancelled := m.cancelling
+		if m.actionCancel != nil {
+			m.actionCancel()
+			m.actionCancel = nil
 		}
-		m.loading = true
-		return m, tea.Batch(m.spin.Tick, m.loadStatusCmd())
+		m.cancelling = false
+		if cancelled {
+			// Leave the manifest alone: a cancelled uninstall must not
+			// remove the entry.
+			m.notice = fmt.Sprintf("%s %s cancelled", msg.action, msg.pkg)
+			m.noticeIsErr = false
+			return m, m.startStatusLoad()
+		}
+		m.applyActionResult(msg)
+		return m, m.startStatusLoad()
 
 	case tea.KeyMsg:
-		if msg.String() == "ctrl+c" {
-			return m, tea.Quit
+		if m.wizard != nil {
+			return m.updateWizard(msg)
 		}
-		if m.busy {
-			return m, nil
-		}
-		if m.confirmDelete {
-			p, ok := m.currentPackage()
-			m.confirmDelete = false
-			if ok && (msg.String() == "y" || msg.String() == "Y") {
-				return m, m.triggerPkgAction("uninstall", p)
-			}
-			m.notice = "uninstall cancelled"
-			m.noticeIsErr = false
-			return m, nil
-		}
-		if m.filtering {
-			switch msg.String() {
-			case "esc", "enter":
-				m.filtering = false
-				m.filterInput.Blur()
-				return m, m.maybeProbeCurrentCmd()
-			}
-			var cmd tea.Cmd
-			m.filterInput, cmd = m.filterInput.Update(msg)
-			m.rebuildFilter()
-			return m, tea.Batch(cmd, m.maybeProbeCurrentCmd())
-		}
+		return m.updateKey(msg)
+	}
 
+	// Remaining messages (cursor blink, wizard metadata) belong to whichever
+	// text input is active.
+	if m.wizard != nil {
+		return m.updateWizard(msg)
+	}
+	if m.filtering {
+		var cmd tea.Cmd
+		m.filterInput, cmd = m.filterInput.Update(msg)
+		return m, cmd
+	}
+	return m, nil
+}
+
+// applyActionResult turns a finished action into the status-line notice and
+// applies follow-up file changes.
+func (m *browseModel) applyActionResult(msg browseActionDoneMsg) {
+	if msg.action == "uninstall" && !m.opts.DryRun {
+		// Remove from YAML after uninstall, even if uninstall itself failed.
+		uninstallErr := msg.err
+		if err := envkit.RemovePackage(m.opts.File, msg.pkg); err != nil {
+			if uninstallErr != nil {
+				m.notice = fmt.Sprintf("uninstall %s failed; also failed to remove from %s: %v",
+					msg.pkg, m.opts.File, err)
+			} else {
+				m.notice = fmt.Sprintf("uninstall %s succeeded; but failed to update %s: %v",
+					msg.pkg, m.opts.File, err)
+			}
+			m.noticeIsErr = true
+		} else if uninstallErr != nil {
+			m.notice = fmt.Sprintf("nothing uninstalled as nothing was installed: removed %s from %s",
+				msg.pkg, m.opts.File)
+			m.noticeIsErr = false
+		} else {
+			m.notice = fmt.Sprintf("uninstall %s succeeded and removed from %s", msg.pkg, m.opts.File)
+			m.noticeIsErr = false
+		}
+		m.reloadConfig()
+		return
+	}
+
+	m.noticeIsErr = false
+	switch {
+	case msg.err != nil:
+		m.notice = fmt.Sprintf("%s %s failed: %v", msg.action, msg.pkg, msg.err)
+		m.noticeIsErr = true
+	case msg.outcome == "not installed":
+		m.notice = fmt.Sprintf("%s %s skipped: not installed (press i to install)", msg.action, msg.pkg)
+	case msg.outcome == "already installed":
+		m.notice = fmt.Sprintf("%s is already installed", msg.pkg)
+	case msg.outcome == "skipped":
+		m.notice = fmt.Sprintf("%s %s skipped: no provider", msg.action, msg.pkg)
+	case msg.outcome == envkit.StatusAlreadyLatest:
+		what := "latest"
+		if v := msg.pkgObj.VersionOrLatest(); v != "latest" {
+			what = "pinned"
+		}
+		m.notice = fmt.Sprintf("%s is already at the %s version (%s)", msg.pkg, what, msg.toVer)
+	case msg.action == "upgrade" && msg.fromVer != "" && msg.toVer != "":
+		m.notice = fmt.Sprintf("upgrade %s succeeded: %s → %s", msg.pkg, msg.fromVer, msg.toVer)
+	default:
+		m.notice = fmt.Sprintf("%s %s succeeded", msg.action, msg.pkg)
+	}
+}
+
+func (m browseModel) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.String() == "ctrl+c" {
+		// While an action runs, the first Ctrl+C cancels it and stays in
+		// browse; a second Ctrl+C (or Ctrl+C when idle) quits.
+		if m.busy && !m.cancelling && m.actionCancel != nil {
+			m.cancelling = true
+			m.actionCancel()
+			m.busyMsg = "cancelling " + strings.TrimSuffix(m.busyMsg, "...") + " (Ctrl+C again to quit)..."
+			return m, nil
+		}
+		return m, tea.Quit
+	}
+	if m.busy {
+		return m, nil
+	}
+	if m.confirmDelete {
+		p, ok := m.currentPackage()
+		m.confirmDelete = false
+		if ok && (msg.String() == "y" || msg.String() == "Y") {
+			return m, m.triggerPkgAction("uninstall", p, false)
+		}
+		m.notice = "uninstall cancelled"
+		m.noticeIsErr = false
+		return m, nil
+	}
+	if m.filtering {
 		switch msg.String() {
-		case "q":
-			return m, tea.Quit
-		case "/":
-			m.filtering = true
-			return m, m.filterInput.Focus()
-		case "up", "k":
-			if m.cursor > 0 {
-				m.cursor--
-			}
+		case "esc", "enter":
+			m.filtering = false
+			m.filterInput.Blur()
 			return m, m.maybeProbeCurrentCmd()
-		case "down", "j":
-			if m.cursor < len(m.filtered)-1 {
-				m.cursor++
-			}
-			return m, m.maybeProbeCurrentCmd()
-		case "g":
-			m.cursor = 0
-			return m, m.maybeProbeCurrentCmd()
-		case "G":
-			if len(m.filtered) > 0 {
-				m.cursor = len(m.filtered) - 1
-			}
-			return m, m.maybeProbeCurrentCmd()
-		case "f":
-			m.filterMode = (m.filterMode + 1) % 3
+		}
+		var cmd tea.Cmd
+		m.filterInput, cmd = m.filterInput.Update(msg)
+		m.rebuildFilter()
+		return m, tea.Batch(cmd, m.maybeProbeCurrentCmd())
+	}
+
+	switch msg.String() {
+	case "q":
+		return m, tea.Quit
+	case "/":
+		m.filtering = true
+		return m, m.filterInput.Focus()
+	case "esc":
+		if m.filterInput.Value() != "" {
+			m.filterInput.SetValue("")
 			m.rebuildFilter()
-			return m, m.maybeProbeCurrentCmd()
-		case "r":
-			// Skip refresh if status was checked less than 2 seconds ago
-			if time.Since(m.lastRefresh) < 2*time.Second {
-				m.notice = "status checked recently, waiting..."
+		}
+		return m, m.maybeProbeCurrentCmd()
+	case "up", "k":
+		if m.cursor > 0 {
+			m.cursor--
+		}
+		return m, m.maybeProbeCurrentCmd()
+	case "down", "j":
+		if m.cursor < len(m.filtered)-1 {
+			m.cursor++
+		}
+		return m, m.maybeProbeCurrentCmd()
+	case "g":
+		m.cursor = 0
+		return m, m.maybeProbeCurrentCmd()
+	case "G":
+		if len(m.filtered) > 0 {
+			m.cursor = len(m.filtered) - 1
+		}
+		return m, m.maybeProbeCurrentCmd()
+	case "f":
+		m.filterMode = (m.filterMode + 1) % 3
+		m.rebuildFilter()
+		return m, m.maybeProbeCurrentCmd()
+	case "r":
+		// A refresh already in flight keeps reporting its own progress.
+		if m.loading && m.statusCh != nil {
+			return m, nil
+		}
+		m.notice = ""
+		m.noticeIsErr = false
+		return m, m.startStatusLoad()
+	case "a":
+		return m, m.openAddWizard()
+	case "i":
+		if p, ok := m.currentPackage(); ok {
+			return m, m.triggerPkgAction("install", p, false)
+		}
+	case "u":
+		if p, ok := m.currentPackage(); ok {
+			if st, known := m.statuses[p.Label()]; known && !st.Installed && st.Err == nil && !m.opts.DryRun {
+				m.notice = fmt.Sprintf("%s is not installed (press i to install)", p.Label())
 				m.noticeIsErr = false
 				return m, nil
 			}
-			m.loading = true
-			m.notice = "refreshing status..."
+			return m, m.triggerPkgAction("upgrade", p, false)
+		}
+	case "d":
+		if p, ok := m.currentPackage(); ok {
+			m.confirmDelete = true
+			m.notice = fmt.Sprintf(
+				"Uninstall %s? Press y to confirm, any other key to cancel.",
+				p.Label(),
+			)
 			m.noticeIsErr = false
-			return m, tea.Batch(m.spin.Tick, m.loadStatusCmd())
-		case "i":
-			if p, ok := m.currentPackage(); ok {
-				return m, m.triggerPkgAction("install", p)
-			}
-		case "u":
-			if p, ok := m.currentPackage(); ok {
-				return m, m.triggerPkgAction("upgrade", p)
-			}
-		case "d":
-			if p, ok := m.currentPackage(); ok {
-				m.confirmDelete = true
-				m.notice = fmt.Sprintf("Uninstall %s? Press y to confirm, any other key to cancel.", p.Label())
+		}
+	case "e":
+		if p, ok := m.currentPackage(); ok {
+			cp := p
+			m.pendingEdit = &cp
+			return m, tea.Quit
+		}
+	case "o":
+		if p, ok := m.currentPackage(); ok {
+			if p.Docs == "" {
+				m.notice = fmt.Sprintf("%s has no docs URL", p.Label())
+				m.noticeIsErr = true
+			} else if err := openURL(p.Docs); err != nil {
+				m.notice = fmt.Sprintf("open %s: %v", p.Docs, err)
+				m.noticeIsErr = true
+			} else {
+				m.notice = "opened " + p.Docs
 				m.noticeIsErr = false
-			}
-		case "e":
-			if p, ok := m.currentPackage(); ok {
-				cp := p
-				m.pendingEdit = &cp
-				return m, tea.Quit
-			}
-		case "o":
-			if p, ok := m.currentPackage(); ok {
-				if p.Docs == "" {
-					m.notice = fmt.Sprintf("%s has no docs URL", p.Label())
-					m.noticeIsErr = true
-				} else if err := openURL(p.Docs); err != nil {
-					m.notice = fmt.Sprintf("open %s: %v", p.Docs, err)
-					m.noticeIsErr = true
-				} else {
-					m.notice = "opened " + p.Docs
-					m.noticeIsErr = false
-				}
 			}
 		}
 	}
 	return m, nil
 }
 
-func (m browseModel) View() string {
-	var b strings.Builder
-
-	modeLabel := "all"
-	switch m.filterMode {
-	case browseFilterInstalled:
-		modeLabel = "installed"
-	case browseFilterMissing:
-		modeLabel = "missing"
+// browseProviderStyle returns the lipgloss style matching the provider color
+// used by `packages list`. providerColor yields ANSI SGR parameters: basic
+// codes (30-37 and 90-97), which map to lipgloss ANSI color indexes 0-7 and
+// 8-15, or "38;5;N" for 256-color index N.
+func browseProviderStyle(provider string) lipgloss.Style {
+	sgr := providerColor(provider)
+	idx := 7
+	if n, ok := strings.CutPrefix(sgr, "38;5;"); ok {
+		if v, err := strconv.Atoi(n); err == nil {
+			idx = v
+		}
+	} else if code, err := strconv.Atoi(sgr); err == nil {
+		switch {
+		case code >= 30 && code <= 37:
+			idx = code - 30
+		case code >= 90 && code <= 97:
+			idx = code - 90 + 8
+		}
 	}
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(strconv.Itoa(idx)))
+}
 
-	b.WriteString(wizHeaderStyle.Render("envkit packages browse"))
-	b.WriteString("  " + wizBadgeStyle.Render(fmt.Sprintf("%d/%d • %s", len(m.filtered), len(m.pkgs), modeLabel)))
+// statusLine renders the single line under the list: the running action, the
+// last result, and live refresh progress.
+func (m browseModel) statusLine() string {
+	var parts []string
+	switch {
+	case m.busy:
+		parts = append(parts, m.spin.View()+wizSelectedStyle.Render(m.busyMsg))
+	case m.notice != "":
+		text := strings.Join(strings.Fields(m.notice), " ")
+		if m.noticeIsErr {
+			parts = append(parts, wizErrStyle.Render("✗ "+text))
+		} else {
+			parts = append(parts, wizSelectedStyle.Render("• "+text))
+		}
+	}
 	if m.loading {
-		b.WriteString("  " + m.spin.View() + " checking status...")
-	} else if m.busy {
-		b.WriteString("  " + m.spin.View() + " " + m.busyMsg)
+		progress := "checking status..."
+		switch {
+		case m.statusVersions:
+			progress = fmt.Sprintf("%d/%d resolving installed versions...", m.statusDone, m.statusTotal)
+		case m.statusTotal > 0 && m.statusCurrent != "":
+			progress = fmt.Sprintf("%d/%d %s", m.statusDone, m.statusTotal, m.statusCurrent)
+		case m.statusTotal > 0:
+			progress = fmt.Sprintf("%d/%d checking status...", m.statusDone, m.statusTotal)
+		}
+		parts = append(parts, m.spin.View()+wizHelpStyle.Render(progress))
 	}
-	b.WriteString("\n")
-	filterView := m.filterInput.View()
-	if m.filtering {
-		filterView = wizSelectedStyle.Render("[") + filterView + wizSelectedStyle.Render("]")
-	}
-	b.WriteString("Filter: " + filterView + "\n\n")
+	return strings.Join(parts, "  ")
+}
 
-	// Render detail box for right-side layout
-	detailBox := ""
-	if p, ok := m.currentPackage(); ok {
-		var detail strings.Builder
-		stText := "checking..."
-		if st, ok := m.statuses[p.Label()]; ok {
-			stText = statusText(st)
-		}
-		fmt.Fprintf(&detail, "%s\n", wizSelectedStyle.Render(p.Label()))
-		if p.Name != "" && p.Name != p.Executable {
-			fmt.Fprintf(&detail, "name: %s\n", p.Name)
-		}
-		fmt.Fprintf(&detail, "executable: %s\n", p.Executable)
-		verText := p.VersionOrLatest()
-		if v := m.versions[p.Label()]; v != "" {
-			if p.Version != "" && p.Version != "latest" && p.Version != v {
-				verText = fmt.Sprintf("%s (pinned: %s)", v, p.Version)
-			} else {
-				verText = v
-			}
-		}
-		fmt.Fprintf(&detail, "version: %s • status: %s\n", verText, stText)
-		provStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(providerColor(p.Provider)))
-		fmt.Fprintf(&detail, "provider: %s\n", provStyle.Render(p.Provider))
-		if p.Package != "" {
-			fmt.Fprintf(&detail, "package: %s\n", p.Package)
-		}
-		if p.URL != "" {
-			fmt.Fprintf(&detail, "url: %s\n", p.URL)
-		}
-		if p.Target != "" {
-			fmt.Fprintf(&detail, "target: %s\n", p.Target)
-		}
-		if p.Tap != "" {
-			fmt.Fprintf(&detail, "tap: %s\n", p.Tap)
-		}
-		if p.Cask {
-			fmt.Fprintf(&detail, "cask: true\n")
-		}
-		if p.Interpreter != "" {
-			fmt.Fprintf(&detail, "interpreter: %s\n", p.Interpreter)
-		}
-		if p.Save {
-			fmt.Fprintf(&detail, "save: true\n")
-		}
-		if p.Sudo {
-			fmt.Fprintf(&detail, "sudo: true\n")
-		}
-		if len(p.Tags) > 0 {
-			fmt.Fprintf(&detail, "tags: %s\n", strings.Join(p.Tags, ", "))
-		}
-		if p.Description != "" {
-			fmt.Fprintf(&detail, "description: %s\n", p.Description)
-		}
-		if p.Docs != "" {
-			fmt.Fprintf(&detail, "docs: %s\n", p.Docs)
-		}
-		if len(p.Dependencies) > 0 {
-			var dn []string
-			for _, d := range p.Dependencies {
-				dn = append(dn, d.Name)
-			}
-			fmt.Fprintf(&detail, "dependencies: %s\n", strings.Join(dn, ", "))
-		}
-		if len(p.Commands) > 0 {
-			fmt.Fprintf(&detail, "commands:\n")
-			for _, cmd := range p.Commands {
-				fmt.Fprintf(&detail, "  • %s\n", cmd)
-			}
-		}
-		detailBox = wizBoxStyle.Render(strings.TrimSpace(detail.String()))
+// detailLines renders every field of p for the detail box.
+func (m browseModel) detailLines(p envkit.Package) string {
+	var detail strings.Builder
+	stText := "checking..."
+	if st, ok := m.statuses[p.Label()]; ok {
+		stText = statusText(st)
 	}
-
-	// Calculate available space for list (accounting for right-side detail box)
-	listHeight := max(4, m.height-5)
-	if m.notice != "" {
-		listHeight--
+	fmt.Fprintf(&detail, "%s\n", wizSelectedStyle.Render(p.Label()))
+	if p.Name != "" && p.Name != p.Executable {
+		fmt.Fprintf(&detail, "name: %s\n", p.Name)
 	}
+	fmt.Fprintf(&detail, "executable: %s\n", browseExecStyle.Render(p.Executable))
+	verText := p.VersionOrLatest()
+	if v := m.versions[p.Label()]; v != "" {
+		if p.Version != "" && p.Version != "latest" && p.Version != v {
+			verText = fmt.Sprintf("%s (pinned: %s)", v, p.Version)
+		} else {
+			verText = v
+		}
+	}
+	fmt.Fprintf(&detail, "version: %s\n", browseVersionStyle.Render(verText))
+	fmt.Fprintf(&detail, "status: %s\n", stText)
+	fmt.Fprintf(&detail, "provider: %s\n", browseProviderStyle(p.Provider).Render(p.Provider))
+	if p.Package != "" {
+		fmt.Fprintf(&detail, "package: %s\n", p.Package)
+	}
+	if p.URL != "" {
+		fmt.Fprintf(&detail, "url: %s\n", p.URL)
+	}
+	if p.Target != "" {
+		fmt.Fprintf(&detail, "target: %s\n", p.Target)
+	}
+	if p.Tap != "" {
+		fmt.Fprintf(&detail, "tap: %s\n", p.Tap)
+	}
+	if p.Cask {
+		fmt.Fprintf(&detail, "cask: true\n")
+	}
+	if p.Interpreter != "" {
+		fmt.Fprintf(&detail, "interpreter: %s\n", p.Interpreter)
+	}
+	if p.Save {
+		fmt.Fprintf(&detail, "save: true\n")
+	}
+	if p.Sudo {
+		fmt.Fprintf(&detail, "sudo: true\n")
+	}
+	if len(p.Tags) > 0 {
+		fmt.Fprintf(&detail, "tags: %s\n", browseTagsStyle.Render(strings.Join(p.Tags, ", ")))
+	}
+	if p.Description != "" {
+		fmt.Fprintf(&detail, "description: %s\n", p.Description)
+	}
+	if p.Docs != "" {
+		fmt.Fprintf(&detail, "docs: %s\n", p.Docs)
+	}
+	if len(p.Dependencies) > 0 {
+		var dn []string
+		for _, d := range p.Dependencies {
+			dn = append(dn, d.Name)
+		}
+		fmt.Fprintf(&detail, "dependencies: %s\n", strings.Join(dn, ", "))
+	}
+	if len(p.Commands) > 0 {
+		fmt.Fprintf(&detail, "commands:\n")
+		for _, cmd := range p.Commands {
+			fmt.Fprintf(&detail, "  • %s\n", cmd)
+		}
+	}
+	return strings.TrimSpace(detail.String())
+}
 
-	// Build list
-	var listBuf strings.Builder
+// listRows renders at most rows package lines, each at most width cells wide,
+// scrolled so the cursor stays visible.
+func (m browseModel) listRows(rows, width int) []string {
+	if len(m.filtered) == 0 {
+		return []string{wizHelpStyle.Render("  (no matching packages)")}
+	}
 	start := 0
-	if m.cursor >= listHeight {
-		start = m.cursor - listHeight + 1
+	if m.cursor >= rows {
+		start = m.cursor - rows + 1
 	}
-	end := min(len(m.filtered), start+listHeight)
+	end := min(len(m.filtered), start+rows)
 
 	greenDot := lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Render("●")
 	redDot := lipgloss.NewStyle().Foreground(lipgloss.Color("196")).Render("○")
 	dimDot := wizHelpStyle.Render("·")
 
+	out := make([]string, 0, end-start)
 	for pos := start; pos < end; pos++ {
 		p := m.pkgs[m.filtered[pos]]
 		dot := dimDot
@@ -655,56 +981,142 @@ func (m browseModel) View() string {
 				dot = redDot
 			}
 		}
-		cursor := "  "
-		// Use provider color for all text columns
-		providerStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(providerColor(p.Provider)))
-		
+		// Name, provider and tags all use the provider color.
+		style := browseProviderStyle(p.Provider)
 		name := fmt.Sprintf("%-22s", truncateCell(p.Label(), 22))
-		nameRendered := providerStyle.Render(name)
-		
-		prov := fmt.Sprintf("%-9s", p.Provider)
-		provRendered := providerStyle.Render(prov)
-		
-		tagsStr := ""
+		nameRendered := style.Render(name)
+		provRendered := style.Render(fmt.Sprintf("%-9s", p.Provider))
+		tags := ""
 		if len(p.Tags) > 0 {
-			tagsStr = providerStyle.Render("[" + strings.Join(p.Tags, ", ") + "]")
+			tags = style.Render("[" + strings.Join(p.Tags, ", ") + "]")
 		}
-		
+		cursor := "  "
 		if pos == m.cursor {
 			cursor = wizSelectedStyle.Render("> ")
 			nameRendered = wizSelectedStyle.Render(name)
 		}
-		listBuf.WriteString(fmt.Sprintf("%s%s %s %s %s\n", cursor, dot, nameRendered, provRendered, tagsStr))
+		row := fmt.Sprintf("%s%s %s %s %s", cursor, dot, nameRendered, provRendered, tags)
+		out = append(out, ansi.Truncate(row, width, "…"))
 	}
-	if len(m.filtered) == 0 {
-		listBuf.WriteString(wizHelpStyle.Render("  (no matching packages)\n"))
+	return out
+}
+
+// View lays out exactly m.height lines: header, filter, boxed list and
+// details, status line, and help. Keeping the view within the terminal height
+// keeps the header and filter input on screen.
+func (m browseModel) View() string {
+	width := max(m.width, 40)
+	height := max(m.height, 10)
+
+	modeLabel := "all"
+	switch m.filterMode {
+	case browseFilterInstalled:
+		modeLabel = "installed"
+	case browseFilterMissing:
+		modeLabel = "missing"
+	}
+	header := wizHeaderStyle.Render("envkit packages browse") + "  " +
+		wizBadgeStyle.Render(fmt.Sprintf("%d/%d • %s", len(m.filtered), len(m.pkgs), modeLabel))
+
+	var filterLine string
+	switch {
+	case m.filtering:
+		filterLine = wizSelectedStyle.Render("Filter: ") + m.filterInput.View()
+	case m.filterInput.Value() != "":
+		filterLine = "Filter: " + m.filterInput.Value() + wizHelpStyle.Render("  (/ to edit, esc to clear)")
+	default:
+		filterLine = wizHelpStyle.Render("Filter: press / to search")
 	}
 
-	// Side-by-side layout: list on left, detail on right
-	var mainContent strings.Builder
-	if detailBox != "" {
-		left := wizBoxStyle.Render(listBuf.String())
-		mainContent.WriteString(lipgloss.JoinHorizontal(
-			lipgloss.Top,
-			left,
-			"  ",
-			detailBox,
-		))
-	} else {
-		mainContent.WriteString(listBuf.String())
-	}
-	b.WriteString(mainContent.String())
+	// Chrome: header, filter, status, help. Each box adds 2 border lines.
+	const boxFrame = 4 // border (2) + horizontal padding (2)
+	innerH := max(height-4-2, 3)
 
-	if m.notice != "" {
-		b.WriteString("\n")
-		if m.noticeIsErr {
-			b.WriteString(wizErrStyle.Render("✗ "+m.notice) + "\n")
-		} else {
-			b.WriteString(wizSelectedStyle.Render("• "+m.notice) + "\n")
+	leftInner := min(max(width*45/100-boxFrame, 36), 64)
+	rightInner := width - (leftInner + boxFrame) - 1 - boxFrame
+	p, hasCurrent := m.currentPackage()
+	showDetail := hasCurrent && rightInner >= 24
+	if !showDetail {
+		leftInner = width - boxFrame
+	}
+
+	box := func(content string, inner int) string {
+		return wizBoxStyle.Width(inner + 2).Height(innerH).Render(content)
+	}
+	main := box(strings.Join(m.listRows(innerH, leftInner), "\n"), leftInner)
+	if showDetail {
+		wrapped := lipgloss.NewStyle().Width(rightInner).Render(m.detailLines(p))
+		lines := strings.Split(wrapped, "\n")
+		if len(lines) > innerH {
+			lines = lines[:innerH]
+		}
+		main = lipgloss.JoinHorizontal(lipgloss.Top, main, " ", box(strings.Join(lines, "\n"), rightInner))
+	}
+
+	lines := []string{header, filterLine}
+	lines = append(lines, strings.Split(main, "\n")...)
+	lines = append(lines, m.statusLine(), wizHelpStyle.Render(browseHelpText))
+	if len(lines) > height {
+		lines = lines[:height]
+	}
+	for i, line := range lines {
+		lines[i] = ansi.Truncate(line, width, "…")
+	}
+	view := strings.Join(lines, "\n")
+
+	if m.wizard != nil {
+		view = overlayDialog(view, wizBoxStyle.Render(m.wizard.View()), width, height)
+	}
+	return view
+}
+
+// overlayDialog draws dialog centered on top of base, replacing the cells it
+// covers. Both strings may contain ANSI styling.
+func overlayDialog(base, dialog string, width, height int) string {
+	baseLines := strings.Split(base, "\n")
+	for len(baseLines) < height {
+		baseLines = append(baseLines, "")
+	}
+	dialogLines := strings.Split(dialog, "\n")
+	if len(dialogLines) > height {
+		dialogLines = dialogLines[:height]
+	}
+	dialogW := 0
+	for i, line := range dialogLines {
+		dialogLines[i] = ansi.Truncate(line, width, "")
+		dialogW = max(dialogW, ansi.StringWidth(dialogLines[i]))
+	}
+	x := max((width-dialogW)/2, 0)
+	y := max((height-len(dialogLines))/2, 0)
+
+	const reset = "\x1b[0m"
+	for i, line := range dialogLines {
+		row := y + i
+		if row >= len(baseLines) {
+			break
+		}
+		under := baseLines[row]
+		left := ansi.Truncate(under, x, "")
+		left += strings.Repeat(" ", max(x-ansi.StringWidth(left), 0))
+		line += strings.Repeat(" ", max(dialogW-ansi.StringWidth(line), 0))
+		right := ansi.TruncateLeft(under, x+dialogW, "")
+		baseLines[row] = left + reset + line + reset + right
+	}
+	return strings.Join(baseLines, "\n")
+}
+
+// fuzzyMatch reports whether all characters of needle appear in order in hay
+// (case-insensitive).
+func fuzzyMatch(needle, hay string) bool {
+	n := []rune(strings.ToLower(needle))
+	h := []rune(strings.ToLower(hay))
+	ni := 0
+	for _, r := range h {
+		if ni < len(n) && r == n[ni] {
+			ni++
 		}
 	}
-	b.WriteString("\n" + wizHelpStyle.Render("↑/↓: move • /: filter • f: all/installed/missing • i: install • u: upgrade • e: edit • d: uninstall • o: open docs • r: refresh • q: quit"))
-	return b.String()
+	return ni == len(n)
 }
 
 func openURL(u string) error {

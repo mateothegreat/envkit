@@ -2,6 +2,7 @@ package packages
 
 import (
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/mateothegreat/envkit/envkit"
 	"github.com/spf13/cobra"
@@ -30,11 +31,30 @@ func newStatusCmd(opts *Options) *cobra.Command {
 			}
 			pkgs = envkit.FilterByProviders(pkgs, provs)
 			pkgs = envkit.FilterByTags(pkgs, tags)
+			var rows []envkit.StatusResult
+			nameW, provW := 0, 0
 			for _, r := range newManager(cmd, opts).Status(cmd.Context(), pkgs) {
 				if missing && r.Installed {
 					continue
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%-20s %-9s %s\n", r.Package.Label(), r.Package.Provider, statusText(r))
+				rows = append(rows, r)
+				nameW = max(nameW, utf8.RuneCountInString(r.Package.Label()))
+				provW = max(provW, utf8.RuneCountInString(r.Package.Provider))
+			}
+			out := cmd.OutOrStdout()
+			if useColor(out) {
+				cells := make([][]string, 0, len(rows))
+				provNames := make([]string, 0, len(rows))
+				for _, r := range rows {
+					cells = append(cells, []string{r.Package.Label(), r.Package.Provider, statusText(r)})
+					provNames = append(provNames, r.Package.Provider)
+				}
+				return writeStyledTable(out, []string{"NAME", "PROVIDER", "STATUS"}, cells, provNames, -1)
+			}
+			// Plain output: columns sized to the longest name and provider shown.
+			for _, r := range rows {
+				fmt.Fprintf(cmd.OutOrStdout(), "%-*s  %-*s  %s\n",
+					nameW, r.Package.Label(), provW, r.Package.Provider, statusText(r))
 			}
 			return nil
 		},

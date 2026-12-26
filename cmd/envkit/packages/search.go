@@ -170,25 +170,23 @@ func writeSearchTable(w io.Writer, rows []searchRow, color bool) error {
 		return tw.Flush()
 	}
 
-	fmt.Fprintf(
-		w,
-		"NAME                  PROVIDER  EXECUTABLE     IN_PATH  INSTALLED_VERSION             PATH                            TAGS                  DOCS\n",
-	)
+	cells := make([][]string, 0, len(rows))
+	provs := make([]string, 0, len(rows))
 	for _, r := range rows {
-		line := fmt.Sprintf(
-			"%-21s %-9s %-14s %-8s %-29s %-31s %-21s %s",
-			truncateCell(r.Name, 21),
-			truncateCell(dashIfEmpty(r.Provider), 9),
-			truncateCell(dashIfEmpty(r.Executable), 14),
+		cells = append(cells, []string{
+			r.Name,
+			dashIfEmpty(r.Provider),
+			dashIfEmpty(r.Executable),
 			yesNo(r.InPath),
-			truncateCell(dashIfEmpty(r.InstalledVersion), 29),
-			truncateCell(dashIfEmpty(r.Path), 31),
-			truncateCell(joinOrDash(r.Tags), 21),
+			dashIfEmpty(r.InstalledVersion),
+			dashIfEmpty(r.Path),
+			joinOrDash(r.Tags),
 			dashIfEmpty(r.Docs),
-		)
-		fmt.Fprintf(w, "%s\n", colorizeText(r.Provider, line))
+		})
+		provs = append(provs, r.Provider)
 	}
-	return nil
+	return writeStyledTable(w,
+		[]string{"NAME", "PROVIDER", "EXECUTABLE", "IN_PATH", "INSTALLED_VERSION", "PATH", "TAGS", "DOCS"}, cells, provs, -1)
 }
 
 // writeSearchVerbose renders each matching package as a multi-line detail block

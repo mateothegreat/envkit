@@ -1703,21 +1703,21 @@ func hasLocalFlags(cmd *cobra.Command) bool {
 	return changed
 }
 
-// runWizard launches the Bubbletea wizard program attached to cmd's streams
-// and returns the completed wizardResult or ErrWizardCancelled.
+// maybeFetchMetadataCmd returns a command that looks up description and docs
+// metadata after a step that changes the package identifier, or nil.
 func (m wizardModel) maybeFetchMetadataCmd(completedStepKey string) tea.Cmd {
 	if !m.fetchMeta || !m.res.IsNewPackage {
 		return nil
 	}
-	prov := m.res.Package.Provider
-	var key, tap string
-	switch {
-	case prov == "github" && completedStepKey == "url" && m.res.Package.URL != "":
-		key = m.res.Package.URL
-	case prov == "brew" && (completedStepKey == "name" || completedStepKey == "tap") && m.res.Package.Name != "":
-		key = m.res.Package.Name
-		tap = m.res.Package.Tap
+	// Only steps that change the lookup identifier trigger a fetch.
+	switch completedStepKey {
+	case "name", "url", "tap", "package":
 	default:
+		return nil
+	}
+	prov := m.res.Package.Provider
+	key, tap := metadataLookupKey(m.res.Package)
+	if key == "" {
 		return nil
 	}
 	return func() tea.Msg {
@@ -1729,6 +1729,8 @@ func (m wizardModel) maybeFetchMetadataCmd(completedStepKey string) tea.Cmd {
 	}
 }
 
+// runWizard launches the Bubbletea wizard program attached to cmd's streams
+// and returns the completed wizardResult or ErrWizardCancelled.
 func runWizard(cmd *cobra.Command, mode wizardMode, cfg *envkit.Config, initial wizardResult) (wizardResult, error) {
 	model := newWizardModel(mode, cfg, initial)
 	model.pasteGuard = true

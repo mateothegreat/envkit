@@ -6,7 +6,10 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/mateothegreat/envkit/cmd/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit"
@@ -16,7 +19,17 @@ import (
 // main executes the root Cobra command and exits with status 1 on failure.
 // Error messages are printed by Cobra itself.
 func main() {
-	if err := newRootCmd().Execute(); err != nil {
+	// Ctrl+C (or SIGTERM) cancels the command context so running installs
+	// and upgrades stop. After the first signal the default behavior is
+	// restored, so a second Ctrl+C terminates envkit immediately.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+	err := newRootCmd().ExecuteContext(ctx)
+	stop()
+	if err != nil {
 		os.Exit(1)
 	}
 }
@@ -33,6 +46,7 @@ func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:          "envkit",
 		Short:        "Manage your environment like a boss.",
+		Version:      buildVersion(),
 		SilenceUsage: true,
 		PersistentPreRun: func(*cobra.Command, []string) {
 			opts.Resolve()
@@ -48,6 +62,11 @@ func newRootCmd() *cobra.Command {
 		"print commands without executing them")
 	root.PersistentFlags().IntVarP(&opts.Workers, "workers", "w", envkit.DefaultWorkers,
 		"concurrent workers for status and parallel installs")
+
+	// Cobra adds --version when Version is set; declare the flag here to also
+	// get the -v shorthand.
+	root.Flags().BoolP("version", "v", false, "print the envkit version")
+	root.SetVersionTemplate("envkit {{.Version}}\n")
 
 	root.AddCommand(packages.NewCmd(opts))
 	return root

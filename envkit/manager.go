@@ -64,6 +64,9 @@ var (
 	// present (on PATH or in its package manager) and should be skipped
 	// without invoking Provider.Install.
 	errAlreadyInstalled = errors.New("already installed")
+	// errNotInstalled signals during Upgrade that a Package is not installed,
+	// so the upgrade is skipped and reported as "not installed", not a failure.
+	errNotInstalled = errors.New("not installed")
 )
 
 // Manager orchestrates package installation, upgrade, uninstallation, and
@@ -138,15 +141,34 @@ type Manager struct {
 // ProgressEvent describes a single package lifecycle transition emitted to
 // [Manager.OnProgress] during Install, Upgrade, or Uninstall.
 type ProgressEvent struct {
-	Action    string
-	Phase     string // "start" or "done"
-	Package   Package
-	Status    string // "installed", "upgraded", "uninstalled", "already installed", "skipped", "failed"
-	Err       error
-	ProvDone  int
-	ProvTotal int
-	TotalDone int
-	Total     int
+	Action  string
+	Phase   string // "start" or "done"
+	Package Package
+	// Status is "installed", "upgraded", "uninstalled", "already installed",
+	// "not installed", "skipped", "failed" or [StatusAlreadyLatest].
+	Status string
+	// FromVersion and ToVersion are the installed versions before and after
+	// an upgrade. Both are empty for other actions, for dry runs, and when
+	// the version could not be detected.
+	FromVersion string
+	ToVersion   string
+	Err         error
+	ProvDone    int
+	ProvTotal   int
+	TotalDone   int
+	Total       int
+}
+
+// StatusAlreadyLatest is the [ProgressEvent.Status] of an upgrade that left
+// the installed version unchanged because it was already current.
+const StatusAlreadyLatest = "already latest"
+
+// resetMemos discards every cached [Manager.Memo] result so the next query
+// runs again. Call it after a command that changes what is installed.
+func (m *Manager) resetMemos() {
+	m.memoMu.Lock()
+	defer m.memoMu.Unlock()
+	m.memos = nil
 }
 
 // memoResult caches the output and error of a memoized [Manager.Memo] call.
@@ -286,7 +308,12 @@ func (m *Manager) Install(ctx context.Context, pkgs []Package) error {
 //   - dir: working directory for each command; empty uses current directory.
 //   - cmds: shell command strings to execute in order.
 //   - sudo: when true, wraps each command invocation with `sudo`.
-func (m *Manager) RunCommandsInDir(ctx context.Context, dir string, cmds []string, sudo bool) error {
+func (m *Manager) RunCommandsInDir(
+	ctx context.Context,
+	dir string,
+	cmds []string,
+	sudo bool,
+) error {
 	for _, c := range cmds {
 		var err error
 		if sudo {
@@ -366,9 +393,11 @@ func (m *Manager) isSerial(name string) bool {
 	return false
 }
 
-// Upgrade upgrades each package in pkgs grouped by provider (running different
-// providers concurrently, while serializing [SerialProvider] groups to 1
-// worker). Pinned versions remain at their configured version while "latest"
+// Upgrade upgrades each package in pkgs grouped by provider: every provider
+// gets its own goroutine so providers run concurrently, while packages inside
+// a [SerialProvider] group (such as brew, which holds a global lock) run one
+// at a time. Providers implementing [LatestProvider] skip the upgrade command
+// for packages that are already at the newest version. Pinned versions remain at their configured version while "latest"
 // entries move to the newest available release. Packages not currently installed
 // are skipped. Failures are collected and joined.
 //
@@ -376,28 +405,6 @@ func (m *Manager) isSerial(name string) bool {
 //   - ctx: context propagated to provider upgrade commands.
 //   - pkgs: slice of packages to upgrade.
 func (m *Manager) Upgrade(ctx context.Context, pkgs []Package) error {
-	// Filter to only packages that are installed; skip others gracefully
-	toUpgrade := make([]Package, 0, len(pkgs))
-	var skipped []error
-	for _, p := range pkgs {
-		// Quick check: is the binary on PATH?
-		installed := false
-		if name := p.BinName(); name != "" && name != "." {
-			if _, err := m.lookPath(name); err == nil {
-				installed = true
-			}
-		}
-		if installed {
-			toUpgrade = append(toUpgrade, p)
-		} else {
-			skipped = append(skipped, fmt.Errorf("upgrade %s: not installed (skipped)", p.Label()))
-			m.Logf("upgrade %s: not installed, skipping", p.Label())
-		}
-	}
-	pkgs = toUpgrade
-	if len(pkgs) == 0 {
-		return errors.Join(skipped...)
-	}
 	groups := make(map[string][]Package)
 	var names []string
 	for _, p := range pkgs {
@@ -421,17 +428,38 @@ func (m *Manager) Upgrade(ctx context.Context, pkgs []Package) error {
 			errs[i] = m.runGroup(ctx, "upgrade", group, workers, func(
 				ctx context.Context, prov Provider, p Package,
 			) error {
-				return prov.Upgrade(ctx, m, p)
+				// Not-installed packages are skipped, not failed. Dry runs
+				// still print the command that would run.
+				if m.DryRun {
+					return prov.Upgrade(ctx, m, p)
+				}
+				if !m.isInstalled(ctx, prov, p) {
+					return errNotInstalled
+				}
+				// Compare the installed version before and after so the
+				// result can say whether anything actually changed.
+				before := m.ResolveVersion(ctx, p)
+				// Providers that know the newest version let already-current
+				// packages skip the (slow, serialized) upgrade command.
+				if lp, ok := prov.(LatestProvider); ok && before != "" {
+					if latest, known := lp.LatestVersion(ctx, m, p); known && latest == before {
+						tr.setVersions(m, p, before, before)
+						return nil
+					}
+				}
+				if err := prov.Upgrade(ctx, m, p); err != nil {
+					return err
+				}
+				// Version queries are memoized; drop them so the second
+				// lookup sees what the upgrade installed.
+				m.resetMemos()
+				tr.setVersions(m, p, before, m.ResolveVersion(ctx, p))
+				return nil
 			}, tr, nil)
 		}()
 	}
 	wg.Wait()
-	for _, err := range errs {
-		if err != nil {
-			skipped = append(skipped, err)
-		}
-	}
-	return errors.Join(skipped...)
+	return errors.Join(errs...)
 }
 
 // Uninstall removes each package in pkgs sequentially using its provider.
@@ -589,6 +617,10 @@ func (m *Manager) each(
 ) error {
 	var errs []error
 	for _, p := range pkgs {
+		// Stop starting packages once the run is cancelled (Ctrl+C).
+		if ctx.Err() != nil {
+			break
+		}
 		if err := m.runOne(ctx, action, p, fn, tr, gates); err != nil {
 			errs = append(errs, err)
 		}
@@ -628,6 +660,10 @@ func (m *Manager) runGroup(
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
+				// Drain without starting packages once cancelled.
+				if ctx.Err() != nil {
+					continue
+				}
 				errs[i] = m.runOne(ctx, action, pkgs[i], fn, tr, gates)
 			}
 		}()
@@ -672,7 +708,8 @@ func (m *Manager) runOne(
 			err = fn(ctx, prov, p)
 		}
 	}
-	realErr := err != nil && !IsNoProvider(err) && !errors.Is(err, errAlreadyInstalled)
+	realErr := err != nil && !IsNoProvider(err) &&
+		!errors.Is(err, errAlreadyInstalled) && !errors.Is(err, errNotInstalled)
 	if gate := gates[p.Label()]; gate != nil {
 		if realErr {
 			gate.finish(err)
@@ -705,6 +742,20 @@ type tracker struct {
 	skipped   int
 	failed    int
 	byProv    map[string]*counter
+	// versions records, per package label, the installed version before
+	// and after an upgrade.
+	versions map[string][2]string
+}
+
+// setVersions records the installed version of p before and after an upgrade
+// so [Manager.report] can describe the change.
+func (tr *tracker) setVersions(m *Manager, p Package, before, after string) {
+	m.logMu.Lock()
+	defer m.logMu.Unlock()
+	if tr.versions == nil {
+		tr.versions = make(map[string][2]string)
+	}
+	tr.versions[p.Label()] = [2]string{before, after}
 }
 
 // newTracker initializes a [tracker] pre-populated with overall and
@@ -772,6 +823,10 @@ func (m *Manager) report(tr *tracker, action string, p Package, err error) {
 	m.logMu.Lock()
 	defer m.logMu.Unlock()
 	var status, plainStatus string
+	var fromVer, toVer string
+	if v, ok := tr.versions[p.Label()]; ok && err == nil {
+		fromVer, toVer = v[0], v[1]
+	}
 	switch {
 	case IsNoProvider(err):
 		tr.skipped++
@@ -781,29 +836,48 @@ func (m *Manager) report(tr *tracker, action string, p Package, err error) {
 		tr.already++
 		plainStatus = "already installed"
 		status = m.paint(colorYellow, "already installed")
+	case errors.Is(err, errNotInstalled):
+		tr.skipped++
+		plainStatus = "not installed"
+		status = m.paint(colorYellow, "skipped: not installed")
 	case err != nil:
 		tr.failed++
 		plainStatus = "failed"
 		status = m.paint(colorRed, action+" failed")
+	case action == "upgrade" && fromVer != "" && fromVer == toVer:
+		// The upgrade ran but the installed version did not change.
+		tr.already++
+		plainStatus = StatusAlreadyLatest
+		what := "latest"
+		if v := p.VersionOrLatest(); v != "latest" {
+			what = "pinned"
+		}
+		status = m.paint(colorYellow, fmt.Sprintf("already at the %s version (%s)", what, toVer))
 	default:
 		tr.succeeded++
 		plainStatus = pastTense(action)
-		status = m.paint(colorGreen, plainStatus)
+		text := plainStatus
+		if action == "upgrade" && fromVer != "" && toVer != "" {
+			text = fmt.Sprintf("upgraded %s → %s", fromVer, toVer)
+		}
+		status = m.paint(colorGreen, text)
 	}
 	tr.done++
 	c := tr.byProv[p.Provider]
 	c.done++
 	if m.OnProgress != nil {
 		m.OnProgress(ProgressEvent{
-			Action:    action,
-			Phase:     "done",
-			Package:   p,
-			Status:    plainStatus,
-			Err:       err,
-			ProvDone:  c.done,
-			ProvTotal: c.total,
-			TotalDone: tr.done,
-			Total:     tr.total,
+			Action:      action,
+			Phase:       "done",
+			Package:     p,
+			Status:      plainStatus,
+			FromVersion: fromVer,
+			ToVersion:   toVer,
+			Err:         err,
+			ProvDone:    c.done,
+			ProvTotal:   c.total,
+			TotalDone:   tr.done,
+			Total:       tr.total,
 		})
 	}
 	if m.Progress == nil {
@@ -874,11 +948,11 @@ func providerColor(provider string) string {
 	case "github":
 		return "95" // bright magenta
 	case "git":
-		return "91" // bright red
+		return "38;5;43" // teal (256-color); red is reserved for errors
 	case "helm":
 		return "36" // cyan
 	case "macports":
-		return "31" // red
+		return "38;5;141" // lavender (256-color); red is reserved for errors
 	case "uvx":
 		return "35" // magenta
 	case "pip":

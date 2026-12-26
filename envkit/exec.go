@@ -5,8 +5,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // Runner abstracts external command execution so [Manager] and providers can be
@@ -67,6 +69,10 @@ func (r ExecRunner) RunInDir(
 ) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
+	// On cancellation, interrupt the command like Ctrl+C would so tools such
+	// as brew can clean up, then force-kill if it has not exited in time.
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = dir
 	cmd.Stdin = r.Stdin
 	cmd.Stdout = &stdout

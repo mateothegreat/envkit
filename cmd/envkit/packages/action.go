@@ -2,6 +2,7 @@ package packages
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -115,10 +116,15 @@ func runPackagesAction(cmd *cobra.Command, opts *Options, pkgs []envkit.Package,
 		}
 	}
 	var err error
+	interrupted := false
 	if !ao.stream && !opts.DryRun && len(pkgs) > 1 && m.Color {
-		err = runBatchWithProgressUI(cmd, m, actionName, pkgs, action)
+		interrupted, err = runBatchWithProgressUI(cmd, m, actionName, pkgs, action)
 	} else {
 		err = action(m, cmd.Context(), pkgs)
+	}
+	if interrupted || cmd.Context().Err() != nil {
+		fmt.Fprintf(cmd.OutOrStdout(), "\n%s interrupted; remaining packages were not processed\n", actionName)
+		return errors.New("interrupted")
 	}
 	if err != nil {
 		printErrors(cmd.OutOrStdout(), err, m.Color)
