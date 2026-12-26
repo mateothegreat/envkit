@@ -18,6 +18,7 @@ envkit packages uninstall [package...] [flags]
 | `--provider` | —     | `[]string` | `nil`   | Filter packages by provider(s) (e.g. `--provider brew,uvx`) |
 | `--tags`     | —     | `[]string` | `nil`   | Filter packages by tag(s) (e.g. `--tags k8s,cli`)           |
 | `--remove`   | —     | `bool`     | `false` | Also remove uninstalled package(s) from `packages.yaml`     |
+| `--verbose`  | `-v`  | `bool`     | `false` | Print timestamped progress lines for each package           |
 
 [Global flags](../../globals.md) (`--config`, `--dry-run`, `--workers`) also apply.
 
