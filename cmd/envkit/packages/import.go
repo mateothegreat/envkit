@@ -2,12 +2,17 @@ package packages
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -16,7 +21,12 @@ import (
 )
 
 // importProviders lists the providers `packages import` can scan, in scan order.
-var importProviders = []string{"brew", "uvx", "asdf"}
+var importProviders = []string{"brew", "uvx", "asdf", "npm", "pnpm", "helm", "macports", "go"}
+
+// helmGitHubSearcher resolves a Helm plugin name (for example "diff") to a
+// GitHub repository URL when local plugin metadata does not contain one.
+// Replaced in unit tests to avoid network calls.
+var helmGitHubSearcher = searchHelmPluginOnGitHub
 
 // newImportCmd builds the `packages import [--provider brew|uvx|asdf]`
 // subcommand, which discovers tools installed locally that are not yet
@@ -90,13 +100,18 @@ func newImportCmd(opts *Options) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&provider, "provider", "", "provider to scan: brew, uvx, asdf (default: all of them)")
+	cmd.Flags().StringVar(&provider, "provider", "", "provider to scan: "+strings.Join(importProviders, ", ")+" (default: all of them)")
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "import all discovered packages without interactive prompt")
 	_ = cmd.RegisterFlagCompletionFunc("provider", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		return []string{
 			"brew\tHomebrew formulae (brew leaves) and casks",
 			"uvx\tuv tool list entries",
 			"asdf\tasdf plugin list entries",
+			"npm\tGlobal npm packages (npm list -g)",
+			"pnpm\tGlobal pnpm packages (pnpm list -g)",
+			"helm\tInstalled Helm plugins (helm plugin list)",
+			"macports\tRequested MacPorts ports (port echo requested)",
+			"go\tGo tools installed in GOBIN / GOPATH/bin",
 		}, cobra.ShellCompDirectiveNoFileComp
 	})
 	return cmd
@@ -239,14 +254,397 @@ func discoverImportCandidates(ctx context.Context, runner envkit.Runner, provide
 			addCand(pkg)
 		}
 
+	case "npm":
+		out, err := runner.Run(ctx, "npm", "list", "-g", "--depth=0", "--json")
+		if err != nil && strings.TrimSpace(out) == "" {
+			return nil, fmt.Errorf("npm list -g: %w", err)
+		}
+		var payload struct {
+			Dependencies map[string]struct {
+				Version  string `json:"version"`
+				Resolved string `json:"resolved"`
+			} `json:"dependencies"`
+		}
+		if strings.TrimSpace(out) != "" {
+			if jerr := json.Unmarshal([]byte(out), &payload); jerr != nil {
+				if err != nil {
+					return nil, fmt.Errorf("npm list -g: %w", err)
+				}
+				return nil, fmt.Errorf("parse npm list -g output: %w", jerr)
+			}
+		}
+		npmRoot := ""
+		if rootOut, rerr := runner.Run(ctx, "npm", "root", "-g"); rerr == nil {
+			npmRoot = strings.TrimSpace(rootOut)
+		}
+		for name, dep := range payload.Dependencies {
+			if name == "npm" || name == "corepack" {
+				continue
+			}
+			if isLocalNodeDep(dep.Resolved) || isLocalNodeDep(dep.Version) {
+				continue
+			}
+			execName := nodePackageBin(filepath.Join(npmRoot, filepath.FromSlash(name)), name)
+			addCand(envkit.Package{
+				Name:       name,
+				Executable: execName,
+				Provider:   "npm",
+				Package:    name,
+				Version:    "latest",
+			})
+		}
+
+	case "pnpm":
+		out, err := runner.Run(ctx, "pnpm", "list", "-g", "--depth=0", "--json")
+		if err != nil && strings.TrimSpace(out) == "" {
+			return nil, fmt.Errorf("pnpm list -g: %w", err)
+		}
+		var entries []struct {
+			Dependencies map[string]struct {
+				Version string `json:"version"`
+				Path    string `json:"path"`
+			} `json:"dependencies"`
+		}
+		if strings.TrimSpace(out) != "" {
+			if jerr := json.Unmarshal([]byte(out), &entries); jerr != nil {
+				if err != nil {
+					return nil, fmt.Errorf("pnpm list -g: %w", err)
+				}
+				return nil, fmt.Errorf("parse pnpm list -g output: %w", jerr)
+			}
+		}
+		for _, entry := range entries {
+			for name, dep := range entry.Dependencies {
+				if name == "pnpm" || name == "corepack" {
+					continue
+				}
+				if isLocalNodeDep(dep.Version) {
+					continue
+				}
+				execName := nodePackageBin(dep.Path, name)
+				addCand(envkit.Package{
+					Name:       name,
+					Executable: execName,
+					Provider:   "pnpm",
+					Package:    name,
+					Version:    "latest",
+				})
+			}
+		}
+
+	case "helm":
+		out, err := runner.Run(ctx, "helm", "plugin", "list")
+		if err != nil {
+			return nil, fmt.Errorf("helm plugin list: %w", err)
+		}
+		pluginsDir := helmPluginsDir(ctx, runner)
+		for _, line := range strings.Split(out, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 0 || strings.EqualFold(fields[0], "NAME") {
+				continue
+			}
+			name := fields[0]
+			if have[strings.ToLower(name)] || have["helm-"+strings.ToLower(name)] {
+				continue
+			}
+			repoURL := resolveHelmPluginURL(ctx, pluginsDir, name)
+			addCand(envkit.Package{
+				Name:       name,
+				Executable: "helm-" + name,
+				Provider:   "helm",
+				URL:        repoURL,
+				Version:    "latest",
+			})
+		}
+
+	case "macports":
+		out, err := runner.Run(ctx, "port", "echo", "requested")
+		if err != nil {
+			return nil, fmt.Errorf("port echo requested: %w", err)
+		}
+		for _, line := range strings.Split(out, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			name := fields[0]
+			var variants []string
+			for _, tok := range fields[1:] {
+				if strings.HasPrefix(tok, "+") || strings.HasPrefix(tok, "-") {
+					variants = append(variants, tok)
+				}
+			}
+			pkg := envkit.Package{
+				Name:       name,
+				Executable: name,
+				Provider:   "macports",
+				Version:    "latest",
+			}
+			if len(variants) > 0 {
+				pkg.Package = name + " " + strings.Join(variants, " ")
+			}
+			addCand(pkg)
+		}
+
+	case "go":
+		binDir, err := resolveGoBinDir(ctx, runner)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := os.ReadDir(binDir)
+		if err != nil {
+			return nil, fmt.Errorf("read go bin dir %s: %w", binDir, err)
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() || strings.HasPrefix(name, ".") {
+				continue
+			}
+			if have[strings.ToLower(name)] {
+				continue
+			}
+			binPath := filepath.Join(binDir, name)
+			out, err := runner.Run(ctx, "go", "version", "-m", binPath)
+			if err != nil {
+				continue
+			}
+			importPath, ok := parseGoInstallModule(out)
+			if !ok {
+				continue
+			}
+			addCand(envkit.Package{
+				Name:       name,
+				Executable: name,
+				Provider:   "go",
+				URL:        importPath,
+				Version:    "latest",
+			})
+		}
+
 	default:
-		return nil, fmt.Errorf("import not supported for provider %q (supported: brew, uvx, asdf)", provider)
+		return nil, fmt.Errorf("import not supported for provider %q (supported: %s)", provider, strings.Join(importProviders, ", "))
 	}
 
 	slices.SortFunc(found, func(a, b envkit.Package) int {
 		return strings.Compare(strings.ToLower(a.Label()), strings.ToLower(b.Label()))
 	})
 	return found, nil
+}
+
+func isLocalNodeDep(v string) bool {
+	return strings.HasPrefix(v, "file:") || strings.HasPrefix(v, "link:")
+}
+
+// nodePackageBin reads package.json inside pkgDir (when available) to discover
+// the installed CLI executable name, falling back to path.Base(pkgName).
+func nodePackageBin(pkgDir, pkgName string) string {
+	fallback := path.Base(pkgName)
+	if pkgDir == "" {
+		return fallback
+	}
+	data, err := os.ReadFile(filepath.Join(pkgDir, "package.json"))
+	if err != nil {
+		return fallback
+	}
+	var manifest struct {
+		Bin any `json:"bin"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return fallback
+	}
+	switch v := manifest.Bin.(type) {
+	case string:
+		if strings.TrimSpace(v) != "" {
+			return fallback
+		}
+	case map[string]any:
+		if len(v) == 0 {
+			return fallback
+		}
+		if _, ok := v[fallback]; ok {
+			return fallback
+		}
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		return keys[0]
+	}
+	return fallback
+}
+
+// helmPluginsDir returns HELM_PLUGINS from `helm env`, or "" on error.
+func helmPluginsDir(ctx context.Context, runner envkit.Runner) string {
+	out, err := runner.Run(ctx, "helm", "env")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if val, ok := strings.CutPrefix(line, "HELM_PLUGINS="); ok {
+			return strings.Trim(val, `"'`)
+		}
+	}
+	return ""
+}
+
+// resolveHelmPluginURL looks up a Helm plugin's GitHub repository URL, first
+// inspecting local plugin git remotes under pluginsDir and falling back to a
+// GitHub repository search.
+func resolveHelmPluginURL(ctx context.Context, pluginsDir, pluginName string) string {
+	if pluginsDir != "" {
+		if u := helmPluginURLFromDir(pluginsDir, pluginName); u != "" {
+			return u
+		}
+	}
+	if helmGitHubSearcher != nil {
+		if u, err := helmGitHubSearcher(ctx, pluginName); err == nil && u != "" {
+			return u
+		}
+	}
+	return ""
+}
+
+func helmPluginURLFromDir(pluginsDir, pluginName string) string {
+	entries, err := os.ReadDir(pluginsDir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		dir := filepath.Join(pluginsDir, e.Name())
+		// Match either plugin.yaml `name: <pluginName>` or directory name.
+		matched := e.Name() == pluginName || e.Name() == "helm-"+pluginName
+		if !matched {
+			if raw, rerr := os.ReadFile(filepath.Join(dir, "plugin.yaml")); rerr == nil {
+				for _, line := range strings.Split(string(raw), "\n") {
+					if val, ok := strings.CutPrefix(strings.TrimSpace(line), "name:"); ok {
+						if strings.Trim(strings.TrimSpace(val), `"'`) == pluginName {
+							matched = true
+							break
+						}
+					}
+				}
+			}
+		}
+		if !matched {
+			continue
+		}
+		if u := gitOriginURL(filepath.Join(dir, ".git", "config")); u != "" {
+			if repo := gitHubRepoFromURL(u); repo != "" {
+				return "https://github.com/" + repo
+			}
+			if isHTTPURL(u) {
+				return strings.TrimSuffix(u, ".git")
+			}
+		}
+	}
+	return ""
+}
+
+func gitOriginURL(gitConfigPath string) string {
+	data, err := os.ReadFile(gitConfigPath)
+	if err != nil {
+		return ""
+	}
+	inOrigin := false
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") {
+			inOrigin = trimmed == `[remote "origin"]`
+			continue
+		}
+		if inOrigin {
+			if val, ok := strings.CutPrefix(trimmed, "url"); ok {
+				val = strings.TrimSpace(val)
+				if after, hasEq := strings.CutPrefix(val, "="); hasEq {
+					return strings.TrimSpace(after)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// searchHelmPluginOnGitHub queries GitHub's repository search API to find the
+// canonical GitHub repository for a Helm plugin (such as "diff" ->
+// https://github.com/databus23/helm-diff).
+func searchHelmPluginOnGitHub(ctx context.Context, pluginName string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	q := url.QueryEscape("helm-" + pluginName + " in:name")
+	apiURL := "https://api.github.com/search/repositories?q=" + q + "&sort=stars&order=desc&per_page=5"
+	var payload struct {
+		Items []struct {
+			Name    string `json:"name"`
+			HTMLURL string `json:"html_url"`
+		} `json:"items"`
+	}
+	if err := getJSON(ctx, apiURL, &payload); err != nil {
+		return "", err
+	}
+	if len(payload.Items) == 0 {
+		return "", fmt.Errorf("no GitHub repository found for helm-%s", pluginName)
+	}
+	want := strings.ToLower("helm-" + pluginName)
+	for _, it := range payload.Items {
+		if strings.ToLower(it.Name) == want {
+			return it.HTMLURL, nil
+		}
+	}
+	return payload.Items[0].HTMLURL, nil
+}
+
+func resolveGoBinDir(ctx context.Context, runner envkit.Runner) (string, error) {
+	out, err := runner.Run(ctx, "go", "env", "GOBIN")
+	if err != nil {
+		return "", fmt.Errorf("go env GOBIN: %w", err)
+	}
+	if dir := strings.TrimSpace(out); dir != "" {
+		return dir, nil
+	}
+	out, err = runner.Run(ctx, "go", "env", "GOPATH")
+	if err != nil {
+		return "", fmt.Errorf("go env GOPATH: %w", err)
+	}
+	gopath := filepath.SplitList(strings.TrimSpace(out))
+	if len(gopath) == 0 || gopath[0] == "" {
+		return "", fmt.Errorf("could not determine GOPATH")
+	}
+	return filepath.Join(gopath[0], "bin"), nil
+}
+
+// parseGoInstallModule extracts the installable Go import path from `go version
+// -m` output. Only binaries built from a remote module with a recorded module
+// checksum (`h1:...`) are returned, filtering out locally built `(devel)` and
+// `+dirty` binaries.
+func parseGoInstallModule(out string) (string, bool) {
+	var importPath, modSum string
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		switch fields[0] {
+		case "path":
+			importPath = fields[1]
+		case "mod":
+			if len(fields) >= 4 {
+				modSum = fields[3]
+			}
+		}
+	}
+	if importPath == "" || importPath == "command-line-arguments" {
+		return "", false
+	}
+	firstSeg, _, _ := strings.Cut(importPath, "/")
+	if !strings.Contains(firstSeg, ".") {
+		return "", false
+	}
+	if !strings.HasPrefix(modSum, "h1:") {
+		return "", false
+	}
+	return importPath, true
 }
 
 // enrichImportedPackages fills the empty Description and Docs of each package

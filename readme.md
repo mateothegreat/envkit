@@ -11,7 +11,7 @@ Declare, install, upgrade, and inspect your developer tools across twelve packag
 - Interactive TUI dashboard (`envkit packages browse`) with fuzzy search, live status, and single-key install, upgrade, edit, uninstall, and docs actions 🖥️.
 - Bulk `install` and `upgrade` with parallel execution and live Bubbletea progress bars on TTYs ⚡.
 - Before-and-after version reporting on `upgrade`, skipping tools already at the latest version.
-- Import locally installed `brew`, `uvx`, and `asdf` tools straight into `packages.yaml` with `envkit packages import` 📥.
+- Import locally installed `brew`, `uvx`, `asdf`, `npm`, `pnpm`, `helm`, `macports`, and `go` tools straight into `packages.yaml` with `envkit packages import` 📥.
 - Interactive `add` wizard that looks up descriptions, docs links, and Homebrew Formula/Cask types for you ✨.
 - Cross-provider `dependencies` and post-install shell `commands` (with `--sudo` when a setup script needs root).
 - Safe `--dry-run` (`-n`) mode so you can preview every command before changing anything 🧪.
@@ -46,7 +46,7 @@ envkit packages list
 `envkit` locates your `packages.yaml`, checks `PATH` and each provider, and prints a colorized status table of everything you have declared.
 
 > [!NOTE]
-> `envkit` looks for your manifest via `--file`, `--config`, `ENVKIT_PATH`, upward `.envkit/packages.yaml` discovery from your current directory, `~/.envkit/packages.yaml`, `~/.config/envkit/packages.yaml`, or `./packages.yaml`.
+> `envkit` looks for your manifest via `--config`, `ENVKIT_PATH`, upward `.envkit/packages.yaml` discovery from your current directory, `~/.envkit/packages.yaml`, `~/.config/envkit/packages.yaml`, or `./packages.yaml`.
 
 ## 60-Second Quickstart
 
@@ -134,6 +134,7 @@ envkit packages add diff-so-fancy \
 
 - [Documentation Index](docs/readme.md)
 - [CLI Reference](docs/cli-reference.md)
+- [Global CLI Flags](docs/globals.md)
 - [Configuration (](docs/configuration.md)`packages.yaml`[)](docs/configuration.md)
 - [Providers](docs/providers.md)
 - [Dependencies & Post-Install Commands](docs/dependencies-and-commands.md)

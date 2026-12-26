@@ -69,7 +69,7 @@ func TestConfigPathCommand(t *testing.T) {
 	got := out.String()
 	for _, want := range []string{
 		"path: " + file + " (found)",
-		"--file flag        (not set)",
+		"--config flag      (not set)",
 		"ENVKIT_PATH",
 		file + "  found  <- used",
 	} {
@@ -78,11 +78,11 @@ func TestConfigPathCommand(t *testing.T) {
 		}
 	}
 
-	// --quiet prints only the path; a missing --file is still reported.
+	// --quiet prints only the path; a missing --config file is still reported.
 	out.Reset()
 	cmd = newRootCmd()
 	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"config", "path", "-q", "-f", dir + "/nope.yaml"})
+	cmd.SetArgs([]string{"config", "path", "-q", "-c", dir + "/nope.yaml"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}

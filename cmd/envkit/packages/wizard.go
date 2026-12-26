@@ -205,7 +205,7 @@ func newWizardModel(mode wizardMode, cfg *envkit.Config, initial wizardResult) w
 		}
 	}
 
-	if mode == wizardModeInstall {
+	if mode == wizardModeInstall || mode == wizardModeAdd {
 		initial.Install = true
 	}
 	if initial.Package.Tap != "" {
@@ -1691,7 +1691,7 @@ func (m wizardModel) summaryText() string {
 }
 
 // hasLocalFlags reports whether any flag defined directly on cmd (excluding
-// inherited persistent flags such as --file, --dry-run, and --workers) was
+// inherited persistent flags such as --config, --dry-run, and --workers) was
 // explicitly passed on the command line.
 func hasLocalFlags(cmd *cobra.Command) bool {
 	changed := false

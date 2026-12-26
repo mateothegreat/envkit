@@ -14,8 +14,9 @@ type Options struct {
 	// Config is the base config directory (or direct packages file path) from
 	// `--config` / `-c`. Overrides ENVKIT_PATH and default directory search.
 	Config string
-	// File is the path to the packages YAML file (--file / -f). When empty,
-	// [Options.Resolve] resolves it via Config, ENVKIT_PATH, or default search.
+	// File is the resolved path to the packages YAML file. Populated by
+	// [Options.Resolve] from Config, ENVKIT_PATH, or default search (tests may
+	// also set it directly).
 	File string
 	// DryRun prints mutating commands without executing them (--dry-run / -n).
 	DryRun bool
@@ -28,11 +29,13 @@ type Options struct {
 	installPath string
 }
 
-// Resolve populates opts.File when it was not explicitly set via `--file` /
-// `-f`, applying `--config`, `ENVKIT_PATH`, recursive upward `.envkit/`
-// discovery, `~/.envkit/`, `~/.config/envkit/`, and `./packages.yaml`.
+// Resolve populates opts.File from `--config`, `ENVKIT_PATH`, recursive upward
+// `.envkit/` discovery, `~/.envkit/`, `~/.config/envkit/`, and
+// `./packages.yaml` when not already set directly.
 func (o *Options) Resolve() {
-	o.File = envkit.ResolvePackagesFile(envkit.DefaultPathOptions(o.File, o.Config))
+	if o.Config != "" || o.File == "" {
+		o.File = envkit.ResolvePackagesFile(envkit.DefaultPathOptions(o.Config))
+	}
 }
 
 // loadPackages reads opts.File, validates every entry against all built-in

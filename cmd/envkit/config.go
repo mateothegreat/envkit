@@ -31,15 +31,8 @@ func newConfigPathCmd() *cobra.Command {
 		Short: "Print the detected packages file and the locations searched for it",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// The root command resolves the packages file into the --file
-			// variable before this runs, so only trust its value when the
-			// user passed the flag.
-			file := ""
-			if cmd.Flags().Changed("file") {
-				file, _ = cmd.Flags().GetString("file")
-			}
 			config, _ := cmd.Flags().GetString("config")
-			resolved, candidates := envkit.PackagesFileCandidates(envkit.DefaultPathOptions(file, config))
+			resolved, candidates := envkit.PackagesFileCandidates(envkit.DefaultPathOptions(config))
 			if quiet {
 				fmt.Fprintln(cmd.OutOrStdout(), resolved)
 				return nil
@@ -93,8 +86,6 @@ func writeConfigPath(w io.Writer, resolved string, candidates []envkit.PathCandi
 // candidateLabel returns the display name for a [envkit.PathCandidate] source.
 func candidateLabel(source string) string {
 	switch source {
-	case "--file":
-		return "--file flag"
 	case "--config":
 		return "--config flag"
 	case "search":

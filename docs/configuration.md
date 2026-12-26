@@ -6,10 +6,9 @@
 
 `envkit` resolves `packages.yaml` in this precedence order:
 
-1. `--file` / `-f` (explicit file path)
-2. `--config` / `-c` (base config directory containing `packages.yaml`, or a direct YAML file path)
-3. `ENVKIT_PATH` environment variable (base config directory containing `packages.yaml`)
-4. Default search: recursively walks up directories from `cwd` looking for `.envkit/packages.yaml` (`./.envkit/`, `../.envkit/`, ...), then `~/.envkit/packages.yaml`, then `~/.config/envkit/packages.yaml` (and `$XDG_CONFIG_HOME/envkit/packages.yaml`), falling back to `./packages.yaml`.
+1. `--config` / `-c` (base config directory containing `packages.yaml`, or a direct YAML file path)
+2. `ENVKIT_PATH` environment variable (base config directory containing `packages.yaml`, or a direct YAML file path)
+3. Default search: recursively walks up directories from `cwd` looking for `.envkit/packages.yaml` (`./.envkit/`, `../.envkit/`, ...), then `~/.envkit/packages.yaml`, then `~/.config/envkit/packages.yaml` (and `$XDG_CONFIG_HOME/envkit/packages.yaml`), falling back to `./packages.yaml`.
 
 ## Quick Example
 
