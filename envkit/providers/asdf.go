@@ -9,28 +9,64 @@ import (
 	"github.com/mateothegreat/envkit/envkit"
 )
 
-// AsdfProvider manages tools through the asdf version manager.
+// AsdfProvider manages versioned CLI runtimes and tools through the `asdf`
+// version manager.
 //
-// Unlike Homebrew or npm, asdf installs each plugin into an isolated directory
-// under ~/.asdf/installs/<plugin>, so AsdfProvider does not implement
-// [envkit.SerialProvider] and can install multiple tools concurrently. Writes
-// to the shared ~/.tool-versions file (`asdf set -u`) are serialized via
-// asdfSetMu.
+// Purpose: installs, upgrades, uninstalls, and inspects tools managed as asdf
+// plugins, including optional custom plugin repository URLs and user-wide
+// default activation via `asdf set -u`.
+//
+// Value: lets multiple asdf tools install concurrently across
+// [envkit.Manager.Workers] while serializing writes to the shared
+// ~/.tool-versions file through [asdfSetMu].
+//
+// Impact: implements [envkit.Provider] and [envkit.VersionProvider]; does not
+// implement [envkit.SerialProvider] or [envkit.URLChecker] (any non-empty
+// p.URL is passed directly to `asdf plugin add`).
+//
+// The zero value is ready to use and safe for concurrent calls.
+//
+// Examples:
+//
+//	var p envkit.Provider = providers.AsdfProvider{}
+//	err := p.Install(ctx, mgr, envkit.Package{
+//		Name:     "jq",
+//		Provider: "asdf",
+//		URL:      "https://github.com/asdf-community/asdf-jq.git",
+//	})
 type AsdfProvider struct{}
 
-// asdfSetMu serializes `asdf set -u` invocations across concurrent goroutines
-// so parallel asdf installs do not race while rewriting ~/.tool-versions.
+// asdfSetMu serializes `asdf set -u` invocations process-wide so concurrent
+// asdf installs do not race while rewriting ~/.tool-versions.
 var asdfSetMu sync.Mutex
 
-// Install ensures the asdf plugin for p is registered, resolves p's target
-// version (expanding "latest" via `asdf latest`), installs that version, and
-// sets it as the user-wide default with `asdf set -u`.
+// Install ensures the asdf plugin for p is added, resolves p's version
+// (querying `asdf latest` when version is empty or "latest"), installs that
+// version via `asdf install`, and sets it as the user-wide default with
+// `asdf set -u`.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for Exec/Query calls and dry-run handling.
-//   - p: package entry; p.Label() names the plugin and optional p.URL specifies
-//     the git repository when adding a plugin not in asdf's shortname index.
+// Impact: adds the plugin under asdf if missing, installs the resolved version
+// into ~/.asdf/installs/<plugin>, and rewrites ~/.tool-versions under
+// [asdfSetMu]. In dry-run mode, mutating commands are only logged and a failed
+// `asdf latest` falls back to the placeholder "<latest>".
+//
+// Arguments:
+//   - ctx: context controlling cancellation of all `asdf` subprocesses.
+//   - m: non-nil manager used for Exec, Query, and DryRun handling.
+//   - p: package entry; p.Label() names the plugin, p.URL optionally specifies
+//     the git repository for `asdf plugin add`, and p.Version pins a version
+//     (empty or "latest" queries `asdf latest`).
+//
+// Returns the first error from plugin listing/addition, version resolution,
+// installation, or `asdf set -u`. Safe for concurrent calls across different
+// plugins; `asdf set -u` is serialized via [asdfSetMu].
+//
+// Examples:
+//
+//	err := (providers.AsdfProvider{}).Install(ctx, mgr, envkit.Package{
+//		Name:    "golang",
+//		Version: "1.27.5",
+//	})
 func (AsdfProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	if err := asdfEnsurePlugin(ctx, m, p); err != nil {
 		return err
@@ -48,14 +84,24 @@ func (AsdfProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Pac
 	return err
 }
 
-// Upgrade updates the asdf plugin repository for p and then runs
-// [AsdfProvider.Install] to install and activate the configured (or latest)
-// version.
+// Upgrade updates p's asdf plugin repository via `asdf plugin update` and then
+// delegates to [AsdfProvider.Install] to install and activate the configured
+// (or latest) version.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for Exec/Query calls.
-//   - p: package entry to upgrade.
+// Impact: mutates the local plugin git repository before installing and
+// rewriting ~/.tool-versions.
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `asdf` subprocesses.
+//   - m: non-nil manager used for Exec and Query calls.
+//   - p: package entry to upgrade; p.Label() identifies the plugin.
+//
+// Returns any error from `asdf plugin update` or the subsequent
+// [AsdfProvider.Install] call.
+//
+// Examples:
+//
+//	err := (providers.AsdfProvider{}).Upgrade(ctx, mgr, envkit.Package{Name: "jq"})
 func (AsdfProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	if _, err := m.Exec(ctx, "asdf", "plugin", "update", p.Label()); err != nil {
 		return err
@@ -66,10 +112,24 @@ func (AsdfProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Pac
 // Uninstall resolves p's configured (or latest) version and removes it with
 // `asdf uninstall <plugin> <version>`.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for Exec/Query calls.
-//   - p: package entry to uninstall.
+// Impact: removes only the resolved version directory; it does not remove the
+// asdf plugin or clear ~/.tool-versions. When p.Version is empty or "latest",
+// the version is resolved live via `asdf latest`, which may fail if a newer
+// upstream release exists than the version originally installed.
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `asdf` subprocesses.
+//   - m: non-nil manager used for Query and Exec calls.
+//   - p: package entry to uninstall; p.Label() identifies the plugin.
+//
+// Returns any error from version resolution or `asdf uninstall`.
+//
+// Examples:
+//
+//	err := (providers.AsdfProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//		Name:    "golang",
+//		Version: "1.27.5",
+//	})
 func (AsdfProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	v, err := asdfVersion(ctx, m, p)
 	if err != nil {
@@ -80,16 +140,24 @@ func (AsdfProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.P
 }
 
 // Status reports whether at least one version of p is installed in asdf by
-// parsing `asdf list <plugin>`.
+// running `asdf list <plugin>` and looking for a non-empty version line.
 //
-// When the plugin is not yet added or has no installed versions, asdf exits
-// non-zero or prints a line starting with "No "; both cases return (false, nil)
-// rather than an error so missing tools display cleanly as "not installed".
+// Value: treats non-zero exit codes (plugin absent or no versions installed)
+// and lines starting with "No " as (false, nil) so missing tools report
+// cleanly as uninstalled rather than failing batch status checks.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used to execute the read-only Query.
-//   - p: package entry to inspect.
+// Arguments:
+//   - ctx: context controlling cancellation of the read-only query.
+//   - m: non-nil manager used for [envkit.Manager.Query].
+//   - p: package entry to inspect; p.Label() names the plugin.
+//
+// Returns (true, nil) if any installed version line (with optional leading
+// "*" trimmed) is present, and (false, nil) otherwise; never returns a non-nil
+// error. Runs an unmemoized `asdf list` subprocess per call.
+//
+// Examples:
+//
+//	installed, err := (providers.AsdfProvider{}).Status(ctx, mgr, envkit.Package{Name: "jq"})
 func (AsdfProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
 	out, err := m.Query(ctx, "asdf", "list", p.Label())
 	if err != nil {
@@ -104,13 +172,8 @@ func (AsdfProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Pack
 	return false, nil
 }
 
-// asdfEnsurePlugin checks `asdf plugin list` and runs `asdf plugin add` (with
-// p.URL when set) if p's plugin is not already installed.
-//
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for Query and Exec.
-//   - p: package whose plugin is ensured.
+// asdfEnsurePlugin queries `asdf plugin list` and runs `asdf plugin add` (with
+// p.URL appended when non-empty) if p.Label() is not already registered.
 func asdfEnsurePlugin(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	out, err := m.Query(ctx, "asdf", "plugin", "list")
 	if err != nil {
@@ -129,17 +192,9 @@ func asdfEnsurePlugin(ctx context.Context, m *envkit.Manager, p envkit.Package) 
 	return err
 }
 
-// asdfVersion returns p's pinned version, or queries `asdf latest <plugin>`
-// when p.VersionOrLatest() is "latest".
-//
-// In dry-run mode, if `asdf latest` fails (for example because the plugin has
-// not actually been added yet), it returns the placeholder "<latest>" so
-// dry-run output can still show the commands that would execute.
-//
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for Query and checking DryRun.
-//   - p: package whose version is resolved.
+// asdfVersion returns p's pinned version or resolves "latest" via `asdf latest`.
+// In dry-run mode, a failed or empty query returns "<latest>" so planned
+// commands still render even when the plugin has not been added yet.
 func asdfVersion(ctx context.Context, m *envkit.Manager, p envkit.Package) (string, error) {
 	if v := p.VersionOrLatest(); v != "latest" {
 		return v, nil

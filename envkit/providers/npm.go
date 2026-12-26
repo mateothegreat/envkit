@@ -9,20 +9,44 @@ import (
 
 // NpmProvider manages global Node.js CLI packages through `npm`.
 //
-// It implements [envkit.SerialProvider] because concurrent `npm install -g`
-// calls contend on npm's shared global cache and node_modules directory, and
-// [envkit.URLChecker] to reject `url` fields (packages come from the registry).
+// Purpose: installs, upgrades, uninstalls, validates, and reports versions for
+// npm registry packages installed with `-g`.
+//
+// Value: serializes global npm mutations via [envkit.SerialProvider] to avoid
+// contention on npm's shared global cache and node_modules tree, and keeps
+// status checks fast via [onPath] instead of slow `npm list -g` scans.
+//
+// Impact: implements [envkit.Provider], [envkit.SerialProvider],
+// [envkit.URLChecker], and [envkit.VersionProvider].
+//
+// The zero value is ready to use and safe for concurrent calls.
+//
+// Examples:
+//
+//	np := providers.NpmProvider{}
+//	err := np.Install(ctx, mgr, envkit.Package{
+//		Name:     "opencode",
+//		Package:  "@opencode/cli",
+//		Provider: "npm",
+//		Version:  "latest",
+//	})
 type NpmProvider struct{}
 
-// Serial returns true so [envkit.Manager.Install] runs global npm installs one
-// package at a time.
+// Serial returns true so [envkit.Manager.Install] and [envkit.Manager.Upgrade]
+// run global npm operations one package at a time.
 func (NpmProvider) Serial() bool { return true }
 
 // CheckURL validates that p.URL is empty; npm resolves packages by registry
-// name (p.PkgName()) while documentation links belong in p.Docs.
+// name in p.PkgName() while documentation links belong in p.Docs.
 //
-// Parameters:
-//   - p: package entry being validated.
+// Arguments:
+//   - p: package entry being validated; only p.URL is inspected.
+//
+// Returns nil when p.URL is empty, or an error otherwise.
+//
+// Examples:
+//
+//	err := (providers.NpmProvider{}).CheckURL(envkit.Package{Name: "opencode"})
 func (NpmProvider) CheckURL(p envkit.Package) error {
 	if p.URL != "" {
 		return errors.New("npm does not support url")
@@ -32,10 +56,24 @@ func (NpmProvider) CheckURL(p envkit.Package) error {
 
 // Install installs p globally via `npm install -g <pkg>@<version>`.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for Exec calls.
-//   - p: package entry to install.
+// Impact: mutates npm's global node_modules tree and bin directory.
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `npm install`.
+//   - m: non-nil manager used for Exec calls.
+//   - p: package entry; p.PkgName() names the registry package (scoped names
+//     like "@scope/pkg" are supported) and p.VersionOrLatest() sets the tag or
+//     version.
+//
+// Returns any error from `npm install -g`.
+//
+// Examples:
+//
+//	err := (providers.NpmProvider{}).Install(ctx, mgr, envkit.Package{
+//		Name:    "opencode",
+//		Package: "@opencode/cli",
+//		Version: "0.4.2",
+//	})
 func (NpmProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	_, err := m.Exec(ctx, "npm", "install", "-g", p.PkgName()+"@"+p.VersionOrLatest())
 	return err
@@ -44,33 +82,57 @@ func (NpmProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Pack
 // Upgrade re-runs [NpmProvider.Install] to install the configured (or latest)
 // global version of p.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for Exec calls.
+// Arguments:
+//   - ctx: context controlling cancellation of `npm install`.
+//   - m: non-nil manager used for Exec calls.
 //   - p: package entry to upgrade.
+//
+// Returns any error produced by [NpmProvider.Install].
+//
+// Examples:
+//
+//	err := (providers.NpmProvider{}).Upgrade(ctx, mgr, pkg)
 func (n NpmProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	return n.Install(ctx, m, p)
 }
 
 // Uninstall removes p globally via `npm uninstall -g <pkg>`.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for Exec calls.
-//   - p: package entry to remove.
+// Arguments:
+//   - ctx: context controlling cancellation of `npm uninstall`.
+//   - m: non-nil manager used for Exec calls.
+//   - p: package entry to remove; p.PkgName() names the global package.
+//
+// Returns any error from `npm uninstall -g`.
+//
+// Examples:
+//
+//	err := (providers.NpmProvider{}).Uninstall(ctx, mgr, envkit.Package{Name: "opencode"})
 func (NpmProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	_, err := m.Exec(ctx, "npm", "uninstall", "-g", p.PkgName())
 	return err
 }
 
-// Status reports whether p's executable resolves on PATH via [onPath].
-// `npm list -g` scans the entire global dependency tree and takes several
-// seconds per call, so PATH lookup is used instead.
+// Status reports whether p.BinName() resolves on the host PATH via [onPath].
 //
-// Parameters:
+// Why it exists: `npm list -g` scans the entire global dependency tree and
+// takes several seconds per call, so PATH lookup is used for fast status
+// checks instead.
+//
+// Arguments:
 //   - ctx: unused.
-//   - m: unused.
-//   - p: package entry whose executable is checked.
+//   - m: unused (does not consult m.LookPath).
+//   - p: package entry whose executable name is checked.
+//
+// Returns (true, nil) if p.BinName() is found via [os/exec.LookPath], or
+// (false, nil) otherwise; never returns a non-nil error.
+//
+// Examples:
+//
+//	ok, err := (providers.NpmProvider{}).Status(ctx, mgr, envkit.Package{
+//		Name:       "opencode",
+//		Executable: "opencode",
+//	})
 func (NpmProvider) Status(_ context.Context, _ *envkit.Manager, p envkit.Package) (bool, error) {
 	return onPath(p), nil
 }

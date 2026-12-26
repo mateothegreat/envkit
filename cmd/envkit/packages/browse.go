@@ -1,3 +1,20 @@
+// File browse.go implements the `envkit packages browse` subcommand and its
+// full-screen interactive Bubble Tea TUI dashboard.
+//
+// Purpose: provides an interactive terminal workspace to search, inspect,
+// install, upgrade, add, edit, uninstall, and open docs for packages declared
+// in packages.yaml without memorizing CLI flags.
+//
+// Value: streams concurrent status and version refreshes with live progress,
+// lazily probes Tier 2 binary versions on cursor hover, pre-authenticates sudo
+// cleanly outside the TUI, supports two-stage Ctrl+C action cancellation, and
+// embeds the add wizard as an ANSI-aware modal overlay.
+//
+// Impact: registered on `envkit packages` by [NewCmd] (and launched directly by
+// bare `envkit packages` on an interactive TTY); executes provider install,
+// upgrade, and uninstall commands and mutates opts.File on add, edit, or
+// non-dry-run uninstall.
+
 package packages
 
 import (
@@ -22,10 +39,19 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newBrowseCmd builds the `packages browse` subcommand, launching an
-// interactive Bubbletea TUI dashboard for fuzzy-filtering packages, viewing
-// live status and details, and running single-key actions (install, upgrade,
-// edit, uninstall, open docs).
+// newBrowseCmd builds the `packages browse` subcommand (alias `b`), launching
+// [runBrowse] to open the interactive Bubble Tea package dashboard.
+//
+// Arguments:
+//   - opts: shared root CLI options providing File, DryRun, and Workers; must
+//     be non-nil.
+//
+// Returns a configured [*cobra.Command].
+//
+// Example:
+//
+//	cmd := newBrowseCmd(opts)
+//	err := cmd.Execute()
 func newBrowseCmd(opts *Options) *cobra.Command {
 	return &cobra.Command{
 		Use:     "browse",
@@ -37,6 +63,28 @@ func newBrowseCmd(opts *Options) *cobra.Command {
 	}
 }
 
+// runBrowse loads and validates opts.File and runs the alt-screen Bubble Tea
+// dashboard in a loop so interactive package edits (`e`) can run outside the
+// alt-screen via [editPackageInteractive] and then return to a freshly reloaded
+// dashboard.
+//
+// Why it exists: [editPackageInteractive] runs its own Bubble Tea program on
+// the primary screen; exiting alt-screen cleanly and looping back reloads any
+// saved YAML changes into a fresh [browseModel].
+//
+// Arguments:
+//   - cmd: Cobra command supplying stdin and stdout streams; must be non-nil.
+//   - opts: shared root CLI options; must be non-nil.
+//
+// Returns nil on normal quit (or when an edit is cancelled via
+// [ErrWizardCancelled]), or an error on manifest load/validation, TUI runtime,
+// or non-cancel edit failures.
+//
+// Example:
+//
+//	if err := runBrowse(cmd, opts); err != nil {
+//		return err
+//	}
 func runBrowse(cmd *cobra.Command, opts *Options) error {
 	for {
 		cfg, err := envkit.Load(opts.File)
@@ -98,11 +146,15 @@ type browseStatusLoadedMsg struct {
 	versions map[string]string
 }
 
+// browseVersionLoadedMsg carries the result of a lazy Tier 2 version probe
+// started by [browseModel.maybeProbeCurrentCmd].
 type browseVersionLoadedMsg struct {
 	label   string
 	version string
 }
 
+// browseSudoDoneMsg reports completion of the interactive `sudo -v`
+// [tea.ExecProcess] launched by [browseModel.triggerPkgAction].
 type browseSudoDoneMsg struct {
 	action string
 	pkg    envkit.Package
@@ -110,6 +162,8 @@ type browseSudoDoneMsg struct {
 	err    error
 }
 
+// browseActionDoneMsg reports completion of an asynchronous install, upgrade,
+// or uninstall executed by [browseModel.runPkgActionCmd].
 type browseActionDoneMsg struct {
 	action string
 	pkg    string
@@ -124,6 +178,9 @@ type browseActionDoneMsg struct {
 	err     error
 }
 
+// browseFilterMode selects which installation states appear in the browse list.
+// [browseModel.updateKey] cycles modes with `(m.filterMode + 1) % 3`, so adding
+// a mode requires updating that modulus.
 type browseFilterMode int
 
 const (
@@ -132,6 +189,8 @@ const (
 	browseFilterMissing
 )
 
+// browseHelpText is the single-line keybinding legend rendered at the bottom of
+// [browseModel.View].
 const browseHelpText = "↑/↓: move • /: filter • f: all/installed/missing • a: add • i: install • u: upgrade • e: edit • d: uninstall • o: open docs • r: refresh • q: quit"
 
 var (
@@ -140,6 +199,14 @@ var (
 	browseTagsStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 )
 
+// browseModel is the Bubble Tea state machine powering `envkit packages browse`.
+//
+// It owns the current manifest snapshot, filtered index slice, streaming status
+// refresh state (gated by statusGen so superseded refreshes are ignored),
+// per-package lazy version probe tracking (probed), active single-package
+// action cancellation (actionCancel / cancelling), delete confirmation state,
+// pending external edit handoff (pendingEdit), and an optional modal add wizard
+// overlay (wizard). Zero value is not usable; construct via [newBrowseModel].
 type browseModel struct {
 	cmd           *cobra.Command
 	opts          *Options
@@ -182,6 +249,9 @@ type browseModel struct {
 	wizard *wizardModel
 }
 
+// newBrowseModel constructs an initialized [browseModel] with a 100x28 default
+// viewport, loading=true, empty status/version/probed maps, and initial
+// filtered indices populated from cfg.Plugins.
 func newBrowseModel(cmd *cobra.Command, opts *Options, cfg *envkit.Config) browseModel {
 	fi := textinput.New()
 	fi.Placeholder = "type to filter by name, provider, tag, description..."
@@ -213,6 +283,8 @@ func (m browseModel) Init() tea.Cmd {
 	return tea.Batch(m.spin.Tick, func() tea.Msg { return browseStartLoadMsg{} })
 }
 
+// newManager constructs a fresh [envkit.Manager] without memoized provider
+// caches so each refresh or probe observes live host state.
 func (m browseModel) newManager() *envkit.Manager {
 	return &envkit.Manager{
 		Runner:      envkit.ExecRunner{},
@@ -222,9 +294,23 @@ func (m browseModel) newManager() *envkit.Manager {
 	}
 }
 
-// startStatusLoad begins a fresh, uncached status check of every package and
-// streams one message per package so the view can show live progress. Any
-// refresh already in flight is cancelled and its messages are ignored.
+// startStatusLoad begins a fresh, uncached status check of every package in
+// m.pkgs and streams one [browseStatusItemMsg] per package, followed by
+// [browseStatusPhaseMsg] and [browseStatusLoadedMsg], so the view displays live
+// progress.
+//
+// Any refresh already in flight is cancelled via m.statusCancel, and m.statusGen
+// is incremented so messages from a superseded refresh are ignored. The stream
+// channel is buffered to total+2 so background goroutines never block even if
+// the Bubble Tea program exits early. Worker concurrency defaults to 8 when
+// m.opts.Workers <= 0, and the overall refresh is bounded by a 2-minute timeout.
+//
+// Returns a batched [tea.Cmd] ticking the spinner and awaiting the first stream
+// message.
+//
+// Example:
+//
+//	cmd := m.startStatusLoad()
 func (m *browseModel) startStatusLoad() tea.Cmd {
 	if m.statusCancel != nil {
 		m.statusCancel()
@@ -303,6 +389,22 @@ func waitStatusCmd(ch <-chan tea.Msg) tea.Cmd {
 	}
 }
 
+// maybeProbeCurrentCmd starts an asynchronous Tier 2 version probe
+// ([envkit.Manager.ResolveVersion] with a 5-second timeout) for the currently
+// highlighted package when it is installed, has no resolved version yet, and
+// has not already been probed since the last refresh.
+//
+// Why it exists: batch [envkit.Manager.InstalledVersions] skips providers
+// without [envkit.VersionProvider] (such as standalone github/curl binaries);
+// probing lazily on cursor movement avoids spawning subprocesses for every row.
+//
+// Marks m.probed[label] = true immediately so repeated cursor visits do not
+// re-probe until the next full status refresh clears m.probed. Returns nil when
+// no probe is needed, or a [tea.Cmd] emitting [browseVersionLoadedMsg].
+//
+// Example:
+//
+//	return m, m.maybeProbeCurrentCmd()
 func (m *browseModel) maybeProbeCurrentCmd() tea.Cmd {
 	p, ok := m.currentPackage()
 	if !ok {
@@ -326,6 +428,22 @@ func (m *browseModel) maybeProbeCurrentCmd() tea.Cmd {
 	}
 }
 
+// triggerPkgAction initiates an install, upgrade, or uninstall for p, first
+// suspending the TUI via [tea.ExecProcess] to run `sudo -v` when opts.DryRun is
+// false, any target package (including install dependencies) needs sudo, and
+// [sudoNeedsPromptFn] reports that cached sudo credentials are unavailable.
+//
+// Arguments:
+//   - actionName: "install", "upgrade", or "uninstall".
+//   - p: target package entry.
+//   - force: when true, sets [envkit.Manager.Force] for p.Label().
+//
+// Returns a [tea.Cmd] emitting [browseSudoDoneMsg] when sudo prompting is
+// required, or directly starts [browseModel.startPkgAction].
+//
+// Example:
+//
+//	return m, m.triggerPkgAction("install", p, false)
 func (m *browseModel) triggerPkgAction(actionName string, p envkit.Package, force bool) tea.Cmd {
 	targets := []envkit.Package{p}
 	if actionName == "install" && m.cfg != nil {
@@ -342,6 +460,9 @@ func (m *browseModel) triggerPkgAction(actionName string, p envkit.Package, forc
 	return m.startPkgAction(actionName, p, force)
 }
 
+// startPkgAction enters busy state, formats the spinner message (including the
+// current version when upgrading), creates a cancellable context stored in
+// m.actionCancel, and returns the spinner + [browseModel.runPkgActionCmd] batch.
 func (m *browseModel) startPkgAction(actionName string, p envkit.Package, force bool) tea.Cmd {
 	m.busy = true
 	m.busyMsg = actionGerund(actionName) + " " + p.Label() + "..."
@@ -369,7 +490,31 @@ func actionGerund(actionName string) string {
 	}
 }
 
-func (m browseModel) runPkgActionCmd(ctx context.Context, actionName string, p envkit.Package, force bool) tea.Cmd {
+// runPkgActionCmd returns a [tea.Cmd] that executes install, upgrade, or
+// uninstall for p on a fresh [envkit.Manager] and emits [browseActionDoneMsg].
+//
+// For "install", transitive dependencies are resolved via
+// [envkit.Config.SelectWithDeps]. An [envkit.Manager.OnProgress] hook captures
+// the final per-package status outcome, FromVersion, and ToVersion for p.
+//
+// Arguments:
+//   - ctx: cancellable context created by [browseModel.startPkgAction].
+//   - actionName: "install", "upgrade", or "uninstall".
+//   - p: target package entry.
+//   - force: when true, forces re-execution via [envkit.Manager.Force].
+//
+// Returns a [tea.Cmd] producing [browseActionDoneMsg] with any error from
+// dependency selection or the manager action.
+//
+// Example:
+//
+//	cmd := m.runPkgActionCmd(ctx, "upgrade", p, false)
+func (m browseModel) runPkgActionCmd(
+	ctx context.Context,
+	actionName string,
+	p envkit.Package,
+	force bool,
+) tea.Cmd {
 	opts := m.opts
 	cfg := m.cfg
 	return func() tea.Msg {
@@ -407,10 +552,21 @@ func (m browseModel) runPkgActionCmd(ctx context.Context, actionName string, p e
 		case "uninstall":
 			err = mgr.Uninstall(ctx, []envkit.Package{p})
 		}
-		return browseActionDoneMsg{action: actionName, pkg: label, pkgObj: p, outcome: outcome, fromVer: fromVer, toVer: toVer, err: err}
+		return browseActionDoneMsg{
+			action:  actionName,
+			pkg:     label,
+			pkgObj:  p,
+			outcome: outcome,
+			fromVer: fromVer,
+			toVer:   toVer,
+			err:     err,
+		}
 	}
 }
 
+// rebuildFilter recomputes m.filtered from m.filterInput (matching either
+// [envkit.Package.MatchesQuery] or [fuzzyMatch] on the label) and m.filterMode
+// (filtering only packages whose status is already known), then clamps m.cursor.
 func (m *browseModel) rebuildFilter() {
 	q := strings.TrimSpace(m.filterInput.Value())
 	m.filtered = m.filtered[:0]
@@ -440,7 +596,8 @@ func (m browseModel) currentPackage() (envkit.Package, bool) {
 	return m.pkgs[m.filtered[m.cursor]], true
 }
 
-// reloadConfig re-reads the packages file after the TUI changed it.
+// reloadConfig re-reads opts.File into m.cfg and m.pkgs after an in-TUI
+// mutation and refreshes m.filtered; load errors are silently ignored.
 func (m *browseModel) reloadConfig() {
 	cfg, err := envkit.Load(m.opts.File)
 	if err != nil {
@@ -496,8 +653,23 @@ func (m browseModel) updateWizard(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// applyAdd writes the wizard result to the packages file and, when the user
-// asked for it, installs the new package.
+// applyAdd persists a completed add-wizard [wizardResult] to opts.File, reloads
+// the manifest, moves the cursor to the new package, and starts either an
+// installation (when res.Install or res.Force is set) or a status refresh.
+//
+// Impact: when res.Force is true, validates p with Dependencies cleared and
+// writes directly via [envkit.UpsertPackage] before triggering install; when
+// res.Force is false, delegates to [executeAdd] with discarded streams. Under
+// opts.DryRun, sets a dry-run notice without modifying opts.File.
+//
+// Arguments:
+//   - res: wizard outcome collected by the modal add dialog.
+//
+// Returns the updated [browseModel] and any follow-up [tea.Cmd].
+//
+// Example:
+//
+//	return m.applyAdd(wm.res)
 func (m browseModel) applyAdd(res wizardResult) (tea.Model, tea.Cmd) {
 	p := res.Package
 	if p.Executable == "" {
@@ -546,6 +718,19 @@ func (m browseModel) applyAdd(res wizardResult) (tea.Model, tea.Cmd) {
 	return m, m.startStatusLoad()
 }
 
+// Update handles Bubble Tea messages for [browseModel]: window resizes, spinner
+// ticks, generation-gated streaming status refresh events, lazy version probes,
+// sudo auth completion, action completion/cancellation, and routing of key and
+// residual input events to the modal add wizard or filter input.
+//
+// Arguments:
+//   - msg: incoming [tea.Msg].
+//
+// Returns the updated model and next [tea.Cmd] (may be nil).
+//
+// Example:
+//
+//	next, cmd := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 func (m browseModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -652,8 +837,22 @@ func (m browseModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// applyActionResult turns a finished action into the status-line notice and
-// applies follow-up file changes.
+// applyActionResult converts a completed [browseActionDoneMsg] into the status
+// line notice and applies post-action manifest changes.
+//
+// Impact: for non-dry-run "uninstall" actions, removes msg.pkg from opts.File
+// via [envkit.RemovePackage] even when msg.err is non-nil (so entries for tools
+// that were never installed or already removed can still be cleaned out of
+// packages.yaml) and reloads the config. Note this differs from the non-TUI
+// `packages uninstall --remove` command, which leaves the manifest untouched on
+// uninstall failure.
+//
+// Arguments:
+//   - msg: completed action message from [browseModel.runPkgActionCmd].
+//
+// Example:
+//
+//	m.applyActionResult(msg)
 func (m *browseModel) applyActionResult(msg browseActionDoneMsg) {
 	if msg.action == "uninstall" && !m.opts.DryRun {
 		// Remove from YAML after uninstall, even if uninstall itself failed.
@@ -703,6 +902,26 @@ func (m *browseModel) applyActionResult(msg browseActionDoneMsg) {
 	}
 }
 
+// updateKey dispatches keyboard input for the main browse screen (when no modal
+// add wizard is open).
+//
+// Handles two-stage Ctrl+C cancellation (first press cancels a running action
+// while staying in browse; second press or idle Ctrl+C quits), single-key
+// uninstall confirmation (`y`/`Y` vs any other key), live filter input editing,
+// navigation (`up`/`down`/`j`/`k`/`g`/`G`), filter cycling (`f`), refresh (`r`),
+// modal add (`a`), install (`i`), upgrade (`u`, guarded against known-missing
+// packages when not in dry-run), uninstall (`d`), external edit handoff (`e`),
+// and docs browser launch (`o` via [openURL]). Ignores all non-Ctrl+C keys
+// while m.busy is true.
+//
+// Arguments:
+//   - msg: keyboard event from [browseModel.Update].
+//
+// Returns the updated model and next [tea.Cmd].
+//
+// Example:
+//
+//	next, cmd := m.updateKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'f'}})
 func (m browseModel) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.String() == "ctrl+c" {
 		// While an action runs, the first Ctrl+C cancels it and stays in
@@ -710,7 +929,10 @@ func (m browseModel) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.busy && !m.cancelling && m.actionCancel != nil {
 			m.cancelling = true
 			m.actionCancel()
-			m.busyMsg = "cancelling " + strings.TrimSuffix(m.busyMsg, "...") + " (Ctrl+C again to quit)..."
+			m.busyMsg = "cancelling " + strings.TrimSuffix(
+				m.busyMsg,
+				"...",
+			) + " (Ctrl+C again to quit)..."
 			return m, nil
 		}
 		return m, tea.Quit
@@ -791,7 +1013,8 @@ func (m browseModel) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "u":
 		if p, ok := m.currentPackage(); ok {
-			if st, known := m.statuses[p.Label()]; known && !st.Installed && st.Err == nil && !m.opts.DryRun {
+			if st, known := m.statuses[p.Label()]; known && !st.Installed && st.Err == nil &&
+				!m.opts.DryRun {
 				m.notice = fmt.Sprintf("%s is not installed (press i to install)", p.Label())
 				m.noticeIsErr = false
 				return m, nil
@@ -829,7 +1052,6 @@ func (m browseModel) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
-
 
 // statusLine renders the single line under the list: the running action, the
 // last result, and live refresh progress.
@@ -997,9 +1219,19 @@ func (m browseModel) listRows(rows, width int) []string {
 	return out
 }
 
-// View lays out exactly m.height lines: header, filter, boxed list and
-// details, status line, and help. Keeping the view within the terminal height
-// keeps the header and filter input on screen.
+// View lays out at most m.height lines (minimum 40x10): header, filter bar,
+// bordered list pane (2/3 width) plus detail pane (1/3 width when at least 24
+// inner columns remain and a package is selected), status line, and help bar.
+//
+// Keeping the rendered output within the terminal height prevents the header
+// and filter bar from scrolling off screen. When m.wizard is open, composites
+// it centered on top via [overlayDialog].
+//
+// Returns the ANSI-styled frame string for Bubble Tea.
+//
+// Example:
+//
+//	frame := m.View()
 func (m browseModel) View() string {
 	width := max(m.width, 40)
 	height := max(m.height, 10)
@@ -1019,7 +1251,9 @@ func (m browseModel) View() string {
 	case m.filtering:
 		filterLine = wizSelectedStyle.Render("Filter: ") + m.filterInput.View()
 	case m.filterInput.Value() != "":
-		filterLine = "Filter: " + m.filterInput.Value() + wizHelpStyle.Render("  (/ to edit, esc to clear)")
+		filterLine = "Filter: " + m.filterInput.Value() + wizHelpStyle.Render(
+			"  (/ to edit, esc to clear)",
+		)
 	default:
 		filterLine = wizHelpStyle.Render("Filter: press / to search")
 	}
@@ -1046,7 +1280,12 @@ func (m browseModel) View() string {
 		if len(lines) > innerH {
 			lines = lines[:innerH]
 		}
-		main = lipgloss.JoinHorizontal(lipgloss.Top, main, " ", box(strings.Join(lines, "\n"), rightInner))
+		main = lipgloss.JoinHorizontal(
+			lipgloss.Top,
+			main,
+			" ",
+			box(strings.Join(lines, "\n"), rightInner),
+		)
 	}
 
 	lines := []string{header, filterLine}
@@ -1066,8 +1305,24 @@ func (m browseModel) View() string {
 	return view
 }
 
-// overlayDialog draws dialog centered on top of base, replacing the cells it
-// covers. Both strings may contain ANSI styling.
+// overlayDialog composites dialog centered on top of base within a width-by-
+// height cell grid, replacing covered cells while preserving background text on
+// both sides. Both strings may contain ANSI escape sequences; an ANSI reset
+// ("\x1b[0m") is inserted around each dialog row so styles do not bleed across
+// borders.
+//
+// Arguments:
+//   - base: background rendered frame.
+//   - dialog: foreground modal string to center over base.
+//   - width: viewport width in terminal cells used for truncation and centering.
+//   - height: viewport height in lines; base is padded if shorter and dialog is
+//     clipped if taller.
+//
+// Returns the composited multi-line string.
+//
+// Example:
+//
+//	view = overlayDialog(view, wizBoxStyle.Render(m.wizard.View()), width, height)
 func overlayDialog(base, dialog string, width, height int) string {
 	baseLines := strings.Split(base, "\n")
 	for len(baseLines) < height {
@@ -1115,6 +1370,23 @@ func fuzzyMatch(needle, hay string) bool {
 	return ni == len(n)
 }
 
+// openURL launches the OS default handler for u without waiting for the child
+// process to exit (`open` on darwin, `cmd /c start` on windows, `xdg-open` on
+// other platforms).
+//
+// Impact: spawns an external process detached from the TUI so browser launch
+// does not block Bubble Tea event handling; does not validate u's URL scheme.
+//
+// Arguments:
+//   - u: URL string passed directly to the platform opener.
+//
+// Returns any error from [exec.Cmd.Start].
+//
+// Example:
+//
+//	if err := openURL(p.Docs); err != nil {
+//		return err
+//	}
 func openURL(u string) error {
 	var name string
 	switch runtime.GOOS {

@@ -49,7 +49,12 @@ func TestBrewProviderFormulaAndCask(t *testing.T) {
 
 	formula := envkit.Package{Name: "procs", Provider: "brew"}
 	cask := envkit.Package{Name: "raycast", Provider: "brew", Cask: true}
-	tapCask := envkit.Package{Name: "tabularis", Provider: "brew", Cask: true, Tap: "tabularisdb/tabularis"}
+	tapCask := envkit.Package{
+		Name:     "tabularis",
+		Provider: "brew",
+		Cask:     true,
+		Tap:      "tabularisdb/tabularis",
+	}
 
 	if err := bp.Install(ctx, m, formula); err != nil {
 		t.Fatalf("Install formula: %v", err)
@@ -98,7 +103,9 @@ func TestBrewProviderCheckURLAndTapValidation(t *testing.T) {
 	if err := bp.CheckURL(envkit.Package{Name: "procs", Provider: "brew"}); err != nil {
 		t.Fatalf("valid formula failed: %v", err)
 	}
-	if err := bp.CheckURL(envkit.Package{Name: "kube-capacity", Provider: "brew", Tap: "robscott/tap"}); err != nil {
+	if err := bp.CheckURL(
+		envkit.Package{Name: "kube-capacity", Provider: "brew", Tap: "robscott/tap"},
+	); err != nil {
 		t.Fatalf("valid tap failed: %v", err)
 	}
 	for _, bad := range []string{"procs", "/tap", "owner/", "a/b/c", "owner/my tap"} {
@@ -106,7 +113,9 @@ func TestBrewProviderCheckURLAndTapValidation(t *testing.T) {
 			t.Errorf("expected error for invalid tap %q, got nil", bad)
 		}
 	}
-	if err := bp.CheckURL(envkit.Package{Name: "x", Provider: "brew", URL: "https://example.com"}); err == nil {
+	if err := bp.CheckURL(
+		envkit.Package{Name: "x", Provider: "brew", URL: "https://example.com"},
+	); err == nil {
 		t.Errorf("expected error when brew package sets url")
 	}
 }
@@ -114,8 +123,12 @@ func TestBrewProviderCheckURLAndTapValidation(t *testing.T) {
 func TestBrewProviderUntrustedTapAutoTrustsAndRetries(t *testing.T) {
 	fr := &brewFakeRunner{
 		failOnce: map[string]error{
-			"brew install --cask skillshare-app": errors.New("Error: Refusing to load cask runkids/tap/skillshare-app from untrusted tap runkids/tap."),
-			"brew install kube-capacity":         errors.New("Error: Refusing to load formula robscott/tap/kube-capacity from untrusted tap robscott/tap."),
+			"brew install --cask skillshare-app": errors.New(
+				"Error: Refusing to load cask runkids/tap/skillshare-app from untrusted tap runkids/tap.",
+			),
+			"brew install kube-capacity": errors.New(
+				"Error: Refusing to load formula robscott/tap/kube-capacity from untrusted tap robscott/tap.",
+			),
 		},
 	}
 	m := &envkit.Manager{Runner: fr, Providers: All()}

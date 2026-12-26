@@ -25,9 +25,27 @@ func TestValidateRejectsEmptyTag(t *testing.T) {
 
 func TestFilterByTagsAndSearchPackages(t *testing.T) {
 	pkgs := []envkit.Package{
-		{Name: "ripgrep", Executable: "rg", Provider: "brew", Description: "Fast grep", Tags: []string{"cli", "search"}},
-		{Name: "kubectl", Executable: "kubectl", Provider: "asdf", Description: "Kubernetes CLI", Tags: []string{"k8s", "cli"}},
-		{Name: "fzf", Executable: "fzf", Provider: "github", URL: "junegunn/fzf", Tags: []string{"search"}},
+		{
+			Name:        "ripgrep",
+			Executable:  "rg",
+			Provider:    "brew",
+			Description: "Fast grep",
+			Tags:        []string{"cli", "search"},
+		},
+		{
+			Name:        "kubectl",
+			Executable:  "kubectl",
+			Provider:    "asdf",
+			Description: "Kubernetes CLI",
+			Tags:        []string{"k8s", "cli"},
+		},
+		{
+			Name:       "fzf",
+			Executable: "fzf",
+			Provider:   "github",
+			URL:        "junegunn/fzf",
+			Tags:       []string{"search"},
+		},
 	}
 
 	got := envkit.FilterByTags(pkgs, []string{"K8S"})

@@ -11,35 +11,62 @@ import (
 	"github.com/mateothegreat/envkit/envkit"
 )
 
-// GitProvider installs tools, plugins, or repositories by cloning p.URL with
-// `git clone`.
+// GitProvider installs tools, shell plugins, or source repositories by cloning
+// p.URL via `git clone`.
 //
-// Checkout persistence is controlled by [envkit.Package.Save]:
-//   - When Save is false (the default), GitProvider clones into an isolated
-//     temporary directory, executes any post-install [envkit.Package.Commands]
-//     inside that checkout, and removes the temporary directory afterward.
-//   - When Save is true, GitProvider clones into p.Target (or
-//     `<InstallPath>/<label>` when p.Target is empty), executes any
-//     post-install Commands inside that directory, and keeps the repository on
-//     disk.
+// Purpose: supports both build-from-source repositories (ephemeral clone plus
+// post-install [envkit.Package.Commands]) and persistent repository checkouts
+// (such as zsh plugins) controlled by [envkit.Package.Save].
 //
-// Because each repository clones into its own directory, GitProvider runs
-// concurrently across [envkit.Manager.Workers]. Uninstall verifies that
-// `<target>/.git` exists before deleting a saved repo so a misconfigured target
-// path (such as "/usr/local/bin") can never be wiped accidentally.
+// Value: runs post-install commands inside the cloned checkout before cleaning
+// up temporary directories, and guards saved-repo deletion with a `.git` check
+// so misconfigured target directories (such as "/usr/local/bin") are never
+// wiped.
+//
+// Impact: implements [envkit.Provider], [envkit.URLChecker],
+// [envkit.CommandRunnerProvider], and [envkit.VersionProvider]; does not
+// implement [envkit.SerialProvider], so distinct repositories install
+// concurrently across [envkit.Manager.Workers].
+//
+// Lifecycle controlled by [envkit.Package.Save]:
+//   - Save == false (default): clones into a temporary directory, runs
+//     p.Commands inside that directory, and removes the temporary checkout.
+//   - Save == true: clones into [gitTargetDir] (p.Target or
+//     `<InstallPath>/<label>`), runs p.Commands inside that directory, and
+//     keeps the repository on disk.
+//
+// The zero value is ready to use and safe for concurrent calls.
+//
+// Examples:
+//
+//	gp := providers.GitProvider{}
+//	err := gp.Install(ctx, mgr, envkit.Package{
+//		Name:     "fzf-tab",
+//		Provider: "git",
+//		URL:      "https://github.com/Aloxaf/fzf-tab.git",
+//		Target:   "~/.zsh/fzf-tab",
+//		Save:     true,
+//	})
 type GitProvider struct{}
 
-// HandlesCommands reports that [GitProvider.Install] runs p.Commands itself
-// inside the cloned repository directory (before cleaning up temporary
-// checkouts when p.Save is false).
+// HandlesCommands always returns true so [envkit.Manager.Install] leaves
+// p.Commands execution to [GitProvider.Install], which runs them inside the
+// cloned repository directory before temporary checkouts are deleted.
 func (GitProvider) HandlesCommands(envkit.Package) bool { return true }
 
-// CheckURL validates that p.URL is a non-empty git repository URL starting
-// with a recognized git transport prefix ("https://", "http://", "ssh://",
-// "git://", or "git@").
+// CheckURL validates that p.URL is non-empty and begins with a supported git
+// transport prefix ("https://", "http://", "ssh://", "git://", or "git@").
 //
-// Parameters:
-//   - p: package entry being validated.
+// Arguments:
+//   - p: package entry being validated; only p.URL is inspected.
+//
+// Returns nil when p.URL matches a recognized prefix, or a descriptive error.
+//
+// Examples:
+//
+//	err := (providers.GitProvider{}).CheckURL(envkit.Package{
+//		URL: "git@github.com:Aloxaf/fzf-tab.git",
+//	})
 func (GitProvider) CheckURL(p envkit.Package) error {
 	if p.URL == "" {
 		return errors.New("git provider requires url")
@@ -52,19 +79,37 @@ func (GitProvider) CheckURL(p envkit.Package) error {
 	return fmt.Errorf("invalid git url %q (want https://, http://, ssh://, git://, or git@)", p.URL)
 }
 
-// Install clones p.URL via `git clone` and executes any p.Commands inside the
-// cloned directory.
+// Install clones p.URL via `git clone` and executes p.Commands inside the
+// cloned checkout directory via [envkit.Manager.RunCommandsInDir].
 //
-// When p.Save is false, the repository is cloned into a temporary directory
-// that is deleted once p.Commands finish. When p.Save is true, it clones into
-// [gitTargetDir] (or runs [GitProvider.Upgrade] when `<dest>/.git` already
-// exists) and keeps the checkout on disk. When p pins a version other than
-// "latest", `--branch <version>` is passed to check out that tag or branch.
+// Impact: when p.Save is true and `<dest>/.git` already exists (outside dry
+// run), updates the checkout via [GitProvider.Upgrade] and re-runs p.Commands
+// rather than cloning over it; otherwise creates parent directories and clones
+// into [gitTargetDir]. When p.Save is false, clones into a temporary directory
+// and deletes it when Install returns. Pinned versions (other than "" or
+// "latest") pass `--branch <version>` to `git clone`. `git clone` always runs
+// without sudo; p.Sudo applies only to p.Commands.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager providing InstallPath, DryRun, Exec, and RunCommandsInDir.
-//   - p: package entry with git URL, optional Version, Save, Target, and Commands.
+// Arguments:
+//   - ctx: context controlling cancellation of `git` and post-install commands.
+//   - m: non-nil manager providing InstallPath, DryRun, Exec, and
+//     RunCommandsInDir.
+//   - p: package entry with git URL, optional Version, Save, Target, Commands,
+//     and Sudo.
+//
+// Returns any error from [GitProvider.CheckURL], target/temp directory setup,
+// `git clone` (or upgrade), or p.Commands execution.
+//
+// Examples:
+//
+//	// Ephemeral build-and-install checkout:
+//	err := (providers.GitProvider{}).Install(ctx, mgr, envkit.Package{
+//		Name:       "goto",
+//		Executable: "goto",
+//		URL:        "https://github.com/iridakos/goto.git",
+//		Commands:   []string{"./install"},
+//		Sudo:       true,
+//	})
 func (g GitProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	if err := g.CheckURL(p); err != nil {
 		return err
@@ -111,15 +156,27 @@ func (g GitProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Pa
 
 // Upgrade updates a git package.
 //
-// When p.Save is false, Upgrade re-runs [GitProvider.Install] in a fresh
-// temporary checkout. When p.Save is true, it updates the saved clone at
-// [gitTargetDir]: `git -C <dest> pull --ff-only` for "latest", or `fetch --tags`
-// followed by `checkout <version>` for pinned versions.
+// Impact: when p.Save is false, delegates to [GitProvider.Install], cloning a
+// fresh temporary checkout and re-running p.Commands. When p.Save is true,
+// updates the existing repository at [gitTargetDir] in place—running
+// `git -C <dest> pull --ff-only` for "latest" or `fetch --tags` followed by
+// `checkout <version>` for pinned versions—without re-running p.Commands.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager providing InstallPath and Exec.
+// Arguments:
+//   - ctx: context controlling cancellation of `git` subprocesses.
+//   - m: non-nil manager providing InstallPath and Exec.
 //   - p: package entry to upgrade.
+//
+// Returns any error from destination resolution or the executed `git`
+// commands (or from [GitProvider.Install] when p.Save is false).
+//
+// Examples:
+//
+//	err := (providers.GitProvider{}).Upgrade(ctx, mgr, envkit.Package{
+//		Name:   "fzf-tab",
+//		Target: "~/.zsh/fzf-tab",
+//		Save:   true,
+//	})
 func (g GitProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	if !p.Save {
 		return g.Install(ctx, m, p)
@@ -139,18 +196,30 @@ func (g GitProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Pa
 	return err
 }
 
-// Uninstall removes a git package.
+// Uninstall removes a saved git repository or, for unsaved packages with an
+// explicit p.Target, deletes `<target>/<p.BinName()>` via [removeBinary].
 //
-// When p.Save is true, it deletes the cloned repository at [gitTargetDir],
-// refusing unless `<dest>/.git` exists so non-repository directories cannot be
-// wiped accidentally. When p.Save is false and p.Target is set, it removes
-// `<target>/<p.BinName()>` via [removeBinary]; otherwise it returns an error
-// indicating no saved repository exists to remove.
+// Impact: when p.Save is true and m.DryRun is false, recursively deletes
+// [gitTargetDir] via [os.RemoveAll] only after verifying both `<dest>` and
+// `<dest>/.git` exist so non-repository directories cannot be wiped
+// accidentally. When p.Save is false and p.Target is empty, refuses with an
+// error directing manual uninstallation.
 //
-// Parameters:
-//   - ctx: unused; removal is local.
-//   - m: manager providing InstallPath, DryRun, and Logf.
+// Arguments:
+//   - ctx: unused; removal is a local filesystem operation.
+//   - m: non-nil manager providing InstallPath, DryRun, and Logf.
 //   - p: package entry to remove.
+//
+// Returns nil on successful removal or dry run, or an error if the checkout is
+// unsaved without p.Target, missing, lacks `.git`, or cannot be deleted.
+//
+// Examples:
+//
+//	err := (providers.GitProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//		Name:   "fzf-tab",
+//		Target: "~/.zsh/fzf-tab",
+//		Save:   true,
+//	})
 func (GitProvider) Uninstall(_ context.Context, m *envkit.Manager, p envkit.Package) error {
 	if !p.Save {
 		if p.Target != "" {
@@ -160,7 +229,10 @@ func (GitProvider) Uninstall(_ context.Context, m *envkit.Manager, p envkit.Pack
 			}
 			return removeBinary(m, dir, p.BinName())
 		}
-		return fmt.Errorf("git package %q was not saved on disk (save is false); uninstall manually", p.Label())
+		return fmt.Errorf(
+			"git package %q was not saved on disk (save is false); uninstall manually",
+			p.Label(),
+		)
 	}
 	dest, err := gitTargetDir(m, p)
 	if err != nil {
@@ -181,17 +253,26 @@ func (GitProvider) Uninstall(_ context.Context, m *envkit.Manager, p envkit.Pack
 	return os.RemoveAll(dest)
 }
 
-// Status reports whether p is installed.
+// Status reports whether p is installed on disk.
 //
-// When p.Save is true, Status checks whether `<gitTargetDir>/.git` exists on
-// disk. When p.Save is false, Status checks `<target>/<p.BinName()>` if
-// p.Target is set, and otherwise returns (false, nil) (PATH lookup is already
-// handled by [envkit.Manager]).
+// Arguments:
+//   - ctx: unused; status performs a local [os.Stat] call.
+//   - m: non-nil manager providing InstallPath.
+//   - p: package entry to inspect. When p.Save is true, checks
+//     `<gitTargetDir>/.git`. When p.Save is false, checks
+//     `<p.Target>/<p.BinName()>` if p.Target is set, and otherwise returns
+//     (false, nil) (PATH lookup is already handled by [envkit.Manager]).
 //
-// Parameters:
-//   - ctx: unused; status is a local os.Stat call.
-//   - m: manager providing InstallPath.
-//   - p: package entry to inspect.
+// Returns (true, nil) if the expected path exists, (false, nil) when missing
+// (or unsaved with empty p.Target), or (false, err) on other filesystem errors.
+//
+// Examples:
+//
+//	ok, err := (providers.GitProvider{}).Status(ctx, mgr, envkit.Package{
+//		Name:   "fzf-tab",
+//		Target: "~/.zsh/fzf-tab",
+//		Save:   true,
+//	})
 func (GitProvider) Status(_ context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
 	if !p.Save {
 		if p.Target == "" {
@@ -218,13 +299,8 @@ func (GitProvider) Status(_ context.Context, m *envkit.Manager, p envkit.Package
 	return err == nil, err
 }
 
-// gitTargetDir resolves the destination directory for a saved git clone: it
-// uses p.Target (expanding a leading "~") when set, or falls back to
-// `<InstallPath>/<p.Label()>` (defaulting InstallPath to "~/.local/bin").
-//
-// Parameters:
-//   - m: manager supplying the default InstallPath.
-//   - p: package supplying optional Target and Label.
+// gitTargetDir resolves the destination directory for a saved git clone:
+// p.Target (with leading "~" expanded) when set, or `<binDir>/<p.Label()>`.
 func gitTargetDir(m *envkit.Manager, p envkit.Package) (string, error) {
 	if p.Target != "" {
 		return expandHome(p.Target)
@@ -236,11 +312,8 @@ func gitTargetDir(m *envkit.Manager, p envkit.Package) (string, error) {
 	return filepath.Join(base, p.Label()), nil
 }
 
-// expandHome replaces a leading "~" or "~/" in dir with the current user's
-// home directory.
-//
-// Parameters:
-//   - dir: path string that may begin with "~".
+// expandHome replaces a leading "~" or "~/" in dir with [os.UserHomeDir],
+// leaving all other paths (including "~otheruser/...") unchanged.
 func expandHome(dir string) (string, error) {
 	if strings.HasPrefix(dir, "~/") || dir == "~" {
 		home, err := os.UserHomeDir()

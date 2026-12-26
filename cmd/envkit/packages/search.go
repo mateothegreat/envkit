@@ -1,3 +1,18 @@
+// File search.go implements the `envkit packages search` subcommand, which
+// queries packages across all manifest fields, inspects live PATH presence and
+// binary versions via [envkit.Manager.Inspect], and formats results as a
+// compact table, verbose multi-line blocks, JSON, or YAML.
+//
+// Purpose: lets users locate declared tools by keyword, tag, or provider and
+// immediately see whether each executable is on PATH and what version it reports.
+//
+// Value: combines full-field search with concurrent binary probing and uniform
+// machine-readable or human-readable output formats.
+//
+// Impact: registered on `envkit packages` by [NewCmd]; [truncateCell] is also
+// reused by [browseModel.listRows] in browse.go. Changes to [searchRow] tags
+// affect JSON/YAML consumers.
+
 package packages
 
 import (
@@ -15,37 +30,53 @@ import (
 // searchRow holds every field declared for a package in packages.yaml along
 // with live PATH lookup and version detection results emitted by
 // `packages search`.
+//
+// Unlike [listRow], none of the JSON/YAML fields use omitempty so callers
+// always receive a uniform schema. [newSearchCmd] initializes Tags,
+// Dependencies, and Commands to non-nil empty slices so JSON encodes `[]`
+// rather than `null`. Zero value is usable for decoding.
 type searchRow struct {
-	Name             string   `json:"name" yaml:"name"`
-	Executable       string   `json:"executable" yaml:"executable"`
-	Provider         string   `json:"provider" yaml:"provider"`
-	URL              string   `json:"url" yaml:"url"`
-	Version          string   `json:"version" yaml:"version"`
-	Package          string   `json:"package" yaml:"package"`
-	Tap              string   `json:"tap" yaml:"tap"`
-	Cask             bool     `json:"cask" yaml:"cask"`
-	Target           string   `json:"target" yaml:"target"`
-	Interpreter      string   `json:"interpreter" yaml:"interpreter"`
-	Save             bool     `json:"save" yaml:"save"`
-	Sudo             bool     `json:"sudo" yaml:"sudo"`
-	Docs             string   `json:"docs" yaml:"docs"`
-	Description      string   `json:"description" yaml:"description"`
-	Tags             []string `json:"tags" yaml:"tags"`
-	Dependencies     []string `json:"dependencies" yaml:"dependencies"`
-	Commands         []string `json:"commands" yaml:"commands"`
-	InPath           bool     `json:"in_path" yaml:"in_path"`
-	Path             string   `json:"path" yaml:"path"`
+	Name             string   `json:"name"              yaml:"name"`
+	Executable       string   `json:"executable"        yaml:"executable"`
+	Provider         string   `json:"provider"          yaml:"provider"`
+	URL              string   `json:"url"               yaml:"url"`
+	Version          string   `json:"version"           yaml:"version"`
+	Package          string   `json:"package"           yaml:"package"`
+	Tap              string   `json:"tap"               yaml:"tap"`
+	Cask             bool     `json:"cask"              yaml:"cask"`
+	Target           string   `json:"target"            yaml:"target"`
+	Interpreter      string   `json:"interpreter"       yaml:"interpreter"`
+	Save             bool     `json:"save"              yaml:"save"`
+	Sudo             bool     `json:"sudo"              yaml:"sudo"`
+	Docs             string   `json:"docs"              yaml:"docs"`
+	Description      string   `json:"description"       yaml:"description"`
+	Tags             []string `json:"tags"              yaml:"tags"`
+	Dependencies     []string `json:"dependencies"      yaml:"dependencies"`
+	Commands         []string `json:"commands"          yaml:"commands"`
+	InPath           bool     `json:"in_path"           yaml:"in_path"`
+	Path             string   `json:"path"              yaml:"path"`
 	InstalledVersion string   `json:"installed_version" yaml:"installed_version"`
 }
 
-// newSearchCmd builds the `packages search [query...]` subcommand, which
-// filters packages across all packages.yaml fields (including tags) and/or
-// `--tags`, inspects whether each executable is present on PATH and probes its
-// installed version via [envkit.Manager.Inspect], and renders a compact table
-// by default or the full extended field view with `--verbose`.
+// newSearchCmd builds the `packages search [query...]` subcommand (alias `s`).
 //
-// Parameters:
-//   - opts: shared root CLI options providing File and Workers.
+// It loads every package from opts.File, filters by `--provider` via
+// [envkit.FilterByProviders] and by positional query terms and `--tags` via
+// [envkit.SearchPackages], probes PATH presence and binary versions via
+// [envkit.Manager.Inspect], optionally drops on-PATH entries when `--missing`
+// is set, and writes table (compact or `--verbose`), JSON, or YAML output.
+//
+// Arguments:
+//   - opts: shared root CLI options providing File and Workers; must be non-nil.
+//
+// Returns a configured [*cobra.Command] whose RunE returns manifest load or
+// validation errors, unknown `--output` format errors, or writer/encoder errors.
+//
+// Example:
+//
+//	cmd := newSearchCmd(opts)
+//	cmd.SetArgs([]string{"k8s", "--tags", "ops", "--verbose"})
+//	err := cmd.Execute()
 func newSearchCmd(opts *Options) *cobra.Command {
 	var output string
 	var provs []string
@@ -53,9 +84,9 @@ func newSearchCmd(opts *Options) *cobra.Command {
 	var missing bool
 	var verbose bool
 	cmd := &cobra.Command{
-		Use:       "search [query...]",
-		Aliases:   []string{"s"},
-		Short:     "Search packages and show PATH status and installed version",
+		Use:               "search [query...]",
+		Aliases:           []string{"s"},
+		Short:             "Search packages and show PATH status and installed version",
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pkgs, err := loadPackages(opts, nil)
@@ -135,17 +166,35 @@ func newSearchCmd(opts *Options) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&output, "output", "o", "table", "output format: table, json, yaml")
-	cmd.Flags().StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
+	cmd.Flags().
+		StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
 	cmd.Flags().StringSliceVar(&tags, "tags", nil, "filter packages by tag(s) (e.g. --tags a,b,c)")
 	cmd.Flags().BoolVar(&missing, "missing", false, "show only packages not found on PATH")
-	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "show all packages.yaml fields in extended detail view")
+	cmd.Flags().
+		BoolVarP(&verbose, "verbose", "v", false, "show all packages.yaml fields in extended detail view")
 	_ = cmd.RegisterFlagCompletionFunc("provider", completeProviders())
 	_ = cmd.RegisterFlagCompletionFunc("tags", completeTags(opts))
 	return cmd
 }
 
-// writeSearchTable renders matching packages as an aligned column table
-// matching `packages list` formatting.
+// writeSearchTable renders matching packages to w as an aligned column table
+// (NAME, PROVIDER, EXECUTABLE, IN_PATH, INSTALLED_VERSION, DESCRIPTION, TAGS,
+// DOCS), or writes "no matching packages found" when rows is empty.
+//
+// When color is false, [text/tabwriter.Writer] writes plain columns; when true,
+// [writeStyledTable] renders a provider-colored bordered table with DESCRIPTION
+// (column 5) truncated first on narrow terminals.
+//
+// Arguments:
+//   - w: destination writer.
+//   - rows: matching search rows to display; empty prints a no-match notice.
+//   - color: whether to emit bordered ANSI-colored output.
+//
+// Returns any write or flush error from w or [writeStyledTable].
+//
+// Example:
+//
+//	err := writeSearchTable(cmd.OutOrStdout(), rows, mgr.Color)
 func writeSearchTable(w io.Writer, rows []searchRow, color bool) error {
 	if len(rows) == 0 {
 		_, err := fmt.Fprintln(w, "no matching packages found")
@@ -153,7 +202,10 @@ func writeSearchTable(w io.Writer, rows []searchRow, color bool) error {
 	}
 	if !color {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tPROVIDER\tEXECUTABLE\tIN_PATH\tINSTALLED_VERSION\tDESCRIPTION\tTAGS\tDOCS")
+		fmt.Fprintln(
+			tw,
+			"NAME\tPROVIDER\tEXECUTABLE\tIN_PATH\tINSTALLED_VERSION\tDESCRIPTION\tTAGS\tDOCS",
+		)
 		for _, r := range rows {
 			fmt.Fprintf(
 				tw,
@@ -186,12 +238,42 @@ func writeSearchTable(w io.Writer, rows []searchRow, color bool) error {
 		})
 		provs = append(provs, r.Provider)
 	}
-	return writeStyledTable(w,
-		[]string{"NAME", "PROVIDER", "EXECUTABLE", "IN_PATH", "INSTALLED_VERSION", "DESCRIPTION", "TAGS", "DOCS"}, cells, provs, 5)
+	return writeStyledTable(
+		w,
+		[]string{
+			"NAME",
+			"PROVIDER",
+			"EXECUTABLE",
+			"IN_PATH",
+			"INSTALLED_VERSION",
+			"DESCRIPTION",
+			"TAGS",
+			"DOCS",
+		},
+		cells,
+		provs,
+		5,
+	)
 }
 
-// writeSearchVerbose renders each matching package as a multi-line detail block
-// displaying every packages.yaml field plus PATH lookup and version info.
+// writeSearchVerbose renders each matching package to w as a blank-line-separated
+// key/value block showing every packages.yaml field plus PATH lookup and
+// installed version, or writes "no matching packages found" when rows is empty.
+//
+// When color is true, the package name uses its provider color via
+// [colorizeText] and `in_path` is colored green ("yes") or red ("no").
+//
+// Arguments:
+//   - w: destination writer.
+//   - rows: matching search rows to display.
+//   - color: whether to emit ANSI color escape codes.
+//
+// Returns a write error only on the empty-rows notice; non-empty writes ignore
+// individual [fmt.Fprintf] errors and return nil.
+//
+// Example:
+//
+//	err := writeSearchVerbose(cmd.OutOrStdout(), rows, mgr.Color)
 func writeSearchVerbose(w io.Writer, rows []searchRow, color bool) error {
 	if len(rows) == 0 {
 		_, err := fmt.Fprintln(w, "no matching packages found")
@@ -266,6 +348,9 @@ func joinOrDash(items []string) string {
 	return strings.Join(items, ", ")
 }
 
+// truncateCell shortens s to at most max bytes with a "..." suffix. Returns s
+// unchanged when len(s) <= max or max <= 3. Note: slices by byte index rather
+// than rune boundary.
 func truncateCell(s string, max int) string {
 	if len(s) <= max || max <= 3 {
 		return s

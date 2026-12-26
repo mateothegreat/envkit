@@ -31,7 +31,9 @@ func TestMacPortsProviderCheckURLAndSerial(t *testing.T) {
 	if err := p.CheckURL(envkit.Package{Name: "ripgrep", Provider: "macports"}); err != nil {
 		t.Fatalf("unexpected error for empty url: %v", err)
 	}
-	if err := p.CheckURL(envkit.Package{Name: "ripgrep", Provider: "macports", URL: "https://example.com"}); err == nil {
+	if err := p.CheckURL(
+		envkit.Package{Name: "ripgrep", Provider: "macports", URL: "https://example.com"},
+	); err == nil {
 		t.Fatalf("expected error for non-empty macports url")
 	}
 }
@@ -52,7 +54,11 @@ func TestMacPortsProviderInstallUpgradeUninstallAndStatus(t *testing.T) {
 	mp := MacPortsProvider{}
 
 	plain := envkit.Package{Name: "curl", Provider: "macports"}
-	withVariants := envkit.Package{Name: "ffmpeg", Provider: "macports", Package: "ffmpeg +gpl2 +nonfree"}
+	withVariants := envkit.Package{
+		Name:     "ffmpeg",
+		Provider: "macports",
+		Package:  "ffmpeg +gpl2 +nonfree",
+	}
 
 	if err := mp.Install(ctx, m, plain); err != nil {
 		t.Fatalf("Install plain: %v", err)

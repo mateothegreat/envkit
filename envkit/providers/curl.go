@@ -11,26 +11,42 @@ import (
 	"github.com/mateothegreat/envkit/envkit"
 )
 
-// CurlProvider installs standalone prebuilt binaries by downloading p.URL with
-// `curl` into the directory configured by [envkit.Manager.InstallPath] (or
-// "~/.local/bin" by default) and marking the downloaded file executable.
+// CurlProvider installs standalone prebuilt binaries or runs remote installer
+// scripts downloaded from p.URL via `curl`.
 //
-// Because each download writes to an independent file, CurlProvider can run
-// concurrently across [envkit.Manager.Workers]. Version pinning is not
-// interpreted by CurlProvider; any version must be encoded in p.URL.
+// Purpose: supports tools distributed as direct HTTP(S) binary downloads or
+// shell installer scripts (when [envkit.Package.Interpreter] is set), writing
+// binaries into [binDir] (p.Target, [envkit.Manager.InstallPath], or
+// "~/.local/bin").
+//
+// Value: handles directory creation, executable permissions (0755), optional
+// `sudo` elevation, isolated temporary execution for installer scripts, and
+// automatic relocation of scripts that drop a binary in their working
+// directory.
+//
+// Impact: implements [envkit.Provider] and [envkit.URLChecker]; does not
+// implement [envkit.SerialProvider] (runs concurrently across
+// [envkit.Manager.Workers]) or [envkit.VersionProvider]. Version pinning is
+// not interpreted by CurlProvider and must be encoded in p.URL. When
+// p.Interpreter is set, arbitrary remote code from p.URL is executed locally
+// (with `sudo` when p.Sudo is true).
+//
+// The zero value is ready to use and safe for concurrent calls.
+//
+// Examples:
+//
+//	cp := providers.CurlProvider{}
+//	err := cp.Install(ctx, mgr, envkit.Package{
+//		Name:       "kubectl",
+//		Executable: "kubectl",
+//		URL:        "https://dl.k8s.io/release/v1.32.0/bin/darwin/arm64/kubectl",
+//	})
 type CurlProvider struct{}
 
-// binDir resolves the destination directory for standalone binaries installed
-// by [CurlProvider] and [GitHubProvider]: it prefers p.Target, falls back to
-// m.InstallPath, and finally defaults to "~/.local/bin". A leading "~" is
-// expanded to the user's home directory.
-//
-// Parameters:
-//   - m: manager supplying the default InstallPath.
-//   - p: package supplying an optional per-package Target override.
-//
-// Returns the expanded directory path, or an error if the home directory
-// cannot be determined.
+// binDir resolves the target directory for standalone binaries installed by
+// [CurlProvider], [GitHubProvider], and [GitProvider]: it prefers p.Target,
+// falls back to m.InstallPath, and defaults to "~/.local/bin", expanding a
+// leading "~" or "~/" via [os.UserHomeDir].
 func binDir(m *envkit.Manager, p envkit.Package) (string, error) {
 	dir := p.Target
 	if dir == "" {
@@ -52,8 +68,16 @@ func binDir(m *envkit.Manager, p envkit.Package) (string, error) {
 // CheckURL validates that p.URL is non-empty and begins with "http://" or
 // "https://".
 //
-// Parameters:
-//   - p: package entry being validated.
+// Arguments:
+//   - p: package entry being validated; only p.URL is inspected.
+//
+// Returns nil when p.URL has an HTTP(S) scheme, or a descriptive error.
+//
+// Examples:
+//
+//	err := (providers.CurlProvider{}).CheckURL(envkit.Package{
+//		URL: "https://example.com/tool",
+//	})
 func (CurlProvider) CheckURL(p envkit.Package) error {
 	if p.URL == "" {
 		return errors.New("requires url to the binary")
@@ -64,20 +88,45 @@ func (CurlProvider) CheckURL(p envkit.Package) error {
 	return nil
 }
 
-// Install downloads p.URL with `curl -fsSL`.
+// Install downloads p.URL with `curl -fsSL` and either installs it as an
+// executable binary or executes it through p.Interpreter.
 //
-// When p.Interpreter is empty, the downloaded file is written directly to
-// `<binDir>/<p.BinName()>` and marked executable (0755).
+// Impact: when p.Interpreter is empty, creates [binDir], writes
+// `<binDir>/<p.BinName()>`, and sets mode 0755 (wrapping `mkdir`, `curl`, and
+// `chmod` with `sudo` when p.Sudo is true). When p.Interpreter is non-empty,
+// delegates to [installWithInterpreter], executing the downloaded remote script
+// inside a temporary working directory (with `sudo` when p.Sudo is true) and
+// moving any `<workDir>/<p.BinName()>` it produces into [binDir].
 //
-// When p.Interpreter is set, the URL is downloaded to a temporary file and
-// executed as `<interpreter> <downloaded-script>` (splitting p.Interpreter on
-// whitespace so forms like "bash -e" or "/usr/bin/env bash" work), and the
-// temporary script is removed afterward.
+// Arguments:
+//   - ctx: context controlling cancellation of `curl` and interpreter processes.
+//   - m: non-nil manager providing InstallPath, DryRun, Exec, and ExecInDir.
+//   - p: package entry supplying URL, optional Target, Sudo, Interpreter
+//     (split on whitespace, e.g. "bash -e"), and Args passed after the script.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager providing InstallPath, DryRun, and Exec.
-//   - p: package entry with URL, executable name, and optional Interpreter.
+// Returns any error from directory resolution, filesystem setup, `curl`,
+// script execution, or chmod/relocation. In dry-run mode, mutating commands
+// are logged via m and no local files or directories are created.
+//
+// Examples:
+//
+//	// Direct binary download:
+//	err := (providers.CurlProvider{}).Install(ctx, mgr, envkit.Package{
+//		Name:       "tool",
+//		Executable: "tool",
+//		URL:        "https://example.com/tool",
+//		Target:     "/usr/local/bin",
+//		Sudo:       true,
+//	})
+//
+//	// Installer script with interpreter and arguments:
+//	err = (providers.CurlProvider{}).Install(ctx, mgr, envkit.Package{
+//		Name:        "goku",
+//		Executable:  "goku",
+//		URL:         "https://example.com/install.sh",
+//		Interpreter: "bash -e",
+//		Args:        []string{"--yes"},
+//	})
 func (CurlProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	if interp := strings.Fields(p.Interpreter); len(interp) > 0 {
 		return installWithInterpreter(ctx, m, p, interp)
@@ -111,12 +160,34 @@ func (CurlProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Pac
 	return os.Chmod(bin, 0o755)
 }
 
-// installWithInterpreter downloads p.URL to a temporary file and executes it
-// via `<interp...> <script> <p.Args...>` inside an isolated temporary working directory.
-// If the script writes `<p.BinName()>` into its working directory, that binary
-// is moved into `<binDir>/<p.BinName()>` with mode 0755 so `--target` and
-// `install_path` are honored without leaving stray files in the caller's cwd.
-func installWithInterpreter(ctx context.Context, m *envkit.Manager, p envkit.Package, interp []string) error {
+// installWithInterpreter downloads p.URL to a temporary file and runs
+// `<interp...> <script> <p.Args...>` inside an isolated temporary working
+// directory, moving any `<workDir>/<p.BinName()>` produced into [binDir].
+//
+// Purpose: isolates installer scripts from the caller's working directory and
+// honors `target`/`install_path` for scripts that emit a binary into cwd.
+//
+// Impact: downloads the script as the current user via `curl -fsSL`, executes
+// `<interp...>` (prefixed with `sudo` when p.Sudo is true), removes both the
+// temporary script and temporary working directory on return, and relocates a
+// regular file at `<workDir>/<p.BinName()>` to `<destDir>/<p.BinName()>` with
+// mode 0755 without sudo elevation.
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `curl` and the interpreter.
+//   - m: non-nil manager providing InstallPath, DryRun, Exec, and ExecInDir.
+//   - p: package entry with URL, optional Args, Sudo, Target, and BinName.
+//   - interp: non-empty slice of interpreter executable and leading flags
+//     (for example []string{"bash", "-e"}).
+//
+// Returns any error from destination resolution, temp file/dir creation,
+// download, script execution, or binary relocation.
+func installWithInterpreter(
+	ctx context.Context,
+	m *envkit.Manager,
+	p envkit.Package,
+	interp []string,
+) error {
 	destDir, err := binDir(m, p)
 	if err != nil {
 		return err
@@ -178,8 +249,8 @@ func installWithInterpreter(ctx context.Context, m *envkit.Manager, p envkit.Pac
 	return nil
 }
 
-// moveFile moves src to dst with permissions perm, falling back to a copy +
-// chmod + remove when src and dst live on different filesystems.
+// moveFile moves src to dst with permissions perm via [os.Rename], falling back
+// to a non-atomic copy, chmod, and remove when src and dst span filesystems.
 func moveFile(src, dst string, perm os.FileMode) error {
 	if err := os.Rename(src, dst); err == nil {
 		return os.Chmod(dst, perm)
@@ -206,24 +277,43 @@ func moveFile(src, dst string, perm os.FileMode) error {
 	return os.Remove(src)
 }
 
-// Upgrade re-downloads the binary from p.URL by delegating to
-// [CurlProvider.Install].
+// Upgrade re-runs [CurlProvider.Install] to re-download the binary or re-run
+// the installer script at p.URL.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for download execution.
+// Arguments:
+//   - ctx: context controlling cancellation of download and script execution.
+//   - m: non-nil manager used for installation.
 //   - p: package entry to refresh.
+//
+// Returns any error produced by [CurlProvider.Install].
+//
+// Examples:
+//
+//	err := (providers.CurlProvider{}).Upgrade(ctx, mgr, pkg)
 func (c CurlProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	return c.Install(ctx, m, p)
 }
 
 // Uninstall deletes `<binDir>/<p.BinName()>` from disk via [removeBinary].
-// Returns an error if the file is not present at the expected target path.
 //
-// Parameters:
+// Impact: deletes the local binary without sudo elevation (ignoring p.Sudo);
+// fails if the binary does not exist at the resolved [binDir] path or if the
+// current user lacks write permission to that directory.
+//
+// Arguments:
 //   - ctx: unused; file removal is local and immediate.
-//   - m: manager providing InstallPath, DryRun, and Logf.
-//   - p: package entry to remove.
+//   - m: non-nil manager providing InstallPath, DryRun, and Logf.
+//   - p: package entry whose executable is removed.
+//
+// Returns nil on removal or dry run, or an error if [binDir] fails or
+// [removeBinary] cannot delete the file.
+//
+// Examples:
+//
+//	err := (providers.CurlProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//		Name:       "kubectl",
+//		Executable: "kubectl",
+//	})
 func (CurlProvider) Uninstall(_ context.Context, m *envkit.Manager, p envkit.Package) error {
 	dir, err := binDir(m, p)
 	if err != nil {
@@ -232,12 +322,22 @@ func (CurlProvider) Uninstall(_ context.Context, m *envkit.Manager, p envkit.Pac
 	return removeBinary(m, dir, p.BinName())
 }
 
-// Status reports whether `<curlBinDir>/<p.BinName()>` exists on disk.
+// Status reports whether `<binDir>/<p.BinName()>` exists on disk via [os.Stat].
 //
-// Parameters:
-//   - ctx: unused; status is a local os.Stat call.
-//   - m: manager providing InstallPath.
-//   - p: package entry to inspect.
+// Arguments:
+//   - ctx: unused; status is a local filesystem stat.
+//   - m: non-nil manager providing InstallPath.
+//   - p: package entry to inspect; p.Target overrides m.InstallPath.
+//
+// Returns (true, nil) if the path exists, (false, nil) if it does not exist,
+// or (false, err) if [binDir] or [os.Stat] returns another filesystem error.
+//
+// Examples:
+//
+//	ok, err := (providers.CurlProvider{}).Status(ctx, mgr, envkit.Package{
+//		Name:       "kubectl",
+//		Executable: "kubectl",
+//	})
 func (CurlProvider) Status(_ context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
 	dir, err := binDir(m, p)
 	if err != nil {

@@ -1,3 +1,18 @@
+// File list.go implements the `envkit packages list` subcommand, including
+// concurrent status and Tier 1 version gathering, optional Bubble Tea spinner
+// progress on TTY stderr, and table/JSON/YAML rendering.
+//
+// Purpose: gives users and scripts an inspectable view of declared packages,
+// their detected installed versions, and current installation state.
+//
+// Value: combines concurrent provider status checks, fast Tier 1 version
+// resolution, filtering (--provider, --tags, --missing), and TTY-aware table
+// formatting so callers do not stitch together status and version queries.
+//
+// Impact: registered on `envkit packages` by [NewCmd]; changes to [listRow]
+// JSON/YAML field names or table column layout affect downstream scripts and
+// CLI tests.
+
 package packages
 
 import (
@@ -16,11 +31,15 @@ import (
 
 // listRow is the serialized row structure emitted by `packages list` across
 // table, JSON, and YAML output formats.
+//
+// Zero value is valid for encoding, though callers normally populate it in
+// [renderList]. Fields tagged with omitempty are omitted from JSON and YAML
+// output when empty.
 type listRow struct {
 	// Name is the package's canonical [envkit.Package.Label].
 	Name string `json:"name" yaml:"name"`
-	// Version is the detected installed version when available, falling back to
-	// the configured version pin or "latest".
+	// Version is the detected installed version when non-empty, falling back
+	// to the manifest's configured Version field (which may be empty if unset).
 	Version string `json:"version" yaml:"version"`
 	// InstalledVersion is the detected currently installed version (omitted
 	// when unavailable).
@@ -44,23 +63,35 @@ type listRow struct {
 	Status string `json:"status" yaml:"status"`
 }
 
-// newListCmd builds the `packages list [package...]` subcommand, which checks
-// installation status concurrently via [envkit.Manager.Status] and renders the
-// results as a formatted table (default), JSON, or YAML (`--output` / `-o`).
+// newListCmd builds the `packages list [package...]` subcommand (alias `l`).
 //
-// Parameters:
-//   - opts: shared root CLI options providing File and Workers.
+// It loads and validates selected packages (or all packages when no positional
+// arguments are given), applies `--provider` and `--tags` filters, checks
+// installation status via [envkit.Manager.Status] and Tier 1 versions via
+// [envkit.Manager.InstalledVersions], and renders table, JSON, or YAML output
+// via [renderList]. On color-capable TTYs with at least one package, gathering
+// runs through [gatherVersionsWithUI] with a spinner on stderr.
 //
-
+// Arguments:
+//   - opts: shared root CLI options providing File and Workers; must be non-nil.
+//
+// Returns a configured [*cobra.Command] whose RunE returns loading, validation,
+// selection, context cancellation, output-format, or write errors.
+//
+// Example:
+//
+//	cmd := newListCmd(opts)
+//	cmd.SetArgs([]string{"--missing", "--provider", "brew", "-o", "json"})
+//	err := cmd.Execute()
 func newListCmd(opts *Options) *cobra.Command {
 	var output string
 	var provs []string
 	var tags []string
 	var missing bool
 	cmd := &cobra.Command{
-		Use:       "list [package...]",
-		Aliases:   []string{"l"},
-		Short:     "List packages from the file",
+		Use:               "list [package...]",
+		Aliases:           []string{"l"},
+		Short:             "List packages from the file",
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pkgs, err := loadPackages(opts, args)
@@ -104,20 +135,9 @@ func newListCmd(opts *Options) *cobra.Command {
 	return cmd
 }
 
-// writeTable renders rows as an aligned column table to w.
-//
-// When mgr.Color is false (piped or redirected output), [text/tabwriter.Writer]
-// writes plain aligned columns that stay easy to parse. When mgr.Color is
-// true, [writeStyledTable] draws a bordered table colored by provider and
-// truncates the DESCRIPTION column to fit the terminal width. The install URL
-// is not shown in the table; it remains available in JSON and YAML output.
-//
-// Parameters:
-//   - w: destination output writer.
-//   - rows: package rows to render.
-//   - mgr: manager consulted for mgr.Color.
-//
-// gatheringModel is the Bubble Tea model for showing progress while gathering versions.
+// gatheringModel is the Bubble Tea spinner model rendered on stderr while
+// [gatherVersionsWithUI] runs status and version lookups. View returns "" once
+// finished so the spinner clears cleanly before the list output is printed.
 type gatheringModel struct {
 	spin     spinner.Model
 	finished bool
@@ -165,8 +185,32 @@ func readProgressCmd(progCh <-chan envkit.ProgressEvent) tea.Cmd {
 	}
 }
 
-// gatherVersionsWithUI runs Status and InstalledVersions with a Bubble Tea spinner
-// on stderr showing progress, returning results and versions or an error.
+// gatherVersionsWithUI runs [envkit.Manager.Status] followed by
+// [envkit.Manager.InstalledVersions] for installed packages while displaying a
+// Bubble Tea spinner on cmd's stderr.
+//
+// Purpose: keeps interactive terminal users informed during multi-provider
+// status and version queries without polluting stdout output.
+//
+// Impact: temporarily wraps and restores mgr.OnStatusProgress (via defer) and
+// spawns a background goroutine that closes the internal progress channel upon
+// completion. Drops progress events non-blockingly if the channel buffer (10)
+// fills. Ignores any error returned by [tea.Program.Run].
+//
+// Arguments:
+//   - cmd: Cobra command supplying context and stderr output stream.
+//   - pkgs: packages whose status and installed versions are gathered.
+//   - mgr: manager whose Status, InstalledVersions, and OnStatusProgress are used;
+//     must not be mutated concurrently by another caller during this call.
+//
+// Returns the ordered status results, map of package label to detected version,
+// and cmd.Context().Err() after gathering finishes.
+//
+// Constraints: not safe for concurrent calls sharing the same mgr instance.
+//
+// Example:
+//
+//	results, versions, err := gatherVersionsWithUI(cmd, pkgs, mgr)
 func gatherVersionsWithUI(
 	cmd *cobra.Command,
 	pkgs []envkit.Package,
@@ -215,7 +259,23 @@ func gatherVersionsWithUI(
 	return res.results, res.versions, res.err
 }
 
-// renderList builds and renders the list output given status results and versions.
+// renderList converts status and version results into [listRow] entries and
+// writes them to w in the requested output format.
+//
+// Arguments:
+//   - w: destination writer for rendered output.
+//   - results: ordered status results from [envkit.Manager.Status].
+//   - versions: map from [envkit.Package.Label] to detected installed version;
+//     may be nil or partial, in which case Package.Version is displayed.
+//   - mgr: manager passed to [writeTable] for color detection.
+//   - missing: when true, omits rows whose status is Installed.
+//   - output: format selector — "table", "json", or "yaml".
+//
+// Returns an error for unsupported output values or encoding/write failures.
+//
+// Example:
+//
+//	err := renderList(cmd.OutOrStdout(), results, versions, mgr, false, "table")
 func renderList(
 	w io.Writer,
 	results []envkit.StatusResult,
@@ -271,6 +331,25 @@ func renderList(
 	}
 }
 
+// writeTable renders rows as an aligned column table to w.
+//
+// When mgr.Color is false (piped or redirected output), [text/tabwriter.Writer]
+// writes plain aligned columns that stay easy to parse. When mgr.Color is
+// true, [writeStyledTable] draws a bordered table colored by provider and
+// truncates the DESCRIPTION column (index 4) to fit the terminal width. The
+// install URL is omitted from table output; it remains in JSON and YAML output.
+//
+// Arguments:
+//   - w: destination output writer.
+//   - rows: package rows to render; an empty slice still prints the header row.
+//   - mgr: manager consulted for mgr.Color; must be non-nil.
+//
+// Returns any flush or write error from the underlying writer or
+// [writeStyledTable].
+//
+// Example:
+//
+//	err := writeTable(cmd.OutOrStdout(), rows, mgr)
 func writeTable(w io.Writer, rows []listRow, mgr *envkit.Manager) error {
 	// Without color, use tabwriter for alignment.
 	if !mgr.Color {

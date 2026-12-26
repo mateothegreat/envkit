@@ -1,8 +1,15 @@
 // Command envkit is the CLI entry point for installing, upgrading,
 // uninstalling, and inspecting developer tools declared in packages.yaml.
 //
-// Root persistent flags (--config, --dry-run, --workers) are bound here and
-// shared with every subcommand group (`packages` and `config`).
+// Purpose: wires process signal handling, root persistent flags (--config,
+// --dry-run, --workers), version reporting, and top-level command groups
+// (`packages` and `config`) into a single Cobra binary.
+//
+// Value: guarantees consistent manifest discovery, dry-run behavior, worker
+// concurrency limits, and graceful Ctrl+C cancellation across every subcommand.
+//
+// Impact: changing persistent flag names, shorthands, or PersistentPreRun
+// behavior affects every subcommand and user shell script invoking `envkit`.
 package main
 
 import (
@@ -16,8 +23,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// main executes the root Cobra command and exits with status 1 on failure.
-// Error messages are printed by Cobra itself.
+// main runs the root Cobra command with two-stage SIGINT/SIGTERM cancellation
+// and exits with status 1 on failure.
+//
+// On the first interrupt signal the command context is cancelled and default
+// signal handling is restored so a second signal terminates immediately. Error
+// messages are printed by Cobra itself.
 func main() {
 	// Ctrl+C (or SIGTERM) cancels the command context so running installs
 	// and upgrades stop. After the first signal the default behavior is
@@ -36,10 +47,26 @@ func main() {
 
 // newRootCmd constructs the top-level `envkit` Cobra command, binds global
 // persistent flags onto a shared [packages.Options] struct, and attaches all
-// subcommand groups.
+// subcommand groups (`packages` and `config`).
 //
-// SilenceUsage is enabled so runtime errors (such as a failed package install)
-// do not dump the full CLI help text after the error message.
+// Purpose: isolates command-tree construction from process globals so tests
+// can instantiate fresh root commands with captured I/O streams.
+//
+// Value: every subcommand receives resolved options via PersistentPreRun and
+// consistent `--version`/`-v` formatting without duplicating flag setup.
+//
+// Impact: SilenceUsage is enabled so runtime errors (such as a failed package
+// install) do not dump CLI help text after the error message. Note: because
+// `-v` is bound on root for `--version`, subcommands that also declare `-v`
+// (such as `--verbose`) shadow it locally.
+//
+// Returns a configured *cobra.Command ready for Execute or ExecuteContext.
+//
+// Examples:
+//
+//	cmd := newRootCmd()
+//	cmd.SetArgs([]string{"config", "path", "--quiet"})
+//	_ = cmd.Execute()
 func newRootCmd() *cobra.Command {
 	opts := &packages.Options{}
 

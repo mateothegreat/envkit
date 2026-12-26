@@ -1,12 +1,18 @@
 // Package envkit loads, validates, edits, and manages tool installations
-// declared in a packages.yaml file.
+// declared in a packages.yaml manifest.
 //
-// Each entry in packages.yaml names a package provider (such as asdf, brew,
-// go, npm, pnpm, curl, or helm). Package envkit defines the core data types,
-// configuration operations, command runner abstraction, and concurrency
-// orchestrator ([Manager]), while concrete provider implementations live in
-// the sibling package github.com/mateothegreat/envkit/envkit/providers so they can be
-// injected via [Manager.Providers] without creating an import cycle.
+// Purpose: provide a single library for manifest parsing, comment-preserving
+// YAML editing, dependency resolution, package filtering, command execution,
+// version detection, and concurrent provider orchestration.
+//
+// Value: CLI subcommands and Go callers share one validated manifest schema,
+// deterministic topological ordering, and uniform dry-run/progress/memoization
+// behavior across all package providers.
+//
+// Impact: every `envkit` CLI subcommand and every provider in
+// `github.com/mateothegreat/envkit/envkit/providers` depends on this package.
+// Concrete provider implementations live in `envkit/providers` and are injected
+// via [Manager.Providers] to avoid an import cycle.
 package envkit
 
 import (
@@ -22,36 +28,54 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Dependency references another package (by its [Package.Label]) that must be
-// installed before the declaring package.
+// Dependency references another package in the same [Config] (by its
+// [Package.Label]) that must be installed before the declaring package.
+//
+// Zero value has an empty Name and fails [Config.Validate].
 type Dependency struct {
-	// Name is the label of the required package in packages.yaml.
+	// Name is the [Package.Label] of the required package in packages.yaml.
 	Name string `yaml:"name"`
 }
 
 // Package represents a single tool entry under the `plugins` list in
 // packages.yaml.
 //
-// Not every field applies to every provider: for example, `URL` is required by
-// go, curl, and helm, optional for asdf (when adding a non-default plugin
-// repo), and rejected by brew, npm, and pnpm (which use registry/formula names
-// instead). Use [Config.Validate] to check provider-specific field rules.
+// Role and lifecycle: decoded from YAML via [Load], validated via
+// [Config.Validate], and passed by value to [Manager] and [Provider] methods.
+// Safe to copy; slice fields (Args, Tags, Dependencies, Commands) share
+// backing arrays on shallow copy.
+//
+// Zero value: structurally valid, but fails [Config.Validate] because
+// [Package.Label] is empty.
+//
+// Field invariants (enforced by [Config.Validate]):
+//   - At least one of Name or Executable must be non-empty.
+//   - URL rules are provider-specific via [URLChecker] (required by go, curl,
+//     github, git, and helm; optional for asdf, uvx, and pip; rejected by brew,
+//     npm, pnpm, and macports).
+//   - Interpreter is valid only for `curl`; Args requires `curl` with a
+//     non-empty Interpreter.
+//   - Save is valid only for `git`; Cask and Tap are valid only for `brew`.
+//   - Tags entries cannot be empty or whitespace-only.
 type Package struct {
 	// Name is the primary human-readable identifier used on the CLI (for
 	// example `envkit packages install <name>`). When empty,
 	// [Package.Label] falls back to Executable.
 	Name string `yaml:"name,omitempty"`
 	// Executable is the binary name placed on PATH by the package (for
-	// example `rg` for `ripgrep`). Used by PATH-based status checks and by
-	// providers that locate installed binaries on disk.
+	// example `rg` for `ripgrep`). Used by PATH-based status checks,
+	// [Manager.Inspect], and providers that locate installed binaries on disk.
 	Executable string `yaml:"executable,omitempty"`
-	// Provider names the package manager responsible for this entry (such as
-	// "asdf", "brew", "go", "npm", "pnpm", "curl", or "helm"). An empty
-	// provider causes [Manager] actions to skip the entry rather than fail.
+	// Provider names the package manager responsible for this entry (built-in:
+	// "asdf", "brew", "go", "npm", "pnpm", "curl", "github", "git", "helm",
+	// "macports", "pip", "uvx"). An empty provider causes [Manager] actions to
+	// skip the entry rather than fail.
 	Provider string `yaml:"provider,omitempty"`
 	// URL is the provider-specific installation source: a Go module path
-	// without scheme for `go`, an HTTP(S) binary URL for `curl`, a plugin URL
-	// for `helm`, or a git plugin repository URL for `asdf`. Human-facing
+	// without scheme for `go`, an HTTP(S) binary or script URL for `curl`, an
+	// `owner/repo` slug or GitHub URL for `github`, a git clone URL for `git`,
+	// a plugin URL for `helm`, an optional plugin repo URL for `asdf`, or an
+	// optional `git+`/`http(s)://` URL for `uvx`/`pip`. Human-facing
 	// documentation links belong in Docs instead.
 	URL string `yaml:"url,omitempty"`
 	// Version pins a specific release (for example "0.27.0"). When empty,
@@ -62,20 +86,21 @@ type Package struct {
 	// "robscott/tap/kube-capacity" or a scoped npm package).
 	Package string `yaml:"package,omitempty"`
 	// Tap specifies a Homebrew tap (for example "robscott/tap") that `brew`
-	// ensures is tapped before installing or upgrading the formula.
+	// ensures is tapped before installing or upgrading the formula. Only valid
+	// for `brew`.
 	Tap string `yaml:"tap,omitempty"`
 	// Cask, when true on a `brew` package, passes `--cask` to Homebrew install,
 	// upgrade, uninstall, and status commands instead of treating the entry as
-	// a formula.
+	// a formula. Only valid for `brew`.
 	Cask bool `yaml:"cask,omitempty"`
-	// Target overrides the destination directory for binary-installing
-	// providers (`github` and `curl`), taking precedence over
-	// [Config.InstallPath] (for example "/usr/local/bin"). A leading "~" is
-	// expanded to the user's home directory.
+	// Target overrides the destination directory for `github`, `curl`, and
+	// `git` providers, taking precedence over [Config.InstallPath] (for example
+	// "/usr/local/bin"). A leading "~" is expanded to the user's home
+	// directory.
 	Target string `yaml:"target,omitempty"`
 	// Interpreter, when set on a `curl` package, causes the downloaded URL to
 	// be executed via `<interpreter> <downloaded-script>` instead of being
-	// saved directly as an executable binary.
+	// saved directly as an executable binary. Only valid for `curl`.
 	Interpreter string `yaml:"interpreter,omitempty"`
 	// Args lists arguments passed to the installer script of a `curl` package
 	// that sets Interpreter, as `<interpreter> <script> <args...>`. Use it to
@@ -85,7 +110,7 @@ type Package struct {
 	// Save, when true on a `git` package, keeps the cloned repository at Target
 	// (or `<InstallPath>/<label>`). When false, `git` clones into a temporary
 	// directory, runs any post-install Commands inside that checkout, and
-	// deletes the temporary directory afterward.
+	// deletes the temporary directory afterward. Only valid for `git`.
 	Save bool `yaml:"save,omitempty"`
 	// Sudo, when true, executes post-install Commands (and curl installer
 	// scripts/installs) through `sudo`.
@@ -106,19 +131,23 @@ type Package struct {
 	Commands []string `yaml:"commands,omitempty"`
 }
 
-// Config is the top-level YAML structure of a packages.yaml file.
+// Config is the top-level YAML structure of a packages.yaml manifest.
+//
+// Role and lifecycle: produced by [Load] or constructed in memory for
+// validation and selection. Zero value is usable (empty plugin list and default
+// install path).
 type Config struct {
-	// InstallPath is the destination directory for binaries downloaded by the
-	// `curl` provider. A leading "~" is expanded to the user's home directory.
-	// When empty, the curl provider defaults to "~/.local/bin".
+	// InstallPath is the default destination directory for `curl`, `github`,
+	// and saved `git` providers (unless overridden by [Package.Target]). A
+	// leading "~" is expanded to the user's home directory; when empty,
+	// providers default to "~/.local/bin".
 	InstallPath string `yaml:"install_path,omitempty"`
 	// Plugins is the ordered list of packages managed by envkit.
 	Plugins []Package `yaml:"plugins"`
 }
 
-// Label returns the canonical name used to address p on the command line and
-// in progress output. If Name is empty, it falls back to Executable so minimal
-// entries that only declare an executable still have a usable identifier.
+// Label returns the canonical identifier for p: p.Name when non-empty,
+// otherwise p.Executable (or "" if both are empty).
 func (p Package) Label() string {
 	if p.Name != "" {
 		return p.Name
@@ -126,9 +155,7 @@ func (p Package) Label() string {
 	return p.Executable
 }
 
-// VersionOrLatest returns p.Version when set, or "latest" when p.Version is
-// empty. Providers call this instead of reading Version directly so omitted
-// versions behave consistently across all providers.
+// VersionOrLatest returns p.Version when non-empty, or "latest" otherwise.
 func (p Package) VersionOrLatest() string {
 	if p.Version == "" {
 		return "latest"
@@ -136,9 +163,8 @@ func (p Package) VersionOrLatest() string {
 	return p.Version
 }
 
-// PkgName returns the package identifier passed to provider commands (such as
-// `brew install` or `npm install -g`). It prefers p.Package when set and falls
-// back to [Package.Label].
+// PkgName returns the package identifier passed to provider commands:
+// p.Package when non-empty, otherwise [Package.Label].
 func (p Package) PkgName() string {
 	if p.Package != "" {
 		return p.Package
@@ -146,10 +172,10 @@ func (p Package) PkgName() string {
 	return p.Label()
 }
 
-// BinName returns the executable filename installed by p. It prefers
-// p.Executable when set; otherwise it derives the binary name from the last
-// path segment of p.URL (stripping any "@version" suffix), which matches how
-// `go install` names compiled binaries.
+// BinName returns the executable filename for p: p.Executable when non-empty,
+// otherwise the last path segment of p.URL before any "@version" suffix
+// (matching `go install` naming). Note: when both Executable and URL are empty,
+// [path.Base] returns ".".
 func (p Package) BinName() string {
 	if p.Executable != "" {
 		return p.Executable
@@ -157,13 +183,34 @@ func (p Package) BinName() string {
 	return path.Base(strings.SplitN(p.URL, "@", 2)[0])
 }
 
-// Load reads and unmarshals the YAML file at path file into a [Config].
+// Load reads and decodes the YAML manifest at file into a [Config].
 //
-// Parameters:
-//   - file: filesystem path to the packages YAML file (for example "packages.yaml").
+// Purpose: parse a packages.yaml file into strongly typed Go structs before
+// validation, selection, or editing.
 //
-// Returns the parsed [Config], or an error wrapped with file context if
-// reading or YAML decoding fails. Load does not run [Config.Validate].
+// Value: wraps filesystem and YAML syntax errors with file path context so
+// CLI error output names the failing manifest.
+//
+// Impact: invoked by every `envkit packages` subcommand and by [AddPackage] /
+// [UpsertPackage]. Performs a single file read; does not call
+// [Config.Validate] and accepts empty YAML files (returning an empty [Config]).
+//
+// Arguments:
+//   - file: filesystem path to the packages YAML file (for example
+//     "packages.yaml").
+//
+// Returns the decoded [*Config], or an error wrapping the underlying [os.ReadFile]
+// or yaml.v3 decode error. Safe for concurrent reads of the same file.
+//
+// Examples:
+//
+//	cfg, err := envkit.Load("packages.yaml")
+//	if err != nil {
+//		return err
+//	}
+//	if err := cfg.Validate(providers.All()); err != nil {
+//		return err
+//	}
 func Load(file string) (*Config, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -177,28 +224,47 @@ func Load(file string) (*Config, error) {
 }
 
 // URLChecker is an optional interface implemented by a [Provider] that imposes
-// rules on [Package.URL] (for example requiring a module path without scheme,
-// requiring an http(s) URL, or disallowing URLs altogether). [Config.Validate]
-// type-asserts each provider to URLChecker when validating entries.
+// validation rules on [Package.URL] (or provider-specific fields such as
+// [Package.Tap]). [Config.Validate] type-asserts each provider to URLChecker.
 type URLChecker interface {
-	// CheckURL inspects p.URL and returns a descriptive error if p violates
-	// the provider's URL requirements, or nil when valid.
+	// CheckURL inspects p and returns a descriptive error if p violates the
+	// provider's URL or source constraints, or nil when valid.
 	CheckURL(p Package) error
 }
 
-// Validate checks every entry in c.Plugins for configuration mistakes that
-// would otherwise fail mid-run: missing names/executables, duplicate package
-// labels, unknown provider names, and provider-specific URL errors via
-// [URLChecker].
+// Validate checks every entry in c.Plugins for manifest errors before any
+// provider commands run.
 //
-// Entries with an empty Provider are permitted and skipped during validation
-// because [Manager] intentionally skips provider-less entries at runtime.
+// Purpose: catch schema, provider-field, dependency, and cycle mistakes up
+// front so batch installs do not fail halfway through.
 //
-// Parameters:
-//   - providers: registry mapping provider names to [Provider] implementations
-//     (typically providers.All()).
+// Value: collects every error in a single pass via [errors.Join] instead of
+// stopping on the first invalid entry, letting users fix all issues at once.
 //
-// Returns all discovered problems combined via [errors.Join], or nil if valid.
+// Impact: called by CLI loaders, interactive wizards, and `packages doctor`
+// prior to mutating disk or invoking providers. Checks performed:
+//   - Every entry must have a non-empty [Package.Label] and labels must be unique.
+//   - Entries with a non-empty Provider must match a key in providers, pass
+//     [URLChecker.CheckURL] (if implemented), restrict Interpreter/Args to
+//     `curl` (Args requiring Interpreter), restrict Save to `git`, restrict
+//     Cask and Tap to `brew`, and have no whitespace-only Tags.
+//   - Entries with an empty Provider skip provider/field/tag checks because
+//     [Manager] intentionally skips provider-less entries at runtime.
+//   - Every [Dependency] must have a non-empty Name matching a label in
+//     c.Plugins, and the dependency graph must be acyclic.
+//
+// Arguments:
+//   - providers: map of supported provider names to [Provider] implementations
+//     (typically providers.All()); nil causes any non-empty Provider to fail.
+//
+// Returns nil when valid, or an [errors.Join] multi-error listing every problem.
+// Does not mutate c; safe for concurrent calls on an immutable [Config].
+//
+// Examples:
+//
+//	if err := cfg.Validate(providers.All()); err != nil {
+//		return fmt.Errorf("invalid manifest: %w", err)
+//	}
 func (c *Config) Validate(providers map[string]Provider) error {
 	var errs []error
 	seen := make(map[string]bool, len(c.Plugins))
@@ -224,19 +290,38 @@ func (c *Config) Validate(providers map[string]Provider) error {
 			}
 		}
 		if p.Interpreter != "" && p.Provider != "curl" {
-			errs = append(errs, fmt.Errorf("plugins[%d] %q: interpreter is only supported for curl provider", i, label))
+			errs = append(
+				errs,
+				fmt.Errorf("plugins[%d] %q: interpreter is only supported for curl provider", i, label),
+			)
 		}
 		if len(p.Args) > 0 && (p.Provider != "curl" || p.Interpreter == "") {
-			errs = append(errs, fmt.Errorf("plugins[%d] %q: args is only supported for curl provider with interpreter", i, label))
+			errs = append(
+				errs,
+				fmt.Errorf(
+					"plugins[%d] %q: args is only supported for curl provider with interpreter",
+					i,
+					label,
+				),
+			)
 		}
 		if p.Save && p.Provider != "git" {
-			errs = append(errs, fmt.Errorf("plugins[%d] %q: save is only supported for git provider", i, label))
+			errs = append(
+				errs,
+				fmt.Errorf("plugins[%d] %q: save is only supported for git provider", i, label),
+			)
 		}
 		if p.Cask && p.Provider != "brew" {
-			errs = append(errs, fmt.Errorf("plugins[%d] %q: cask is only supported for brew provider", i, label))
+			errs = append(
+				errs,
+				fmt.Errorf("plugins[%d] %q: cask is only supported for brew provider", i, label),
+			)
 		}
 		if p.Tap != "" && p.Provider != "brew" {
-			errs = append(errs, fmt.Errorf("plugins[%d] %q: tap is only supported for brew provider", i, label))
+			errs = append(
+				errs,
+				fmt.Errorf("plugins[%d] %q: tap is only supported for brew provider", i, label),
+			)
 		}
 		for _, tag := range p.Tags {
 			if strings.TrimSpace(tag) == "" {
@@ -260,41 +345,80 @@ func (c *Config) Validate(providers map[string]Provider) error {
 	return errors.Join(errs...)
 }
 
-// ErrPackageExists is wrapped by [AddPackage] when a package with the same
-// label is already present in the packages file.
+// ErrPackageExists is wrapped by [AddPackage] when an entry with the same
+// [Package.Label] already exists in the manifest; match it with [errors.Is].
 var ErrPackageExists = errors.New("already exists")
 
-// AddPackage appends p to the `plugins` sequence in file, sorts all entries
+// AddPackage inserts p into the `plugins` sequence of file, sorts all entries
 // ascending by label (case-insensitive, with case-sensitive tie-breaking), and
-// writes the result back to file.
+// writes the updated YAML back to file.
 //
-// It manipulates the raw yaml.v3 AST ([yaml.Node]) rather than round-tripping
-// through [Config] so comments, top-level keys (like `install_path`), and
-// existing field ordering are preserved.
+// Purpose: add a new package entry to packages.yaml without clobbering user
+// comments, formatting, top-level keys, or leading "---" markers.
 //
-// Parameters:
-//   - file: filesystem path to the packages YAML file to modify in place.
-//   - p: package entry to insert; fails if another entry already has the same
-//     [Package.Label].
+// Value: callers get comment-preserving AST updates and canonical alphabetical
+// sorting while failing fast on duplicate labels.
 //
-// Returns an error wrapping [ErrPackageExists] if the package already exists,
-// or an error if the file cannot be read or parsed, the `plugins` key is
-// missing/malformed, or writing fails.
+// Impact: rewrites file in place via [os.WriteFile] (mode 0644, non-atomic).
+// Does not call [Config.Validate]; callers must validate p beforehand.
+//
+// Why it exists: round-tripping through [Config] via yaml.Marshal strips all
+// user comments and resets field layout, so editing uses the raw [yaml.Node] AST.
+//
+// Arguments:
+//   - file: filesystem path to an existing packages YAML file containing a
+//     top-level `plugins` sequence.
+//   - p: package entry to insert; fails with [ErrPackageExists] if any entry
+//     already has the same [Package.Label].
+//
+// Returns an error wrapping [ErrPackageExists] on duplicate label, or an I/O
+// or YAML structure error if reading, parsing, encoding, or writing fails.
+// Not safe for concurrent writes to the same file.
+//
+// Examples:
+//
+//	err := envkit.AddPackage("packages.yaml", envkit.Package{
+//		Name:     "jq",
+//		Provider: "brew",
+//	})
+//	if errors.Is(err, envkit.ErrPackageExists) {
+//		// package already declared
+//	}
 func AddPackage(file string, p Package) error {
 	return writePackage(file, p, false)
 }
 
-// UpsertPackage replaces the existing entry in file whose label matches
-// p.Label() or appends p when no matching entry exists, keeps the `plugins`
-// sequence sorted ascending by label, and writes the result back to file.
+// UpsertPackage replaces the first entry in file whose label matches p.Label()
+// or appends p if no match exists, re-sorts the `plugins` sequence ascending by
+// label, and writes the updated YAML AST back to file.
 //
-// Parameters:
-//   - file: filesystem path to the packages YAML file to modify in place.
-//   - p: package entry to insert or replace.
+// Purpose: support editing existing entries (`packages edit`, `packages browse`,
+// `packages add --force`) while preserving surrounding YAML comments and keys.
+//
+// Impact: rewrites file in place via [os.WriteFile] (mode 0644, non-atomic).
+// Does not call [Config.Validate] and does not rewrite references in other
+// packages when a package is renamed.
+//
+// Arguments:
+//   - file: filesystem path to an existing packages YAML file.
+//   - p: package entry to insert or replace, matched by [Package.Label].
+//
+// Returns any read, parse, encode, or write error. Not safe for concurrent
+// writes to the same file.
+//
+// Examples:
+//
+//	err := envkit.UpsertPackage("packages.yaml", envkit.Package{
+//		Name:     "jq",
+//		Provider: "brew",
+//		Version:  "1.7.1",
+//	})
 func UpsertPackage(file string, p Package) error {
 	return writePackage(file, p, true)
 }
 
+// writePackage implements [AddPackage] (replace=false) and [UpsertPackage]
+// (replace=true) on the yaml.v3 AST so comments and top-level keys survive.
 func writePackage(file string, p Package, replace bool) error {
 	cfg, err := Load(file)
 	if err != nil {
@@ -342,16 +466,26 @@ func writePackage(file string, p Package, replace bool) error {
 // RemovePackage deletes the first entry in file's `plugins` sequence whose
 // label matches name and writes the updated YAML AST back to file.
 //
-// Using [yaml.Node] preserves surrounding comments, formatting, and top-level
-// keys in the file.
+// Purpose: remove a package from packages.yaml while keeping surrounding user
+// comments, formatting, and top-level keys intact.
 //
-// Parameters:
-//   - file: filesystem path to the packages YAML file to modify in place.
-//   - name: package label (matching `name`, or `executable` when `name` is absent)
-//     to remove.
+// Impact: rewrites file in place via [os.WriteFile] (mode 0644, non-atomic).
+// Does not remove dangling references to name inside other packages'
+// Dependencies lists.
+//
+// Arguments:
+//   - file: filesystem path to an existing packages YAML file.
+//   - name: exact [Package.Label] (`name`, or `executable` when `name` is
+//     absent) to delete.
 //
 // Returns an error if name is not found or if reading, parsing, or writing
-// fails.
+// fails. Not safe for concurrent writes to the same file.
+//
+// Examples:
+//
+//	if err := envkit.RemovePackage("packages.yaml", "jq"); err != nil {
+//		return err
+//	}
 func RemovePackage(file, name string) error {
 	doc, seq, err := loadPluginsNode(file)
 	if err != nil {
@@ -371,20 +505,31 @@ func RemovePackage(file, name string) error {
 	return writeYAML(file, doc)
 }
 
-// AddDependencies appends each dependency in deps to every package listed in
-// pkgNames inside file, skipping dependencies already declared on a package,
-// and writes the updated YAML AST back to file.
+// AddDependencies appends each non-empty dependency in deps to every package
+// listed in pkgNames inside file, skipping dependencies already declared on
+// that package, and writes the updated YAML AST back to file when changed.
 //
-// Using [yaml.Node] preserves surrounding comments, formatting, and top-level
-// keys in the file.
+// Purpose: persist `--depends-on` flags added during `packages install` without
+// reformatting the rest of packages.yaml.
 //
-// Parameters:
-//   - file: filesystem path to the packages YAML file to modify in place.
-//   - pkgNames: labels of existing packages in file to update.
-//   - deps: dependency package labels to append to each target package.
+// Impact: rewrites file in place (mode 0644, non-atomic) only if at least one
+// dependency was added; skips disk I/O entirely when pkgNames or deps is empty.
+// Replaces any malformed non-sequence `dependencies` field with a new sequence.
+// Does not validate that each dependency exists in file or check for cycles.
 //
-// Returns an error if any target package is not found or if reading, parsing,
-// encoding, or writing fails.
+// Arguments:
+//   - file: filesystem path to an existing packages YAML file.
+//   - pkgNames: labels of existing packages to update; empty is a no-op.
+//   - deps: dependency labels to append; empty strings and duplicates are
+//     skipped.
+//
+// Returns an error before writing if any package in pkgNames is not found, or
+// if reading, parsing, encoding, or writing fails. Not safe for concurrent
+// writes to the same file.
+//
+// Examples:
+//
+//	err := envkit.AddDependencies("packages.yaml", []string{"fzf-tab"}, []string{"git"})
 func AddDependencies(file string, pkgNames, deps []string) error {
 	if len(pkgNames) == 0 || len(deps) == 0 {
 		return nil
@@ -451,20 +596,32 @@ func AddDependencies(file string, pkgNames, deps []string) error {
 	return writeYAML(file, doc)
 }
 
-// AddCommands appends each shell command in cmds to every package listed in
-// pkgNames inside file, skipping commands already declared on a package, and
-// writes the updated YAML AST back to file.
+// AddCommands appends each non-empty shell command in cmds to every package
+// listed in pkgNames inside file, skipping exact duplicates already declared
+// on that package, and writes the updated YAML AST back to file when changed.
 //
-// Using [yaml.Node] preserves surrounding comments, formatting, and top-level
-// keys in the file.
+// Purpose: persist `--command` flags supplied to `packages install` without
+// disturbing surrounding YAML comments or keys.
 //
-// Parameters:
-//   - file: filesystem path to the packages YAML file to modify in place.
-//   - pkgNames: labels of existing packages in file to update.
-//   - cmds: post-install shell commands to append to each target package.
+// Impact: rewrites file in place (mode 0644, non-atomic) only if at least one
+// command was added; skips disk I/O entirely when pkgNames or cmds is empty.
+// Replaces any malformed non-sequence `commands` field with a new sequence.
 //
-// Returns an error if any target package is not found or if reading, parsing,
-// or writing fails.
+// Arguments:
+//   - file: filesystem path to an existing packages YAML file.
+//   - pkgNames: labels of existing packages to update; empty is a no-op.
+//   - cmds: post-install shell command strings to append; empty strings and
+//     exact duplicates are skipped.
+//
+// Returns an error before writing if any package in pkgNames is not found, or
+// if reading, parsing, or writing fails. Not safe for concurrent writes to the
+// same file.
+//
+// Examples:
+//
+//	err := envkit.AddCommands("packages.yaml", []string{"diff-so-fancy"}, []string{
+//		`git config --global core.pager "diff-so-fancy | less --tabs=4 -RF"`,
+//	})
 func AddCommands(file string, pkgNames, cmds []string) error {
 	if len(pkgNames) == 0 || len(cmds) == 0 {
 		return nil
@@ -527,14 +684,30 @@ func AddCommands(file string, pkgNames, cmds []string) error {
 	return writeYAML(file, doc)
 }
 
-// AddTags appends each tag in tags to every package listed in pkgNames inside
-// file, skipping tags already declared on a package (case-insensitive), and
-// writes the updated YAML AST back to file.
+// AddTags appends each trimmed, non-empty tag in tags to every package listed
+// in pkgNames inside file, skipping tags already present (case-insensitive),
+// and writes the updated YAML AST back to file when changed.
 //
-// Parameters:
-//   - file: filesystem path to the packages YAML file to modify in place.
-//   - pkgNames: labels of existing packages in file to update.
-//   - tags: tag strings to append to each target package.
+// Purpose: persist `--tags` flags supplied to `packages install` while
+// preserving original tag casing on new entries and keeping YAML comments.
+//
+// Impact: rewrites file in place (mode 0644, non-atomic) only if at least one
+// tag was added; skips disk I/O entirely when pkgNames or tags is empty.
+// Replaces any malformed non-sequence `tags` field with a new sequence.
+//
+// Arguments:
+//   - file: filesystem path to an existing packages YAML file.
+//   - pkgNames: labels of existing packages to update; empty is a no-op.
+//   - tags: tag strings to append; trimmed whitespace-only entries and
+//     case-insensitive duplicates are skipped.
+//
+// Returns an error before writing if any package in pkgNames is not found, or
+// if reading, parsing, or writing fails. Not safe for concurrent writes to the
+// same file.
+//
+// Examples:
+//
+//	err := envkit.AddTags("packages.yaml", []string{"kubectl", "k9s"}, []string{"k8s"})
 func AddTags(file string, pkgNames, tags []string) error {
 	if len(pkgNames) == 0 || len(tags) == 0 {
 		return nil
@@ -599,13 +772,29 @@ func AddTags(file string, pkgNames, tags []string) error {
 	return writeYAML(file, doc)
 }
 
-// SetSudo sets or clears the `sudo` flag on every package listed in pkgNames
-// inside file and writes the updated YAML AST back to file.
+// SetSudo sets `sudo: true` or removes the `sudo` key on every package listed
+// in pkgNames inside file and writes the updated YAML AST back to file when
+// changed.
 //
-// Parameters:
-//   - file: filesystem path to the packages YAML file to modify in place.
-//   - pkgNames: labels of existing packages in file to update.
-//   - sudo: whether to set `sudo: true` (or remove the key when false).
+// Purpose: persist `--sudo` overrides from `packages install` without
+// reformatting packages.yaml or leaving redundant `sudo: false` keys behind.
+//
+// Impact: rewrites file in place (mode 0644, non-atomic) only if at least one
+// entry changed; skips disk I/O entirely when pkgNames is empty.
+//
+// Arguments:
+//   - file: filesystem path to an existing packages YAML file.
+//   - pkgNames: labels of existing packages to update; empty is a no-op.
+//   - sudo: true sets/adds `sudo: true`; false deletes the `sudo` key if
+//     present.
+//
+// Returns an error before writing if any package in pkgNames is not found, or
+// if reading, parsing, or writing fails. Not safe for concurrent writes to the
+// same file.
+//
+// Examples:
+//
+//	err := envkit.SetSudo("packages.yaml", []string{"goto"}, true)
 func SetSudo(file string, pkgNames []string, sudo bool) error {
 	if len(pkgNames) == 0 {
 		return nil
@@ -657,15 +846,9 @@ func SetSudo(file string, pkgNames []string, sudo bool) error {
 	return writeYAML(file, doc)
 }
 
-// loadPluginsNode parses file into a yaml.v3 document AST and locates the
-// sequence node stored under the top-level `plugins` key.
-//
-// Parameters:
-//   - file: path to the YAML file to parse.
-//
-// Returns the root document node, the `plugins` sequence node, or an error if
-// the file is unreadable, invalid YAML, not a top-level mapping, or lacks a
-// sequence-valued `plugins` key.
+// loadPluginsNode parses file into a yaml.v3 document AST and returns the root
+// document node and the top-level `plugins` sequence node, failing if the file
+// is not a top-level mapping or lacks a sequence-valued `plugins` key.
 func loadPluginsNode(file string) (*yaml.Node, *yaml.Node, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -692,12 +875,8 @@ func loadPluginsNode(file string) (*yaml.Node, *yaml.Node, error) {
 	return nil, nil, fmt.Errorf("%s: no plugins key", file)
 }
 
-// nodeLabel extracts the package label from a YAML mapping node, mirroring
-// [Package.Label]: it returns the non-empty `name` scalar if present, and
-// otherwise falls back to `executable` (or "" for non-mapping nodes).
-//
-// Parameters:
-//   - n: a single element node from the `plugins` YAML sequence.
+// nodeLabel extracts a package's canonical label from a YAML mapping node,
+// mirroring [Package.Label] (`name` if non-empty, else `executable`, or "").
 func nodeLabel(n *yaml.Node) string {
 	if n.Kind != yaml.MappingNode {
 		return ""
@@ -716,14 +895,9 @@ func nodeLabel(n *yaml.Node) string {
 	return execName
 }
 
-// writeYAML encodes doc with 2-space indentation and writes it to file.
-// Because yaml.v3 omits a leading "---\n" document start marker on encode,
-// writeYAML checks the existing file and re-prepends "---\n" when it was
-// originally present so diffs stay clean.
-//
-// Parameters:
-//   - file: destination path to overwrite.
-//   - doc: root [yaml.Node] document to serialize.
+// writeYAML encodes doc with 2-space indentation, re-prepends "---\n" if file
+// originally had one (yaml.v3 drops document start markers on encode), and
+// overwrites file with mode 0644.
 func writeYAML(file string, doc *yaml.Node) error {
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
@@ -742,15 +916,26 @@ func writeYAML(file string, doc *yaml.Node) error {
 	return os.WriteFile(file, out, 0o644)
 }
 
-// Select filters c.Plugins to the packages whose [Package.Label] matches names,
-// preserving the order given in names.
+// Select returns the packages in c.Plugins whose [Package.Label] matches
+// names, preserving the order (and any duplicates) given in names.
 //
-// Parameters:
-//   - names: package labels to select. When empty, all entries in c.Plugins
-//     are returned unchanged.
+// Purpose: resolve user-supplied positional package arguments to manifest
+// entries with clear unknown-package errors.
 //
-// Returns the selected slice, or an error on the first name that does not
-// exist in c.Plugins.
+// Impact: when names is empty, returns c.Plugins directly without copying
+// (callers must not mutate the returned slice in place if c remains in use).
+// If c.Plugins contains duplicate labels, later entries win in the lookup map.
+//
+// Arguments:
+//   - names: package labels to select; empty or nil selects all c.Plugins.
+//
+// Returns the matching slice, or an error naming the first unknown package.
+// Safe for concurrent calls on an immutable [Config].
+//
+// Examples:
+//
+//	pkgs, err := cfg.Select([]string{"jq", "rg"})
+//	all, err := cfg.Select(nil)
 func (c *Config) Select(names []string) ([]Package, error) {
 	if len(names) == 0 {
 		return c.Plugins, nil
@@ -770,16 +955,31 @@ func (c *Config) Select(names []string) ([]Package, error) {
 	return out, nil
 }
 
-// SelectWithDeps returns the packages matching names (or all packages in
-// c.Plugins when names is empty) together with all transitive dependencies,
-// ordered topologically so every dependency appears before any package that
-// requires it.
+// SelectWithDeps returns the packages matching names (or all c.Plugins when
+// names is empty) together with all transitive [Package.Dependencies],
+// topologically ordered so every dependency precedes every dependent.
 //
-// Parameters:
-//   - names: package labels to select; empty selects all entries in c.Plugins.
+// Purpose: compute the minimal install closure for `envkit packages install`
+// so installing a subset of packages also installs their prerequisites first.
 //
-// Returns the dependency-ordered slice, or an error if any requested package
-// or dependency is unknown or if a dependency cycle exists.
+// Value: callers receive a deduplicated, cycle-checked, dependency-ordered
+// slice ready to pass directly to [Manager.Install].
+//
+// Impact: used by `packages install`, `packages add --install`, and
+// `packages browse`. Passing expanded results through [topoSort] catches
+// dependency cycles even though the initial DFS traversal uses a visited set.
+//
+// Arguments:
+//   - names: package labels to select; empty or nil selects all c.Plugins.
+//
+// Returns the dependency-ordered slice, or an error if any requested label or
+// transitive dependency does not exist in c.Plugins or if a cycle exists.
+// Safe for concurrent calls on an immutable [Config].
+//
+// Examples:
+//
+//	// If "a" depends on "b" and "b" depends on "c", returns [c, b, a].
+//	pkgs, err := cfg.SelectWithDeps([]string{"a"})
 func (c *Config) SelectWithDeps(names []string) ([]Package, error) {
 	selected, err := c.Select(names)
 	if err != nil {
@@ -818,12 +1018,10 @@ func (c *Config) SelectWithDeps(names []string) ([]Package, error) {
 	return topoSort(expanded)
 }
 
-// topoSort orders pkgs so any dependency also present in pkgs precedes every
-// package that depends on it, preserving input order among independent
-// packages. It returns an error if a dependency cycle is detected.
-//
-// Parameters:
-//   - pkgs: slice of packages to order.
+// topoSort orders pkgs with a 3-color DFS (unvisited/visiting/visited) so
+// every dependency also present in pkgs precedes its dependents while keeping
+// input order among independent packages. Dependencies absent from pkgs are
+// ignored; cycles return an error naming a package in the cycle.
 func topoSort(pkgs []Package) ([]Package, error) {
 	byName := make(map[string]Package, len(pkgs))
 	for _, p := range pkgs {
@@ -865,8 +1063,9 @@ func topoSort(pkgs []Package) ([]Package, error) {
 	return out, nil
 }
 
-// HasAnyTag reports whether p declares at least one tag matching any non-empty
-// entry in tags (case-insensitive, surrounding whitespace ignored).
+// HasAnyTag reports whether p declares at least one tag matching any trimmed,
+// non-empty entry in tags (case-insensitive). Returns true when tags is empty
+// or contains only whitespace-only strings.
 func (p Package) HasAnyTag(tags []string) bool {
 	if len(tags) == 0 {
 		return true
@@ -889,9 +1088,9 @@ func (p Package) HasAnyTag(tags []string) bool {
 	return false
 }
 
-// FilterByTags returns the subset of pkgs that declare at least one tag in
-// tags (case-insensitive), preserving input order. When tags is empty, pkgs is
-// returned unchanged.
+// FilterByTags returns the subset of pkgs declaring at least one tag in tags
+// (case-insensitive, trimmed), preserving input order. When tags is empty,
+// pkgs is returned directly without copying.
 func FilterByTags(pkgs []Package, tags []string) []Package {
 	if len(tags) == 0 {
 		return pkgs
@@ -906,8 +1105,8 @@ func FilterByTags(pkgs []Package, tags []string) []Package {
 }
 
 // FilterByProviders returns the subset of pkgs whose Provider matches any
-// non-empty entry in providers (case-insensitive), preserving input order.
-// When providers is empty, pkgs is returned unchanged.
+// trimmed, non-empty entry in providers (case-insensitive), preserving input
+// order. When providers is empty or blank-only, pkgs is returned directly.
 func FilterByProviders(pkgs []Package, providers []string) []Package {
 	if len(providers) == 0 {
 		return pkgs
@@ -931,9 +1130,12 @@ func FilterByProviders(pkgs []Package, providers []string) []Package {
 	return out
 }
 
-// MatchesQuery reports whether query (case-insensitive substring) appears in
-// any field of p (name, executable, provider, url, version, package, tap,
-// target, interpreter, docs, description, tags, dependencies, or commands).
+// MatchesQuery reports whether trimmed query matches p (case-insensitive):
+// substring match against Name, Executable, Provider, URL, Version, Package,
+// Tap, Target, Interpreter, Docs, Description, Tags, Dependencies names, or
+// Commands, or exact match against "save", "sudo", or "cask" when the
+// corresponding boolean field is true (Args is not searched). Returns true
+// when trimmed query is empty.
 func (p Package) MatchesQuery(query string) bool {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
@@ -984,9 +1186,28 @@ func (p Package) MatchesQuery(query string) bool {
 	return false
 }
 
-// SearchPackages filters pkgs by tags (matching any given tag when non-empty)
-// and queries (matching any given query substring across package fields when
-// non-empty), preserving input order.
+// SearchPackages filters pkgs by tags and query terms, preserving input order.
+//
+// Purpose: power `envkit packages search` with combined tag filtering and
+// free-text matching across package metadata.
+//
+// Value: applies tag filtering and query matching in one consistent pass
+// (logical OR within tags, logical OR within queries, logical AND between the
+// two filters).
+//
+// Arguments:
+//   - pkgs: candidate packages to search.
+//   - queries: free-text terms tested via [Package.MatchesQuery]; blank entries
+//     are ignored, and an empty/blank-only slice disables query filtering.
+//   - tags: tag filter passed to [FilterByTags]; empty disables tag filtering.
+//
+// Returns the matching subset of pkgs (may alias pkgs directly when both
+// filters are empty). Safe for concurrent use.
+//
+// Examples:
+//
+//	matched := envkit.SearchPackages(cfg.Plugins, []string{"grep"}, []string{"search"})
+//	matched = envkit.SearchPackages(cfg.Plugins, []string{"k8s", "helm"}, nil)
 func SearchPackages(pkgs []Package, queries, tags []string) []Package {
 	filtered := FilterByTags(pkgs, tags)
 	var cleanQueries []string

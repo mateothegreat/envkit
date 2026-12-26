@@ -92,7 +92,10 @@ func TestTier1ProviderInstalledVersions(t *testing.T) {
 	}
 	// Verify brew list --versions was memoized (called only once despite 2 formulae!).
 	if runner.calls["brew list --versions"] != 1 {
-		t.Errorf("expected brew list --versions called once, got %d", runner.calls["brew list --versions"])
+		t.Errorf(
+			"expected brew list --versions called once, got %d",
+			runner.calls["brew list --versions"],
+		)
 	}
 }
 
@@ -113,7 +116,11 @@ func TestShortVersionAndTier2ResolveVersion(t *testing.T) {
 	// Tier 2 fallback: standalone github package probes executable via Manager.ResolveVersion.
 	dir := t.TempDir()
 	fakeBin := filepath.Join(dir, "mygh")
-	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\necho 'mygh version v2.4.1'\n"), 0o755); err != nil {
+	if err := os.WriteFile(
+		fakeBin,
+		[]byte("#!/bin/sh\necho 'mygh version v2.4.1'\n"),
+		0o755,
+	); err != nil {
 		t.Fatal(err)
 	}
 	mgr := &envkit.Manager{
@@ -125,7 +132,10 @@ func TestShortVersionAndTier2ResolveVersion(t *testing.T) {
 			return "", os.ErrNotExist
 		},
 	}
-	v := mgr.ResolveVersion(context.Background(), envkit.Package{Name: "mygh", Executable: "mygh", Provider: "github"})
+	v := mgr.ResolveVersion(
+		context.Background(),
+		envkit.Package{Name: "mygh", Executable: "mygh", Provider: "github"},
+	)
 	if v != "2.4.1" {
 		t.Fatalf("ResolveVersion(github) = %q, want 2.4.1", v)
 	}

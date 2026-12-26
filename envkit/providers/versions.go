@@ -1,3 +1,21 @@
+// Tier-1 version detection ([envkit.VersionProvider]) and newest-version
+// resolution ([envkit.LatestProvider]) implementations for built-in providers.
+//
+// Purpose: resolves installed versions in bulk during [envkit.Manager.InstalledVersions],
+// [envkit.Manager.ResolveVersion], and [envkit.Manager.Upgrade] without
+// spawning per-package `--version` probes.
+//
+// Value: most methods run one memoized query per provider per [envkit.Manager]
+// (reusing the same [envkit.Manager.Memo] keys as Status where possible), while
+// [GoProvider.InstalledVersion] inspects Go binary build metadata with zero
+// subprocesses.
+//
+// Impact: [CurlProvider] and [GitHubProvider] intentionally do not implement
+// [envkit.VersionProvider], so [envkit.Manager.ResolveVersion] falls back to
+// Tier-2 binary `--version` probing for standalone downloads. Every
+// InstalledVersion method returns "" (never an error) when the tool is not
+// installed or its version cannot be determined.
+
 package providers
 
 import (
@@ -11,9 +29,36 @@ import (
 	"github.com/mateothegreat/envkit/envkit"
 )
 
-// InstalledVersion returns the installed Homebrew formula or cask version from
-// the memoized `brew list --versions` / `brew list --cask --versions` output.
-func (BrewProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p envkit.Package) string {
+// InstalledVersion returns the installed Homebrew formula or cask version for
+// p from the memoized `brew list [--cask] --versions` output.
+//
+// Value: checks p.Cask's list first and falls back to the opposite list
+// (`!p.Cask`) so casks declared before `cask: true` existed still report a
+// version; when Homebrew lists multiple installed versions on one line,
+// returns the rightmost (newest) token.
+//
+// Impact: shares memo cache keys "brew list --versions" and
+// "brew list --cask --versions" with [BrewProvider.Status].
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `brew list`.
+//   - m: non-nil manager providing Memo and Query.
+//   - p: package entry; path.Base(p.PkgName()) is matched against column 1.
+//
+// Returns the installed version string, or "" if the query fails or p is not
+// installed. Safe for concurrent use via [envkit.Manager.Memo].
+//
+// Examples:
+//
+//	ver := (providers.BrewProvider{}).InstalledVersion(ctx, mgr, envkit.Package{
+//		Name:    "kube-capacity",
+//		Package: "robscott/tap/kube-capacity",
+//	})
+func (BrewProvider) InstalledVersion(
+	ctx context.Context,
+	m *envkit.Manager,
+	p envkit.Package,
+) string {
 	lookup := func(cask bool) string {
 		memoKey := "brew list --versions"
 		queryArgs := []string{"list", "--versions"}
@@ -43,12 +88,38 @@ func (BrewProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p e
 	return lookup(!p.Cask)
 }
 
-// LatestVersion returns the newest Homebrew version available for the
-// installed package p, using one memoized `brew outdated --json=v2` query for
-// all packages. A package missing from that list is already current, so its
-// installed version is returned. ok is false when the query fails, its output
-// cannot be parsed, or p is not installed.
-func (b BrewProvider) LatestVersion(ctx context.Context, m *envkit.Manager, p envkit.Package) (string, bool) {
+// LatestVersion implements [envkit.LatestProvider] by returning the newest
+// Homebrew version available for installed package p from a single memoized
+// `brew outdated --json=v2` query.
+//
+// Purpose: lets [envkit.Manager.Upgrade] skip slow serialized `brew upgrade`
+// commands for packages that are already current.
+//
+// Value: searches both `formulae` and `casks` arrays (matching
+// path.Base(e.Name) against path.Base(p.PkgName())); when p is absent from
+// `brew outdated`, assumes p is already current and returns its
+// [BrewProvider.InstalledVersion].
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `brew outdated` / `brew list`.
+//   - m: non-nil manager providing Memo and Query.
+//   - p: installed package entry to check.
+//
+// Returns (latest, true) when the newest version is known (either from
+// `brew outdated` or from [BrewProvider.InstalledVersion] when up to date), or
+// ("", false) when the query fails, JSON decoding fails, or p is not installed.
+// Safe for concurrent use via [envkit.Manager.Memo].
+//
+// Examples:
+//
+//	if latest, ok := (providers.BrewProvider{}).LatestVersion(ctx, mgr, pkg); ok {
+//		fmt.Println("latest:", latest)
+//	}
+func (b BrewProvider) LatestVersion(
+	ctx context.Context,
+	m *envkit.Manager,
+	p envkit.Package,
+) (string, bool) {
 	out, err := m.Memo("brew outdated --json=v2", func() (string, error) {
 		return m.Query(ctx, "brew", "outdated", "--json=v2")
 	})
@@ -82,7 +153,24 @@ func (b BrewProvider) LatestVersion(ctx context.Context, m *envkit.Manager, p en
 
 // InstalledVersion returns the active version for p from the memoized
 // `asdf current` output.
-func (AsdfProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p envkit.Package) string {
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `asdf current`.
+//   - m: non-nil manager providing Memo and Query.
+//   - p: package entry; p.Label() is matched against column 1.
+//
+// Returns the active version string, or "" if the query fails, p is absent, or
+// asdf reports an unset placeholder (starting with "_", or case-insensitively
+// equal to "no" or "not"). Safe for concurrent use via [envkit.Manager.Memo].
+//
+// Examples:
+//
+//	ver := (providers.AsdfProvider{}).InstalledVersion(ctx, mgr, envkit.Package{Name: "golang"})
+func (AsdfProvider) InstalledVersion(
+	ctx context.Context,
+	m *envkit.Manager,
+	p envkit.Package,
+) string {
 	out, err := m.Memo("asdf current", func() (string, error) {
 		return m.Query(ctx, "asdf", "current")
 	})
@@ -96,7 +184,8 @@ func (AsdfProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p e
 			continue
 		}
 		ver := f[1]
-		if ver == "" || strings.HasPrefix(ver, "_") || strings.EqualFold(ver, "no") || strings.EqualFold(ver, "not") {
+		if ver == "" || strings.HasPrefix(ver, "_") || strings.EqualFold(ver, "no") ||
+			strings.EqualFold(ver, "not") {
 			return ""
 		}
 		return ver
@@ -104,9 +193,30 @@ func (AsdfProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p e
 	return ""
 }
 
-// InstalledVersion returns the installed uv tool version from the memoized
-// `uv tool list` output.
-func (UvxProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p envkit.Package) string {
+// InstalledVersion returns the installed uv tool version for p from the
+// memoized `uv tool list` output, stripping any leading "v" prefix.
+//
+// Impact: shares the memo cache key "uv tool list" with [UvxProvider.Status].
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `uv tool list`.
+//   - m: non-nil manager providing Memo and Query.
+//   - p: package entry; matched after [pyBasePackage] and [normalizePyPkg].
+//
+// Returns the version string (without leading "v"), or "" if the query fails
+// or p is not listed. Safe for concurrent use via [envkit.Manager.Memo].
+//
+// Examples:
+//
+//	ver := (providers.UvxProvider{}).InstalledVersion(ctx, mgr, envkit.Package{
+//		Name:    "httptap",
+//		Package: "httptap[completion]",
+//	})
+func (UvxProvider) InstalledVersion(
+	ctx context.Context,
+	m *envkit.Manager,
+	p envkit.Package,
+) string {
 	out, err := m.Memo("uv tool list", func() (string, error) {
 		return m.Query(ctx, "uv", "tool", "list")
 	})
@@ -115,7 +225,8 @@ func (UvxProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p en
 	}
 	want := normalizePyPkg(pyBasePackage(p.PkgName()))
 	for _, line := range strings.Split(out, "\n") {
-		if line == "" || strings.HasPrefix(line, "-") || strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+		if line == "" || strings.HasPrefix(line, "-") || strings.HasPrefix(line, " ") ||
+			strings.HasPrefix(line, "\t") {
 			continue
 		}
 		f := strings.Fields(line)
@@ -126,9 +237,32 @@ func (UvxProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p en
 	return ""
 }
 
-// InstalledVersion returns the installed Python distribution version from the
-// memoized `pip3 list --format=freeze` output.
-func (PipProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p envkit.Package) string {
+// InstalledVersion returns the installed Python distribution version for p
+// from the memoized `pip3 list --format=freeze` output.
+//
+// Impact: shares the memo cache key "pip3 list --format=freeze" with
+// [PipProvider.Status]. Only `name==version` entries yield a version; editable
+// (`-e `) and direct-URL (`name @ url`) entries return "".
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `pip3 list`.
+//   - m: non-nil manager providing Memo and Query.
+//   - p: package entry; matched after [pyBasePackage] and [normalizePyPkg].
+//
+// Returns the pinned version string, or "" if unavailable. Safe for concurrent
+// use via [envkit.Manager.Memo].
+//
+// Examples:
+//
+//	ver := (providers.PipProvider{}).InstalledVersion(ctx, mgr, envkit.Package{
+//		Name:    "pre-commit",
+//		Package: "pre_commit",
+//	})
+func (PipProvider) InstalledVersion(
+	ctx context.Context,
+	m *envkit.Manager,
+	p envkit.Package,
+) string {
 	out, err := m.Memo("pip3 list --format=freeze", func() (string, error) {
 		return m.Query(ctx, "pip3", "list", "--format=freeze")
 	})
@@ -150,9 +284,33 @@ func (PipProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p en
 	return ""
 }
 
-// InstalledVersion returns the active MacPorts version from the memoized
-// `port installed` output.
-func (MacPortsProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p envkit.Package) string {
+// InstalledVersion returns the active MacPorts version for p from the memoized
+// `port installed` output, stripping the leading "@" and any "+variant" suffix.
+//
+// Impact: shares the memo cache key "port installed" with
+// [MacPortsProvider.Status]; inactive ports return "".
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `port installed`.
+//   - m: non-nil manager providing Memo and Query.
+//   - p: package entry; port name is normalized via [macportsBasePort] and
+//     matched case-insensitively.
+//
+// Returns the active port version (for example "7.1_0"), or "" if not actively
+// installed or the query fails. Safe for concurrent use via
+// [envkit.Manager.Memo].
+//
+// Examples:
+//
+//	ver := (providers.MacPortsProvider{}).InstalledVersion(ctx, mgr, envkit.Package{
+//		Name:    "ffmpeg",
+//		Package: "ffmpeg +gpl2",
+//	})
+func (MacPortsProvider) InstalledVersion(
+	ctx context.Context,
+	m *envkit.Manager,
+	p envkit.Package,
+) string {
 	out, err := m.Memo("port installed", func() (string, error) {
 		return m.Query(ctx, "port", "installed")
 	})
@@ -176,9 +334,28 @@ func (MacPortsProvider) InstalledVersion(ctx context.Context, m *envkit.Manager,
 	return ""
 }
 
-// InstalledVersion returns the installed Helm plugin version from the memoized
-// `helm plugin list` output.
-func (HelmProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p envkit.Package) string {
+// InstalledVersion returns the installed Helm plugin version for p from the
+// memoized `helm plugin list` output.
+//
+// Impact: shares the memo cache key "helm plugin list" with
+// [HelmProvider.Status] and skips the "NAME" header row.
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `helm plugin list`.
+//   - m: non-nil manager providing Memo and Query.
+//   - p: package entry; p.Label() is matched case-sensitively against column 1.
+//
+// Returns the column-2 version string, or "" if the query fails or p is absent.
+// Safe for concurrent use via [envkit.Manager.Memo].
+//
+// Examples:
+//
+//	ver := (providers.HelmProvider{}).InstalledVersion(ctx, mgr, envkit.Package{Name: "diff"})
+func (HelmProvider) InstalledVersion(
+	ctx context.Context,
+	m *envkit.Manager,
+	p envkit.Package,
+) string {
 	out, err := m.Memo("helm plugin list", func() (string, error) {
 		return m.Query(ctx, "helm", "plugin", "list")
 	})
@@ -195,9 +372,29 @@ func (HelmProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p e
 	return ""
 }
 
-// InstalledVersion returns the globally installed npm package version from the
-// memoized `npm list -g --depth=0 --json` output.
-func (NpmProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p envkit.Package) string {
+// InstalledVersion returns the globally installed npm package version for p
+// from the memoized `npm list -g --depth=0 --json` output.
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `npm list`.
+//   - m: non-nil manager providing Memo and Query.
+//   - p: package entry; p.PkgName() is looked up in top-level `dependencies`.
+//
+// Returns the trimmed version string, or "" if the query fails, JSON decoding
+// fails, or p is not a top-level global dependency. Safe for concurrent use
+// via [envkit.Manager.Memo].
+//
+// Examples:
+//
+//	ver := (providers.NpmProvider{}).InstalledVersion(ctx, mgr, envkit.Package{
+//		Name:    "opencode",
+//		Package: "@opencode/cli",
+//	})
+func (NpmProvider) InstalledVersion(
+	ctx context.Context,
+	m *envkit.Manager,
+	p envkit.Package,
+) string {
 	out, err := m.Memo("npm list -g --depth=0 --json", func() (string, error) {
 		return m.Query(ctx, "npm", "list", "-g", "--depth=0", "--json")
 	})
@@ -218,9 +415,27 @@ func (NpmProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p en
 	return ""
 }
 
-// InstalledVersion returns the globally installed pnpm package version from the
-// memoized `pnpm list -g --depth=0 --json` output.
-func (PnpmProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p envkit.Package) string {
+// InstalledVersion returns the globally installed pnpm package version for p
+// from the memoized `pnpm list -g --depth=0 --json` output.
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `pnpm list`.
+//   - m: non-nil manager providing Memo and Query.
+//   - p: package entry; p.PkgName() is searched across each returned JSON entry's
+//     top-level `dependencies` map.
+//
+// Returns the first non-empty trimmed version string found, or "" on query
+// failure, decode failure, or miss. Safe for concurrent use via
+// [envkit.Manager.Memo].
+//
+// Examples:
+//
+//	ver := (providers.PnpmProvider{}).InstalledVersion(ctx, mgr, envkit.Package{Name: "vercel"})
+func (PnpmProvider) InstalledVersion(
+	ctx context.Context,
+	m *envkit.Manager,
+	p envkit.Package,
+) string {
 	out, err := m.Memo("pnpm list -g --depth=0 --json", func() (string, error) {
 		return m.Query(ctx, "pnpm", "list", "-g", "--depth=0", "--json")
 	})
@@ -243,8 +458,28 @@ func (PnpmProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p e
 	return ""
 }
 
-// InstalledVersion inspects the Go binary's embedded module build info via
-// stdlib [debug/buildinfo.ReadFile] with zero subprocesses.
+// InstalledVersion reads the embedded Go module version from p's resolved
+// executable using [debug/buildinfo.ReadFile] without spawning any subprocess.
+//
+// Value: extracts exact module versions in microseconds using the Go standard
+// library, avoiding `go version -m` or `--version` subprocess overhead.
+//
+// Arguments:
+//   - ctx: unused; lookup is local filesystem metadata inspection.
+//   - m: non-nil manager providing optional LookPath override (defaults to
+//     [os/exec.LookPath]).
+//   - p: package entry whose p.BinName() is located on PATH.
+//
+// Returns the main module version with any leading "v" stripped, or "" when
+// p.BinName() is empty, not found on PATH, unreadable as a Go binary, or built
+// with version "(devel)". Safe for concurrent use.
+//
+// Examples:
+//
+//	ver := (providers.GoProvider{}).InstalledVersion(ctx, mgr, envkit.Package{
+//		Name:       "air",
+//		Executable: "air",
+//	})
 func (GoProvider) InstalledVersion(_ context.Context, m *envkit.Manager, p envkit.Package) string {
 	bin := p.BinName()
 	if bin == "" {
@@ -269,9 +504,32 @@ func (GoProvider) InstalledVersion(_ context.Context, m *envkit.Manager, p envki
 	return strings.TrimPrefix(v, "v")
 }
 
-// InstalledVersion returns the checked-out git tag (or short commit hash) for
-// saved git checkouts (`save: true`).
-func (GitProvider) InstalledVersion(ctx context.Context, m *envkit.Manager, p envkit.Package) string {
+// InstalledVersion returns the checked-out git tag (or abbreviated commit hash)
+// for a saved git repository (`p.Save == true`) via
+// `git -C <dest> describe --tags --always --abbrev=0`, stripping any leading
+// "v" prefix.
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `git describe`.
+//   - m: non-nil manager providing InstallPath and Query.
+//   - p: package entry; returns "" immediately when p.Save is false.
+//
+// Returns the tag or commit string without a leading "v", or "" when p is
+// unsaved, [gitTargetDir] fails, or `git describe` fails. Runs one unmemoized
+// `git` subprocess per saved package.
+//
+// Examples:
+//
+//	ver := (providers.GitProvider{}).InstalledVersion(ctx, mgr, envkit.Package{
+//		Name:   "fzf-tab",
+//		Target: "~/.zsh/fzf-tab",
+//		Save:   true,
+//	})
+func (GitProvider) InstalledVersion(
+	ctx context.Context,
+	m *envkit.Manager,
+	p envkit.Package,
+) string {
 	if !p.Save {
 		return ""
 	}

@@ -8,58 +8,99 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Options holds the root persistent flags shared across all `envkit packages`
-// subcommands, plus config-derived values populated during [loadPackages].
+// Options holds root persistent flags shared across all `envkit packages`
+// subcommands along with manifest-derived state cached during loading.
+//
+// Purpose: decouples subcommands from global flag variables so tests and
+// callers can construct isolated command trees with explicit manifest paths
+// and concurrency limits.
+//
+// Value: passes resolved manifest path, dry-run mode, worker concurrency, and
+// top-level `install_path` uniformly from Cobra flag parsing down to
+// [envkit.Manager].
+//
+// Impact: mutated in place by [Options.Resolve] (sets File) and by
+// [loadPackages], [loadPackagesWithDeps], and [executeAdd] (caches
+// installPath). The zero value is usable once [Options.Resolve] is called;
+// Workers <= 0 falls back to [envkit.DefaultWorkers] inside [envkit.Manager].
 type Options struct {
-	// Config is the base config directory (or direct packages file path) from
-	// `--config` / `-c`. Overrides ENVKIT_PATH and default directory search.
+	// Config is the base config directory or direct packages file path from
+	// `--config` / `-c`. When non-empty, [Options.Resolve] always overrides
+	// File, ENVKIT_PATH, and default directory search.
 	Config string
-	// File is the resolved path to the packages YAML file. Populated by
-	// [Options.Resolve] from Config, ENVKIT_PATH, or default search (tests may
-	// also set it directly).
+	// File is the resolved path to the packages YAML manifest. Populated by
+	// [Options.Resolve], or set directly by tests when Config is empty.
 	File string
-	// DryRun prints mutating commands without executing them (--dry-run / -n).
+	// DryRun prints mutating commands without executing them or modifying
+	// File (`--dry-run` / `-n`).
 	DryRun bool
-	// Workers sets concurrency for status checks and parallel provider installs
-	// (--workers / -w).
+	// Workers sets concurrency for status checks and parallel provider
+	// installs (`--workers` / `-w`). Values <= 0 use [envkit.DefaultWorkers].
 	Workers int
 
 	// installPath caches the top-level `install_path` read from File by
-	// loadPackages so newManager can pass it to [envkit.Manager.InstallPath].
+	// [loadPackagesMode] or [executeAdd] so [newManager] can forward it to
+	// [envkit.Manager.InstallPath].
 	installPath string
 }
 
-// Resolve populates opts.File from `--config`, `ENVKIT_PATH`, recursive upward
-// `.envkit/` discovery, `~/.envkit/`, `~/.config/envkit/`, and
-// `./packages.yaml` when not already set directly.
+// Resolve populates o.File using [envkit.ResolvePackagesFile] when o.Config is
+// set or o.File is empty.
+//
+// Purpose: establishes a single manifest resolution precedence across all
+// subcommands and shell completion callbacks.
+//
+// Value: lets tests and callers pin o.File directly (leaving o.Config empty)
+// without PersistentPreRun overwriting it, while still honoring `--config`.
+//
+// Impact: performs read-only filesystem stat probes via
+// [envkit.ResolvePackagesFile] (checking `--config`, `ENVKIT_PATH`, upward
+// `.envkit/`, `~/.envkit/`, `~/.config/envkit/`, and `./packages.yaml`) and
+// mutates o.File in place. Never creates files or directories.
+//
+// Examples:
+//
+//	opts := &packages.Options{Config: "/tmp/envkit"}
+//	opts.Resolve() // sets opts.File to "/tmp/envkit/packages.yaml"
+//
+//	pinned := &packages.Options{File: "/tmp/custom.yaml"}
+//	pinned.Resolve() // keeps "/tmp/custom.yaml" unchanged
 func (o *Options) Resolve() {
 	if o.Config != "" || o.File == "" {
 		o.File = envkit.ResolvePackagesFile(envkit.DefaultPathOptions(o.Config))
 	}
 }
 
-// loadPackages reads opts.File, validates every entry against all built-in
-// providers via [envkit.Config.Validate], saves cfg.InstallPath onto opts, and
-// returns the packages selected by names (or all packages when names is empty).
+// loadPackages loads and validates opts.File, caches cfg.InstallPath on opts,
+// and returns the packages matching names (or every package when names is empty).
 //
-// Parameters:
-//   - opts: shared CLI options providing File and receiving installPath.
-//   - names: package labels requested by the user via positional args;
-//     empty means select all entries in the file.
+// Purpose: centralizes manifest loading, schema/provider validation, and
+// package selection so subcommands never execute against an invalid manifest.
 //
-// Returns the selected packages, or an error if loading, validation, or
-// selection fails.
+// Value: callers receive validated [envkit.Package] entries and get
+// opts.installPath populated automatically for subsequent [newManager] calls.
+//
+// Impact: reads opts.File from disk and mutates opts.installPath as a side
+// effect. Validation errors are wrapped with opts.File for user diagnostics.
+//
+// Arguments:
+//   - opts: non-nil CLI options providing File and receiving installPath.
+//   - names: package labels requested by the user; empty selects all entries.
+//
+// Returns the selected packages, or an error if reading, YAML parsing,
+// validation against [providers.All], or selection fails.
+//
+// Examples:
+//
+//	pkgs, err := loadPackages(opts, []string{"jq", "ripgrep"})
+//	all, err := loadPackages(opts, nil)
 func loadPackages(opts *Options, names []string) ([]envkit.Package, error) {
 	return loadPackagesMode(opts, names, false)
 }
 
-// loadPackagesWithDeps behaves like [loadPackages] but also includes any
-// transitive dependencies declared on the selected packages via
-// [envkit.Config.SelectWithDeps], ordered so dependencies appear first.
-//
-// Parameters:
-//   - opts: shared CLI options providing File and receiving installPath.
-//   - names: package labels to select (empty selects all entries).
+// loadPackagesWithDeps behaves like [loadPackages] but also includes transitive
+// dependencies via [envkit.Config.SelectWithDeps], ordered dependencies-first.
+// Used by `install` so prerequisites are installed before dependents.
 func loadPackagesWithDeps(opts *Options, names []string) ([]envkit.Package, error) {
 	return loadPackagesMode(opts, names, true)
 }
@@ -79,17 +120,38 @@ func loadPackagesMode(opts *Options, names []string, withDeps bool) ([]envkit.Pa
 	return cfg.Select(names)
 }
 
-// newManager constructs an [envkit.Manager] wired with Cobra's stdout/stderr
-// streams, the built-in provider registry ([providers.All]), and settings from
-// opts. Callers (such as [newActionCmd]) may override Runner, Progress, Color,
-// or Log before invoking a manager method.
+// newManager constructs an [envkit.Manager] wired to cmd's stdio streams,
+// [providers.All], and settings from opts.
 //
-// Parameters:
-//   - cmd: Cobra command supplying OutOrStdout and ErrOrStderr.
-//   - opts: CLI options providing DryRun, Workers, and installPath.
+// Purpose: provides a single place to wire Cobra I/O, worker limits, dry-run
+// mode, install_path, and the built-in provider registry into [envkit.Manager].
+//
+// Value: guarantees every subcommand starts with consistent runner I/O and
+// provider mappings before applying per-command overrides.
+//
+// Impact: initializes Runner with live stdin/stdout/stderr and Log with stderr;
+// callers such as [runPackagesAction] override Runner, Progress, Color, or Log
+// before running batch or non-dry-run actions. Relies on opts.installPath
+// already having been populated by [loadPackages] or [executeAdd].
+//
+// Arguments:
+//   - cmd: non-nil Cobra command supplying InOrStdin, OutOrStdout, ErrOrStderr.
+//   - opts: non-nil CLI options providing DryRun, Workers, and installPath.
+//
+// Returns a newly allocated *envkit.Manager.
+//
+// Examples:
+//
+//	mgr := newManager(cmd, opts)
+//	mgr.Color = useColor(cmd.OutOrStdout())
+//	statuses := mgr.Status(cmd.Context(), pkgs)
 func newManager(cmd *cobra.Command, opts *Options) *envkit.Manager {
 	return &envkit.Manager{
-		Runner:      envkit.ExecRunner{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()},
+		Runner: envkit.ExecRunner{
+			Stdin:  cmd.InOrStdin(),
+			Stdout: cmd.OutOrStdout(),
+			Stderr: cmd.ErrOrStderr(),
+		},
 		DryRun:      opts.DryRun,
 		Workers:     opts.Workers,
 		InstallPath: opts.installPath,
@@ -98,12 +160,8 @@ func newManager(cmd *cobra.Command, opts *Options) *envkit.Manager {
 	}
 }
 
-// statusText converts a [envkit.StatusResult] into the human-readable status
-// string displayed by `packages list` and `packages status` ("installed",
-// "not installed", "no provider", or "error").
-//
-// Parameters:
-//   - r: status check outcome for a single package.
+// statusText converts r into the display label used by `list`, `status`, and
+// `browse` ("no provider", "error", "installed", or "not installed").
 func statusText(r envkit.StatusResult) string {
 	switch {
 	case envkit.IsNoProvider(r.Err):

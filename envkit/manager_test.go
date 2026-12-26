@@ -32,7 +32,9 @@ func TestInstallAsdfResolvesLatest(t *testing.T) {
 		"asdf latest jq":   "1.7.1\n",
 	}}
 	m := &envkit.Manager{Runner: r, Providers: providers.All(), Log: io.Discard, LookPath: noLookPath}
-	pkgs := []envkit.Package{{Name: "jq", Executable: "jq", Provider: "asdf", URL: "https://example/asdf-jq.git"}}
+	pkgs := []envkit.Package{
+		{Name: "jq", Executable: "jq", Provider: "asdf", URL: "https://example/asdf-jq.git"},
+	}
 	if err := m.Install(context.Background(), pkgs); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +67,12 @@ func TestUninstallNpmAndBrewTap(t *testing.T) {
 	r := &fakeRunner{}
 	m := &envkit.Manager{Runner: r, Providers: providers.All(), Log: io.Discard}
 	pkgs := []envkit.Package{
-		{Name: "kube-capacity", Provider: "brew", Package: "robscott/tap/kube-capacity", Tap: "robscott/tap"},
+		{
+			Name:     "kube-capacity",
+			Provider: "brew",
+			Package:  "robscott/tap/kube-capacity",
+			Tap:      "robscott/tap",
+		},
 		{Name: "opencode", Provider: "npm"},
 	}
 	if err := m.Uninstall(context.Background(), pkgs); err != nil {
@@ -158,7 +165,8 @@ func TestUpgradeReportsVersionsAndAlreadyLatest(t *testing.T) {
 	if err := m.Upgrade(context.Background(), pkgs); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
-	if ev := events["jq"]; ev.Status != "upgraded" || ev.FromVersion != "1.7.0" || ev.ToVersion != "1.7.1" {
+	if ev := events["jq"]; ev.Status != "upgraded" || ev.FromVersion != "1.7.0" ||
+		ev.ToVersion != "1.7.1" {
 		t.Errorf("jq event = %+v, want upgraded 1.7.0 -> 1.7.1", ev)
 	}
 	if ev := events["fd"]; ev.Status != envkit.StatusAlreadyLatest || ev.ToVersion != "10.2.0" {
@@ -206,7 +214,8 @@ func TestUpgradeSkipsCommandForCurrentPackages(t *testing.T) {
 	if !reflect.DeepEqual(r.upgraded, []string{"jq"}) {
 		t.Fatalf("brew upgrade ran for %v, want only [jq]", r.upgraded)
 	}
-	if ev := events["jq"]; ev.Status != "upgraded" || ev.FromVersion != "1.7.0" || ev.ToVersion != "1.7.1" {
+	if ev := events["jq"]; ev.Status != "upgraded" || ev.FromVersion != "1.7.0" ||
+		ev.ToVersion != "1.7.1" {
 		t.Errorf("jq event = %+v, want upgraded 1.7.0 -> 1.7.1", ev)
 	}
 	if ev := events["fd"]; ev.Status != envkit.StatusAlreadyLatest || ev.ToVersion != "10.2.0" {

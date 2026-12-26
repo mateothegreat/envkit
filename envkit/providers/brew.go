@@ -12,22 +12,54 @@ import (
 
 // BrewProvider manages formulae and casks through Homebrew (`brew`).
 //
-// It implements [envkit.SerialProvider] because Homebrew holds internal locks
-// during installs/upgrades, and [envkit.URLChecker] to reject unexpected `url`
-// fields and malformed `tap` names (Homebrew packages are identified by
-// formula/cask name, optional `cask: true`, and optional `tap`).
+// Purpose: installs, upgrades, uninstalls, validates, and reports versions for
+// Homebrew formulae and casks, including third-party taps and Homebrew's
+// untrusted-tap trust flow.
+//
+// Value: serializes mutating Homebrew operations via [envkit.SerialProvider],
+// caches bulk `brew list` and `brew outdated` queries via [envkit.Manager.Memo],
+// and auto-trusts untrusted tap formulae/casks once on failure.
+//
+// Impact: implements [envkit.Provider], [envkit.SerialProvider],
+// [envkit.URLChecker], [envkit.VersionProvider], and [envkit.LatestProvider].
+// Homebrew commands do not apply p.Version; formulas and casks install their
+// tap's current version.
+//
+// The zero value is ready to use.
+//
+// Examples:
+//
+//	bp := providers.BrewProvider{}
+//	err := bp.Install(ctx, mgr, envkit.Package{
+//		Name:     "kube-capacity",
+//		Provider: "brew",
+//		Tap:      "robscott/tap",
+//	})
 type BrewProvider struct{}
 
-// Serial returns true so [envkit.Manager.Install] runs brew operations one
-// package at a time rather than contending on Homebrew's internal lock.
+// Serial returns true so [envkit.Manager.Install] and [envkit.Manager.Upgrade]
+// run Homebrew operations one package at a time rather than contending on
+// Homebrew's internal locks.
 func (BrewProvider) Serial() bool { return true }
 
-// CheckURL validates that p.URL is empty and that p.Tap (when set) uses the
-// `owner/repo` format accepted by `brew tap`. Homebrew installs by formula or
-// cask name; human documentation links belong in p.Docs.
+// CheckURL validates that p.URL is empty and that p.Tap, when non-empty,
+// matches Homebrew's `owner/repo` syntax via [ValidateBrewTap].
 //
-// Parameters:
-//   - p: package entry being validated.
+// Purpose: prevents misconfigured packages.yaml entries where a documentation
+// URL was placed in `url` instead of `docs`, or where `tap` is malformed.
+//
+// Arguments:
+//   - p: package entry being validated; only p.URL and p.Tap are inspected.
+//
+// Returns nil when valid, or a descriptive error if p.URL is set or p.Tap
+// fails [ValidateBrewTap].
+//
+// Examples:
+//
+//	err := (providers.BrewProvider{}).CheckURL(envkit.Package{
+//		Name: "kube-capacity",
+//		Tap:  "robscott/tap",
+//	})
 func (BrewProvider) CheckURL(p envkit.Package) error {
 	if p.URL != "" {
 		return errors.New("brew does not support url; use tap instead")
@@ -40,11 +72,31 @@ func (BrewProvider) CheckURL(p envkit.Package) error {
 	return nil
 }
 
-// ValidateBrewTap verifies that tap has Homebrew's `owner/repo` shape
-// (two non-empty segments separated by a single `/`, with no whitespace).
+// ValidateBrewTap verifies that tap uses Homebrew's `owner/repo` format: two
+// non-empty segments separated by a single "/" with no ASCII whitespace.
+//
+// Purpose: provides a single tap syntax check shared by
+// [BrewProvider.CheckURL] and the interactive CLI add/edit wizard.
+//
+// Arguments:
+//   - tap: candidate Homebrew tap name (for example "robscott/tap"); empty
+//     strings are rejected.
+//
+// Returns nil if tap is valid, or an error describing the expected format.
+// Safe for concurrent use.
+//
+// Examples:
+//
+//	if err := providers.ValidateBrewTap("robscott/tap"); err != nil {
+//		return err
+//	}
+//	err := providers.ValidateBrewTap("owner/my tap") // returns error
 func ValidateBrewTap(tap string) error {
 	if strings.ContainsAny(tap, " \t\n\r") {
-		return fmt.Errorf("invalid brew tap %q: want owner/repo without whitespace (e.g. robscott/tap)", tap)
+		return fmt.Errorf(
+			"invalid brew tap %q: want owner/repo without whitespace (e.g. robscott/tap)",
+			tap,
+		)
 	}
 	parts := strings.Split(tap, "/")
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
@@ -53,32 +105,74 @@ func ValidateBrewTap(tap string) error {
 	return nil
 }
 
-// Install ensures p.Tap (if any) is tapped and runs `brew install [--cask] <pkg>`.
+// Install ensures p.Tap (when non-empty) is tapped and runs
+// `brew install [--cask] <pkg>` via [brewTapAndRun].
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for Exec calls.
-//   - p: package entry; p.PkgName() identifies the formula or cask.
+// Impact: mutates Homebrew's installed formulae/casks and tap list; temporarily
+// clears `Stderr` on m.Runner when m.Runner is an [envkit.ExecRunner] to hide
+// Homebrew's "already installed" advisories, and auto-runs `brew trust` once
+// if Homebrew reports an untrusted tap.
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `brew` subprocesses.
+//   - m: non-nil manager used for Exec calls; m.Runner is temporarily mutated
+//     if it has concrete type [envkit.ExecRunner].
+//   - p: package entry; p.PkgName() identifies the formula or cask, p.Cask
+//     adds `--cask`, and p.Tap optionally taps a third-party repository first.
+//
+// Returns any error from `brew tap` or `brew install` (returning the original
+// install error if auto-trust fails).
+//
+// Examples:
+//
+//	err := (providers.BrewProvider{}).Install(ctx, mgr, envkit.Package{
+//		Name: "raycast",
+//		Cask: true,
+//	})
 func (BrewProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	return brewTapAndRun(ctx, m, p, "install")
 }
 
-// Upgrade ensures p.Tap (if any) is tapped and runs `brew upgrade [--cask] <pkg>`.
+// Upgrade ensures p.Tap (when non-empty) is tapped and runs
+// `brew upgrade [--cask] <pkg>` via [brewTapAndRun].
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for Exec calls.
+// Impact: upgrades the formula or cask in Homebrew, temporarily clears
+// `Stderr` on m.Runner when it is an [envkit.ExecRunner], and auto-trusts an
+// untrusted tap once on failure.
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `brew` subprocesses.
+//   - m: non-nil manager used for Exec calls; m.Runner is temporarily mutated
+//     if it has concrete type [envkit.ExecRunner].
 //   - p: package entry to upgrade.
+//
+// Returns any error from `brew tap` or `brew upgrade`.
+//
+// Examples:
+//
+//	err := (providers.BrewProvider{}).Upgrade(ctx, mgr, envkit.Package{Name: "ripgrep"})
 func (BrewProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	return brewTapAndRun(ctx, m, p, "upgrade")
 }
 
 // Uninstall removes p via `brew uninstall [--cask] <pkg>`.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for Exec calls.
-//   - p: package entry to remove.
+// Impact: removes the formula or cask from Homebrew without untapping p.Tap.
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `brew uninstall`.
+//   - m: non-nil manager used for Exec calls.
+//   - p: package entry to remove; p.PkgName() names the formula or cask and
+//     p.Cask adds `--cask`.
+//
+// Returns any error from `brew uninstall`.
+//
+// Examples:
+//
+//	err := (providers.BrewProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//		Name: "raycast",
+//		Cask: true,
+//	})
 func (BrewProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	args := []string{"uninstall"}
 	if p.Cask {
@@ -89,21 +183,33 @@ func (BrewProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.P
 	return err
 }
 
-// Status reports whether p is installed in Homebrew by querying
-// `brew list --versions` (or `brew list --cask --versions` when p.Cask is true)
-// once per [envkit.Manager] via [envkit.Manager.Memo] and scanning the cached
-// output.
+// Status reports whether p is installed in Homebrew by scanning the memoized
+// output of `brew list --versions` (or `brew list --cask --versions` when
+// p.Cask is true).
 //
-// Caching a single full list avoids spawning `brew` per package (which takes
-// ~0.5–0.8s per invocation). Because `brew list --versions` prints short
-// formula/cask names without tap prefixes, it compares against
-// path.Base(p.PkgName()) so tap-qualified names like
-// "robscott/tap/kube-capacity" match "kube-capacity".
+// Value: memoizing one full list per [envkit.Manager] avoids spawning `brew`
+// once per package (which takes ~0.5-0.8s per invocation), and matching
+// path.Base(p.PkgName()) handles tap-qualified names such as
+// "robscott/tap/kube-capacity" because `brew list` prints short names.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager providing Memo and Query.
-//   - p: package entry to look up.
+// Impact: shares the memo cache keys "brew list --versions" and
+// "brew list --cask --versions" with [BrewProvider.InstalledVersion].
+//
+// Arguments:
+//   - ctx: context controlling cancellation of the underlying `brew` query.
+//   - m: non-nil manager providing Memo and Query.
+//   - p: package entry to look up; p.Cask selects the cask list vs formula list.
+//
+// Returns (true, nil) if p is present in the matching list, or (false, nil)
+// when absent or when the `brew list` query fails; never returns a non-nil
+// error. Safe for concurrent use via [envkit.Manager.Memo].
+//
+// Examples:
+//
+//	ok, err := (providers.BrewProvider{}).Status(ctx, mgr, envkit.Package{
+//		Name:    "kube-capacity",
+//		Package: "robscott/tap/kube-capacity",
+//	})
 func (BrewProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
 	memoKey := "brew list --versions"
 	queryArgs := []string{"list", "--versions"}
@@ -126,16 +232,28 @@ func (BrewProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Pack
 	return false, nil
 }
 
-// brewTapAndRun taps p.Tap (when non-empty) and then executes
-// `brew <verb> [--cask] <pkg>`. On Homebrew 7+, if Homebrew refuses to load
-// a formula or cask from an untrusted tap, it trusts that specific formula or
-// cask via `brew trust --formula|--cask <tap>/<pkg>` and retries once.
+// brewTapAndRun taps p.Tap (when non-empty) and runs
+// `brew <verb> [--cask] <pkg>`, suppressing streaming stderr on
+// [envkit.ExecRunner] for "install"/"upgrade" and retrying once after
+// `brew trust` when Homebrew rejects an untrusted tap.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for Exec calls.
-//   - p: package entry containing optional Tap, Cask, and PkgName.
+// Purpose: shares tap setup, stderr suppression, and untrusted-tap recovery
+// between [BrewProvider.Install] and [BrewProvider.Upgrade].
+//
+// Impact: temporarily replaces m.Runner with a copy whose Stderr is nil for
+// "install" and "upgrade" verbs and restores it on return; mutating m.Runner
+// without synchronization is not concurrency-safe if other providers share m.
+// On Homebrew 7+ untrusted-tap errors, runs
+// `brew trust --formula|--cask <tap>/<pkg>` and retries the command once.
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `brew` subprocesses.
+//   - m: non-nil manager used for Exec calls.
+//   - p: package entry providing Tap, Cask, and PkgName.
 //   - verb: Homebrew subcommand ("install" or "upgrade").
+//
+// Returns nil on success, the error from `brew tap`, the original `brew` error
+// if `brew trust` fails, or the retry error.
 func brewTapAndRun(ctx context.Context, m *envkit.Manager, p envkit.Package, verb string) error {
 	if p.Tap != "" {
 		if _, err := m.Exec(ctx, "brew", "tap", p.Tap); err != nil {
@@ -147,7 +265,7 @@ func brewTapAndRun(ctx context.Context, m *envkit.Manager, p envkit.Package, ver
 		args = append(args, "--cask")
 	}
 	args = append(args, p.PkgName())
-	
+
 	// For install/upgrade, suppress stderr to hide "already installed" advisories.
 	var oldRunner envkit.Runner
 	if verb == "install" || verb == "upgrade" {
@@ -158,7 +276,7 @@ func brewTapAndRun(ctx context.Context, m *envkit.Manager, p envkit.Package, ver
 			defer func() { m.Runner = oldRunner }()
 		}
 	}
-	
+
 	_, err := m.Exec(ctx, "brew", args...)
 	if err != nil && isBrewUntrustedTapErr(err) {
 		if target := brewTrustTarget(p); target != "" {
@@ -175,11 +293,15 @@ func brewTapAndRun(ctx context.Context, m *envkit.Manager, p envkit.Package, ver
 	return err
 }
 
+// isBrewUntrustedTapErr reports whether err's message indicates Homebrew
+// refused to load a formula or cask from an untrusted tap.
 func isBrewUntrustedTapErr(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "from untrusted tap") || strings.Contains(msg, "brew trust")
 }
 
+// brewTrustTarget builds the three-segment `<owner>/<tap>/<pkg>` identifier
+// required by `brew trust`, returning "" when p lacks a tap prefix.
 func brewTrustTarget(p envkit.Package) string {
 	pkg := p.PkgName()
 	if strings.Count(pkg, "/") == 2 {

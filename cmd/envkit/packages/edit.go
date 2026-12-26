@@ -15,16 +15,32 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// newEditCmd builds the `packages edit [name]` subcommand, which opens an
-// interactive Bubbletea editor pre-filled from an existing entry in opts.File
-// so tags, tap, cask, description, docs, commands, and dependencies can be
-// updated without hand-editing YAML.
+// newEditCmd builds the `packages edit [name]` (alias `e`) subcommand.
+//
+// Purpose: lets users modify any field of an existing package in opts.File
+// interactively without hand-editing YAML.
+//
+// Value: supports both direct targeting (`edit <name>`) with tab completion
+// and an interactive filterable picker (`edit`) when no name is supplied.
+//
+// Impact: loads opts.File, runs interactive Bubbletea TUI sessions via
+// [runEditPicker] and [editPackageInteractive], and writes validated updates
+// back to opts.File unless cancelled or opts.DryRun is true.
+//
+// Arguments:
+//   - opts: non-nil shared root CLI options providing File and DryRun.
+//
+// Returns the configured `edit` *cobra.Command.
+//
+// Examples:
+//
+//	parent.AddCommand(newEditCmd(opts))
 func newEditCmd(opts *Options) *cobra.Command {
 	return &cobra.Command{
-		Use:       "edit [name]",
-		Aliases:   []string{"e"},
-		Short:     "Interactively edit an existing package in the packages file",
-		Args:      cobra.MaximumNArgs(1),
+		Use:               "edit [name]",
+		Aliases:           []string{"e"},
+		Short:             "Interactively edit an existing package in the packages file",
+		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := envkit.Load(opts.File)
@@ -62,10 +78,40 @@ func newEditCmd(opts *Options) *cobra.Command {
 	}
 }
 
-// editPackageInteractive launches the Bubbletea field editor for target,
-// validates the resulting manifest, and persists changes to opts.File (unless
-// opts.DryRun is true). Returns the updated package.
-func editPackageInteractive(cmd *cobra.Command, opts *Options, cfg *envkit.Config, target envkit.Package) (envkit.Package, error) {
+// editPackageInteractive runs the Bubbletea field editor for target, validates
+// the updated manifest against [providers.All], and persists changes to
+// opts.File unless opts.DryRun is true.
+//
+// Purpose: provides the reusable interactive package editor invoked by both
+// `packages edit` and the `e` keybinding in `packages browse`.
+//
+// Value: guarantees full-manifest validation (including dependency integrity
+// after a rename) before modifying disk and normalizes default Executable and
+// `uvx` Package fields.
+//
+// Impact: runs a raw-mode Bubbletea program on cmd's stdio streams and writes
+// opts.File on save. When the package label changes (`origLabel != updated.Label()`),
+// calls [envkit.RemovePackage] followed by [envkit.UpsertPackage]; this rename
+// is two separate file writes (non-atomic if UpsertPackage fails).
+//
+// Arguments:
+//   - cmd: non-nil Cobra command providing stdio streams.
+//   - opts: non-nil shared root CLI options (File, DryRun).
+//   - cfg: loaded manifest containing target and sibling packages for validation.
+//   - target: existing package entry to edit.
+//
+// Returns the updated [envkit.Package], [ErrWizardCancelled] if the user
+// cancelled, or a Bubbletea, validation, or file-write error.
+//
+// Examples:
+//
+//	updated, err := editPackageInteractive(cmd, opts, cfg, target)
+func editPackageInteractive(
+	cmd *cobra.Command,
+	opts *Options,
+	cfg *envkit.Config,
+	target envkit.Package,
+) (envkit.Package, error) {
 	origLabel := target.Label()
 	em := newEditModel(cfg, target)
 	prog := tea.NewProgram(em, tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
@@ -115,10 +161,18 @@ func editPackageInteractive(cmd *cobra.Command, opts *Options, cfg *envkit.Confi
 	if err := envkit.UpsertPackage(opts.File, updated); err != nil {
 		return envkit.Package{}, err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "updated %s (%s, %s) in %s\n", updated.Label(), updated.Provider, updated.VersionOrLatest(), opts.File)
+	fmt.Fprintf(
+		cmd.OutOrStdout(),
+		"updated %s (%s, %s) in %s\n",
+		updated.Label(),
+		updated.Provider,
+		updated.VersionOrLatest(),
+		opts.File,
+	)
 	return updated, nil
 }
 
+// editStage identifies the active screen in [editModel].
 type editStage int
 
 const (
@@ -127,12 +181,28 @@ const (
 	editStageProvider
 )
 
+// editMenuItem represents one selectable row in [editModel]'s menu. Special
+// rows set action to "save" or "provider" with an empty stepKey; field rows
+// leave action empty and reference a wizard step via stepKey.
 type editMenuItem struct {
 	label   string
-	stepKey string // empty for special actions ("__provider__", "__save__")
+	stepKey string
 	action  string
 }
 
+// editModel is the Bubbletea [tea.Model] for interactively editing a single
+// [envkit.Package] with live YAML preview, provider switching, and async
+// metadata autofill.
+//
+// Purpose: reuses [wizardModel]'s per-field validation and step widgets so
+// `packages edit` stays in sync with `packages add` without duplicating forms.
+//
+// Value: lets users jump directly to any field, preview the resulting YAML
+// live, switch providers while clearing incompatible fields, and save or cancel
+// at any point.
+//
+// Impact: zero value is not usable; always construct via [newEditModel] so the
+// embedded [wizardModel], provider cursor, and menuItems are initialized.
 type editModel struct {
 	stage      editStage
 	origLabel  string
@@ -145,6 +215,8 @@ type editModel struct {
 	cancelled  bool
 }
 
+// newEditModel initializes an [editModel] for p within cfg, defaulting empty
+// p.Name to p.Label(), enabling pasteGuard, and building the provider menu.
 func newEditModel(cfg *envkit.Config, p envkit.Package) editModel {
 	if p.Name == "" {
 		p.Name = p.Label()
@@ -177,6 +249,9 @@ func newEditModel(cfg *envkit.Config, p envkit.Package) editModel {
 	return em
 }
 
+// rebuildMenu refreshes menuItems from [wizardModel.buildNewPackageSteps] for
+// the current provider, omitting "install", keeping "tap" reachable for brew,
+// and clamping menuCursor within bounds.
 func (m *editModel) rebuildMenu() {
 	m.wiz.steps = m.wiz.buildNewPackageSteps(m.wiz.res.Package.Provider)
 	items := []editMenuItem{
@@ -208,9 +283,9 @@ func (m editModel) Init() tea.Cmd {
 	return tea.Batch(textinput.Blink, m.fetchMissingMetadataCmd())
 }
 
-// fetchMissingMetadataCmd looks up the package description and documentation
-// URL when either is empty, using the source that matches the provider (see
-// [defaultFetchMetadata]).
+// fetchMissingMetadataCmd returns an async [tea.Cmd] that fetches description
+// and docs via [metadataFetcher] when either is empty and [metadataLookupKey]
+// yields an identifier, or nil when nothing needs fetching.
 func (m editModel) fetchMissingMetadataCmd() tea.Cmd {
 	p := m.wiz.res.Package
 	if p.Description != "" && p.Docs != "" {
@@ -230,8 +305,9 @@ func (m editModel) fetchMissingMetadataCmd() tea.Cmd {
 	}
 }
 
-// applyMetadata fills the description and documentation URL from meta, but
-// only where the package has no value, so existing values are never replaced.
+// applyMetadata populates empty Description and Docs fields from msg when
+// msg.provider matches the current provider, sets metaNote, and updates the
+// active text input if that field is currently open and blank.
 func (m *editModel) applyMetadata(msg metadataFetchedMsg) {
 	p := &m.wiz.res.Package
 	if msg.provider != p.Provider {
@@ -249,7 +325,11 @@ func (m *editModel) applyMetadata(msg metadataFetchedMsg) {
 	if len(filled) == 0 {
 		return
 	}
-	m.metaNote = fmt.Sprintf("auto-filled %s from %s (save to keep)", strings.Join(filled, " and "), msg.meta.Source)
+	m.metaNote = fmt.Sprintf(
+		"auto-filled %s from %s (save to keep)",
+		strings.Join(filled, " and "),
+		msg.meta.Source,
+	)
 	// Show the fetched value when that field is open and still empty.
 	if m.stage == editStageField && m.wiz.input.Value() == "" {
 		switch m.wiz.currentStep().key {
@@ -263,6 +343,9 @@ func (m *editModel) applyMetadata(msg metadataFetchedMsg) {
 	}
 }
 
+// Update handles async [metadataFetchedMsg] responses and keyboard navigation
+// across menu, provider-picker, and single-field wizard editing stages.
+// Switching providers clears incompatible Tap/Cask, Interpreter, or Save fields.
 func (m editModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if meta, isMeta := msg.(metadataFetchedMsg); isMeta {
 		m.applyMetadata(meta)
@@ -270,7 +353,8 @@ func (m editModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	km, ok := msg.(tea.KeyMsg)
 	if !ok {
-		if m.stage == editStageField && m.wiz.currentStep().kind != stepConfirm && m.wiz.currentStep().kind != stepChoice {
+		if m.stage == editStageField && m.wiz.currentStep().kind != stepConfirm &&
+			m.wiz.currentStep().kind != stepChoice {
 			var cmd tea.Cmd
 			m.wiz.input, cmd = m.wiz.input.Update(msg)
 			return m, cmd
@@ -381,6 +465,8 @@ func (m editModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// View renders the active [editStage]: YAML preview with a 12-row scrollable
+// menu, provider selector, or single wizard field editor.
 func (m editModel) View() string {
 	var b strings.Builder
 	b.WriteString(wizHeaderStyle.Render("envkit packages edit"))
@@ -413,7 +499,9 @@ func (m editModel) View() string {
 			}
 			b.WriteString(fmt.Sprintf("%s%s\n", cursor, line))
 		}
-		b.WriteString("\n" + wizHelpStyle.Render("↑/↓: move • Enter: edit/save • s: save • Esc/q: cancel\n"))
+		b.WriteString(
+			"\n" + wizHelpStyle.Render("↑/↓: move • Enter: edit/save • s: save • Esc/q: cancel\n"),
+		)
 
 	case editStageProvider:
 		b.WriteString(wizSubtitleStyle.Render("Select new provider:"))
@@ -474,6 +562,8 @@ func (m editModel) View() string {
 	return b.String()
 }
 
+// editPickerModel is the Bubbletea filterable list model used when
+// `packages edit` is invoked without a positional package name.
 type editPickerModel struct {
 	all       []envkit.Package
 	filtered  []int
@@ -572,6 +662,8 @@ func (m editPickerModel) View() string {
 	return b.String()
 }
 
+// runEditPicker runs [editPickerModel] on cmd's stdio streams and returns the
+// selected [envkit.Package] or [ErrWizardCancelled] on cancellation.
 func runEditPicker(cmd *cobra.Command, pkgs []envkit.Package) (envkit.Package, error) {
 	model := newEditPickerModel(pkgs)
 	prog := tea.NewProgram(model, tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))

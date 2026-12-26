@@ -1,3 +1,17 @@
+// File uninstall.go implements the `envkit packages uninstall` subcommand and
+// its interactive Bubble Tea multi-select confirmation picker.
+//
+// Purpose: provides safe package uninstallation that guards against accidental
+// bulk removal and optionally deletes uninstalled entries from packages.yaml.
+//
+// Value: defaults bare invocations to an interactive two-stage picker (select
+// then confirm) and rejects untargeted `--remove` so users cannot wipe their
+// manifest by mistake.
+//
+// Impact: registered on `envkit packages` by [NewCmd]; uninstalls host tools
+// via [envkit.Manager.Uninstall] and, when `--remove` is enabled without
+// `--dry-run`, deletes entries from opts.File via [envkit.RemovePackage].
+
 package packages
 
 import (
@@ -11,20 +25,39 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newUninstallCmd builds the `packages uninstall [package...]` subcommand.
+// newUninstallCmd builds the `packages uninstall [package...]` subcommand
+// (alias `un`).
 //
-// For safety, calling `packages uninstall` with no positional arguments and no
-// local flags opens an interactive Bubbletea multi-select picker instead of
-// uninstalling every package blindly. Pass `--all` (`-a`) or `--provider` /
-// `--tags` filters for non-interactive batch uninstallation.
+// Safety gates:
+//   - Combining `--all` (`-a`) with positional package names returns an error.
+//   - Calling `packages uninstall` with no positional arguments and no local
+//     flags (checked via [hasLocalFlags]) opens [runUninstallPicker]; aborting
+//     prints "cancelled" and returns nil.
+//   - Non-interactive invocations require positional names, `--provider`/`--tags`
+//     filters, or `--all`. Passing `--remove` without at least one target
+//     (names, `--provider`, or `--tags`) fails immediately — including
+//     `--all --remove` — so the entire manifest cannot be wiped accidentally.
 //
-// `--remove` deletes each targeted package entry from opts.File via
-// [envkit.RemovePackage] after a successful non-dry-run uninstall. Passing
-// `--remove` without targeting at least one package (or interactive selection)
-// fails immediately so the entire manifest cannot be wiped accidentally.
+// When `--remove` is active and opts.DryRun is false, each deduplicated package
+// label is deleted from opts.File via [envkit.RemovePackage] only after
+// [runPackagesAction] succeeds; a failed uninstall leaves opts.File untouched.
 //
-// Parameters:
-//   - opts: shared root CLI options.
+// Arguments:
+//   - opts: shared root CLI options providing File, DryRun, and Workers; must be
+//     non-nil.
+//
+// Returns a configured [*cobra.Command] whose RunE returns flag-validation,
+// manifest-load, picker, uninstall, or YAML-removal errors.
+//
+// Examples:
+//
+//	cmd := newUninstallCmd(opts)
+//	cmd.SetArgs([]string{"ripgrep", "--remove"})
+//	err := cmd.Execute()
+//
+//	cmd = newUninstallCmd(opts)
+//	cmd.SetArgs([]string{"--provider", "uvx"})
+//	err = cmd.Execute()
 func newUninstallCmd(opts *Options) *cobra.Command {
 	var all bool
 	var remove bool
@@ -32,9 +65,9 @@ func newUninstallCmd(opts *Options) *cobra.Command {
 	var provs []string
 	var tags []string
 	cmd := &cobra.Command{
-		Use:       "uninstall [package...]",
-		Aliases:   []string{"un"},
-		Short:     "Uninstall packages (interactive picker when no args/flags; --all for all)",
+		Use:               "uninstall [package...]",
+		Aliases:           []string{"un"},
+		Short:             "Uninstall packages (interactive picker when no args/flags; --all for all)",
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all && len(args) > 0 {
@@ -63,7 +96,9 @@ func newUninstallCmd(opts *Options) *cobra.Command {
 					return fmt.Errorf("--remove requires at least one target package")
 				}
 				if !all && len(args) == 0 && len(provs) == 0 && len(tags) == 0 {
-					return fmt.Errorf("specify package names, --provider/--tags filters, or --all to uninstall everything")
+					return fmt.Errorf(
+						"specify package names, --provider/--tags filters, or --all to uninstall everything",
+					)
 				}
 				pkgs, err = loadPackages(opts, args)
 				if err != nil {
@@ -78,7 +113,13 @@ func newUninstallCmd(opts *Options) *cobra.Command {
 			}
 
 			stream := len(pkgs) == 1 && len(args) > 0
-			if err := runPackagesAction(cmd, opts, pkgs, actionOpts{actionName: "uninstall", stream: stream, verbose: verbose}, (*envkit.Manager).Uninstall); err != nil {
+			if err := runPackagesAction(
+				cmd,
+				opts,
+				pkgs,
+				actionOpts{actionName: "uninstall", stream: stream, verbose: verbose},
+				(*envkit.Manager).Uninstall,
+			); err != nil {
 				return err
 			}
 			if !remove || opts.DryRun {
@@ -100,15 +141,22 @@ func newUninstallCmd(opts *Options) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "uninstall all packages in the packages file")
-	cmd.Flags().BoolVar(&remove, "remove", false, "remove uninstalled package(s) from the packages file")
-	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "print timestamped progress lines for each package")
-	cmd.Flags().StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
+	cmd.Flags().
+		BoolVar(&remove, "remove", false, "remove uninstalled package(s) from the packages file")
+	cmd.Flags().
+		BoolVarP(&verbose, "verbose", "v", false, "print timestamped progress lines for each package")
+	cmd.Flags().
+		StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
 	cmd.Flags().StringSliceVar(&tags, "tags", nil, "filter packages by tag(s) (e.g. --tags k8s,cli)")
 	_ = cmd.RegisterFlagCompletionFunc("provider", completeProviders())
 	_ = cmd.RegisterFlagCompletionFunc("tags", completeTags(opts))
 	return cmd
 }
 
+// uninstallPickerModel is the two-stage Bubble Tea TUI model backing
+// [runUninstallPicker]: stage 0 filters and multi-selects packages (toggling
+// `--remove` with `r`), and stage 1 confirms the chosen set before quitting.
+// Zero value is not usable; construct via [newUninstallPickerModel].
 type uninstallPickerModel struct {
 	all        []envkit.Package
 	filtered   []int
@@ -124,6 +172,8 @@ type uninstallPickerModel struct {
 	cancelled  bool
 }
 
+// newUninstallPickerModel initializes an [uninstallPickerModel] over pkgs with
+// default confirmation enabled (confirmOK: true) and all entries visible.
 func newUninstallPickerModel(pkgs []envkit.Package) uninstallPickerModel {
 	fi := textinput.New()
 	fi.Placeholder = "filter packages..."
@@ -277,11 +327,19 @@ func (m uninstallPickerModel) View() string {
 			cancelBtn = wizSelectedStyle.Render("[ Cancel ]")
 		}
 		b.WriteString(fmt.Sprintf("%s   %s\n\n", okBtn, cancelBtn))
-		b.WriteString(wizHelpStyle.Render("←/→ or y/n: toggle • r: toggle --remove • Enter: submit • Esc: back • Ctrl+C: cancel\n"))
+		b.WriteString(
+			wizHelpStyle.Render(
+				"←/→ or y/n: toggle • r: toggle --remove • Enter: submit • Esc: back • Ctrl+C: cancel\n",
+			),
+		)
 		return b.String()
 	}
 
-	b.WriteString(wizSubtitleStyle.Render(fmt.Sprintf("Select package(s) to uninstall (%d selected):", len(m.selected))))
+	b.WriteString(
+		wizSubtitleStyle.Render(
+			fmt.Sprintf("Select package(s) to uninstall (%d selected):", len(m.selected)),
+		),
+	)
 	b.WriteString("\n")
 	if m.filtering || m.filter.Value() != "" {
 		b.WriteString("Filter: " + m.filter.View() + "\n")
@@ -307,7 +365,9 @@ func (m uninstallPickerModel) View() string {
 			cursor = wizSelectedStyle.Render("> ")
 			label = wizSelectedStyle.Render(label)
 		}
-		b.WriteString(fmt.Sprintf("%s%s %s %s\n", cursor, check, label, wizHelpStyle.Render(p.Description)))
+		b.WriteString(
+			fmt.Sprintf("%s%s %s %s\n", cursor, check, label, wizHelpStyle.Render(p.Description)),
+		)
 	}
 	if len(m.filtered) == 0 {
 		b.WriteString(wizHelpStyle.Render("  (no matching packages)\n"))
@@ -319,10 +379,35 @@ func (m uninstallPickerModel) View() string {
 	if m.removeYAML {
 		rmBadge = "ON"
 	}
-	b.WriteString("\n" + wizHelpStyle.Render(fmt.Sprintf("↑/↓: move • Space: toggle • /: filter • r: --remove (%s) • Enter: continue • q: cancel\n", rmBadge)))
+	b.WriteString(
+		"\n" + wizHelpStyle.Render(
+			fmt.Sprintf(
+				"↑/↓: move • Space: toggle • /: filter • r: --remove (%s) • Enter: continue • q: cancel\n",
+				rmBadge,
+			),
+		),
+	)
 	return b.String()
 }
 
+// runUninstallPicker launches the interactive Bubble Tea multi-select and
+// confirmation flow on cmd's stdin and stdout streams.
+//
+// Arguments:
+//   - cmd: Cobra command supplying InOrStdin and OutOrStdout; must be non-nil.
+//   - pkgs: candidate packages displayed for selection.
+//
+// Returns the chosen packages in their original pkgs order, whether the user
+// enabled manifest removal (`--remove`), and an error — specifically
+// [ErrWizardCancelled] if the user cancelled or quit without confirming, or
+// any error returned by [tea.Program.Run].
+//
+// Example:
+//
+//	chosen, wantRemove, err := runUninstallPicker(cmd, allPkgs)
+//	if errors.Is(err, ErrWizardCancelled) {
+//		return nil
+//	}
 func runUninstallPicker(cmd *cobra.Command, pkgs []envkit.Package) ([]envkit.Package, bool, error) {
 	model := newUninstallPickerModel(pkgs)
 	prog := tea.NewProgram(model, tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))

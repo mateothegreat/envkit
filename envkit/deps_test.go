@@ -21,9 +21,17 @@ func writeTestFile(path, content string) error {
 func TestValidateDependenciesAndCycles(t *testing.T) {
 	// Unknown dependency fails.
 	cfg := &envkit.Config{Plugins: []envkit.Package{
-		{Name: "fzf-tab", Provider: "git", URL: "https://github.com/Aloxaf/fzf-tab", Dependencies: []envkit.Dependency{{Name: "git-lfs"}}},
+		{
+			Name:         "fzf-tab",
+			Provider:     "git",
+			URL:          "https://github.com/Aloxaf/fzf-tab",
+			Dependencies: []envkit.Dependency{{Name: "git-lfs"}},
+		},
 	}}
-	if err := cfg.Validate(providers.All()); err == nil || !strings.Contains(err.Error(), `unknown dependency "git-lfs"`) {
+	if err := cfg.Validate(
+		providers.All(),
+	); err == nil ||
+		!strings.Contains(err.Error(), `unknown dependency "git-lfs"`) {
 		t.Fatalf("want unknown dependency error, got %v", err)
 	}
 
@@ -32,7 +40,10 @@ func TestValidateDependenciesAndCycles(t *testing.T) {
 		{Name: "a", Provider: "brew", Dependencies: []envkit.Dependency{{Name: "b"}}},
 		{Name: "b", Provider: "brew", Dependencies: []envkit.Dependency{{Name: "a"}}},
 	}}
-	if err := cycle.Validate(providers.All()); err == nil || !strings.Contains(err.Error(), "dependency cycle") {
+	if err := cycle.Validate(
+		providers.All(),
+	); err == nil ||
+		!strings.Contains(err.Error(), "dependency cycle") {
 		t.Fatalf("want cycle error, got %v", err)
 	}
 
@@ -92,7 +103,13 @@ func TestInstallRespectsCrossProviderAndSameProviderDeps(t *testing.T) {
 	r := &depOrderRunner{delay: map[string]time.Duration{"git-lfs": 120 * time.Millisecond}}
 	m := &envkit.Manager{Runner: r, Providers: providers.All(), LookPath: noLookPath}
 	pkgs := []envkit.Package{
-		{Name: "fzf-tab", Provider: "git", URL: "https://github.com/Aloxaf/fzf-tab", Target: t.TempDir() + "/fzf-tab", Dependencies: []envkit.Dependency{{Name: "git-lfs"}}},
+		{
+			Name:         "fzf-tab",
+			Provider:     "git",
+			URL:          "https://github.com/Aloxaf/fzf-tab",
+			Target:       t.TempDir() + "/fzf-tab",
+			Dependencies: []envkit.Dependency{{Name: "git-lfs"}},
+		},
 		{Name: "top", Provider: "brew", Dependencies: []envkit.Dependency{{Name: "base"}}},
 		{Name: "git-lfs", Provider: "brew"},
 		{Name: "base", Provider: "brew"},
@@ -120,7 +137,13 @@ func TestInstallFailsDependentWhenDepFails(t *testing.T) {
 	r := &depOrderRunner{failPkg: "git-lfs"}
 	m := &envkit.Manager{Runner: r, Providers: providers.All(), LookPath: noLookPath}
 	pkgs := []envkit.Package{
-		{Name: "fzf-tab", Provider: "git", URL: "https://github.com/Aloxaf/fzf-tab", Target: t.TempDir() + "/fzf-tab", Dependencies: []envkit.Dependency{{Name: "git-lfs"}}},
+		{
+			Name:         "fzf-tab",
+			Provider:     "git",
+			URL:          "https://github.com/Aloxaf/fzf-tab",
+			Target:       t.TempDir() + "/fzf-tab",
+			Dependencies: []envkit.Dependency{{Name: "git-lfs"}},
+		},
 		{Name: "git-lfs", Provider: "brew"},
 	}
 	err := m.Install(context.Background(), pkgs)
@@ -186,7 +209,11 @@ plugins:
 
 	// AddDependencies appends new deps and skips duplicates on existing package,
 	// and creates dependencies key on a package without one.
-	if err := envkit.AddDependencies(path, []string{"telnet", "jq"}, []string{"git", "asdf"}); err != nil {
+	if err := envkit.AddDependencies(
+		path,
+		[]string{"telnet", "jq"},
+		[]string{"git", "asdf"},
+	); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err = envkit.Load(path)
@@ -264,7 +291,8 @@ func TestInstallRunsPostInstallCommands(t *testing.T) {
 		{Name: "base", Provider: "brew", Commands: []string{"bad-cmd"}},
 		{Name: "top", Provider: "brew", Dependencies: []envkit.Dependency{{Name: "base"}}},
 	})
-	if err == nil || !strings.Contains(err.Error(), `command "bad-cmd"`) || !strings.Contains(err.Error(), `dependency "base" failed`) {
+	if err == nil || !strings.Contains(err.Error(), `command "bad-cmd"`) ||
+		!strings.Contains(err.Error(), `dependency "base" failed`) {
 		t.Fatalf("expected command failure + dependent failure, got %v", err)
 	}
 }
@@ -317,7 +345,13 @@ func TestInstallForceReinstallsAndRunsCommands(t *testing.T) {
 	}
 	pkgs := []envkit.Package{
 		{Name: "dep", Executable: "dep", Provider: "brew"},
-		{Name: "tool", Executable: "tool", Provider: "brew", Dependencies: []envkit.Dependency{{Name: "dep"}}, Commands: []string{"echo after"}},
+		{
+			Name:         "tool",
+			Executable:   "tool",
+			Provider:     "brew",
+			Dependencies: []envkit.Dependency{{Name: "dep"}},
+			Commands:     []string{"echo after"},
+		},
 	}
 	if err := m.Install(context.Background(), pkgs); err != nil {
 		t.Fatal(err)
@@ -350,18 +384,32 @@ plugins:
 		t.Fatal(err)
 	}
 	// Replace existing "a".
-	if err := envkit.UpsertPackage(path, envkit.Package{Name: "a", Executable: "a", Provider: "brew", Version: "1.2.3", Description: "updated"}); err != nil {
+	if err := envkit.UpsertPackage(
+		path,
+		envkit.Package{
+			Name:        "a",
+			Executable:  "a",
+			Provider:    "brew",
+			Version:     "1.2.3",
+			Description: "updated",
+		},
+	); err != nil {
 		t.Fatal(err)
 	}
 	// Insert new "b".
-	if err := envkit.UpsertPackage(path, envkit.Package{Name: "b", Executable: "b", Provider: "brew", Version: "latest"}); err != nil {
+	if err := envkit.UpsertPackage(
+		path,
+		envkit.Package{Name: "b", Executable: "b", Provider: "brew", Version: "latest"},
+	); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := envkit.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Plugins) != 3 || cfg.Plugins[0].Name != "a" || cfg.Plugins[0].Version != "1.2.3" || cfg.Plugins[1].Name != "b" || cfg.Plugins[2].Name != "c" {
+	if len(cfg.Plugins) != 3 || cfg.Plugins[0].Name != "a" || cfg.Plugins[0].Version != "1.2.3" ||
+		cfg.Plugins[1].Name != "b" ||
+		cfg.Plugins[2].Name != "c" {
 		t.Fatalf("unexpected plugins after upsert: %#v", cfg.Plugins)
 	}
 }

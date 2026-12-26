@@ -12,23 +12,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newActionCmd builds a Cobra subcommand (`install`, `upgrade`, or `uninstall`)
-// that runs action on either all configured packages or a subset chosen via
-// positional arguments.
-//
-// Output policy:
-//   - When targeting a single explicitly named package, command stdout/stderr
-//     streams live to the terminal so the user can watch build/download output.
-//   - When running in batch mode (no packages named, or multiple packages),
-//     command output is captured quietly and one colorized progress line per
-//     package is printed instead; any collected errors are printed together at
-//     the end via [printErrors].
-//
-// Parameters:
-//   - opts: shared root CLI options.
-//   - use: Cobra subcommand name ("install", "upgrade", or "uninstall").
-//   - short: one-line Cobra help description.
-//   - action: [envkit.Manager] method to execute on the selected packages.
+// newActionCmd builds a generic Cobra action subcommand (`use [package...]`)
+// with a `-v`/`--verbose` flag that delegates execution to [runAction],
+// enabling dependency resolution when use is "install".
 func newActionCmd(opts *Options, use, short string,
 	action func(*envkit.Manager, context.Context, []envkit.Package) error,
 ) *cobra.Command {
@@ -40,21 +26,41 @@ func newActionCmd(opts *Options, use, short string,
 			return runAction(cmd, opts, args, use == "install", action, verbose)
 		},
 	}
-	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "print timestamped progress lines for each package")
+	cmd.Flags().
+		BoolVarP(&verbose, "verbose", "v", false, "print timestamped progress lines for each package")
 	return cmd
 }
 
-// runAction loads and validates the packages chosen by selected (all packages
-// when selected is empty), configures an [envkit.Manager] with the single-vs-
-// batch output policy, runs action, and prints collected errors on failure.
+// runAction loads and validates the packages chosen by selected, selects
+// single-package streaming vs batch capture mode, and executes action via
+// [runPackagesAction].
 //
-// Parameters:
-//   - cmd: Cobra command providing context and output streams.
-//   - opts: shared root CLI options.
-//   - selected: package labels to target; empty selects every package in opts.File.
-//   - withDeps: when true, transitive dependencies of selected packages are
-//     included via [loadPackagesWithDeps] (used by `install`).
+// Purpose: connects manifest loading to [runPackagesAction] for commands that
+// operate directly on positional package names.
+//
+// Value: automatically streams live command output only when the user named a
+// single package and it resolved to one package, avoiding interleaved output
+// when dependencies expand a single target into multiple installs.
+//
+// Impact: reads opts.File, mutates opts.installPath, and executes package
+// provider commands via action.
+//
+// Arguments:
+//   - cmd: non-nil Cobra command providing context and stdio streams.
+//   - opts: non-nil shared root CLI options.
+//   - selected: package labels to target; empty selects every entry in opts.File.
+//   - withDeps: when true, includes transitive dependencies via
+//     [loadPackagesWithDeps] (used by `install`).
 //   - action: [envkit.Manager] method to execute on the resolved packages.
+//   - verbose: when true, prints timestamped progress lines and disables the
+//     Bubbletea batch progress UI.
+//
+// Returns any load/validation error, `"interrupted"` on cancellation, or a
+// failure-count error after printing leaf errors via [printErrors].
+//
+// Examples:
+//
+//	err := runAction(cmd, opts, []string{"jq"}, true, (*envkit.Manager).Install, false)
 func runAction(cmd *cobra.Command, opts *Options, selected []string, withDeps bool,
 	action func(*envkit.Manager, context.Context, []envkit.Package) error, verbose bool,
 ) error {
@@ -74,27 +80,63 @@ func runAction(cmd *cobra.Command, opts *Options, selected []string, withDeps bo
 	return runPackagesAction(cmd, opts, pkgs, actionOpts{stream: stream, verbose: verbose}, action)
 }
 
-// actionOpts configures per-run output and override behavior for
+// actionOpts configures per-run output, streaming, and override behavior for
 // [runPackagesAction].
 type actionOpts struct {
+	// actionName labels interrupt messages and the batch progress summary
+	// (e.g. "install", "upgrade", "uninstall"); defaults to cmd.Name().
 	actionName string
-	stream     bool
-	verbose    bool
-	extraCmds  map[string][]string
-	force      map[string]bool
+	// stream forwards subprocess stdio live to the terminal when true; when
+	// false, subprocess output is captured quietly.
+	stream bool
+	// verbose enables timestamped per-package progress lines and bypasses the
+	// Bubbletea progress UI.
+	verbose bool
+	// extraCmds maps package labels to CLI-supplied post-install shell commands.
+	extraCmds map[string][]string
+	// force maps package labels that should reinstall even if already installed.
+	force map[string]bool
 }
 
-// runPackagesAction executes action on an already-resolved slice of packages,
-// optionally streaming command stdout/stderr, rendering a live Bubbletea
-// progress UI for multi-package interactive TTY runs, or writing timestamped
-// progress lines, and printing collected errors on failure.
+// runPackagesAction executes action on pkgs with the configured streaming,
+// sudo pre-authentication, progress UI, cancellation, and error-reporting policy.
 //
-// Parameters:
-//   - cmd: Cobra command providing context and output streams.
-//   - opts: shared root CLI options.
-//   - pkgs: packages to act on.
-//   - ao: per-run streaming, explicit command, and force-reinstall settings.
-//   - action: [envkit.Manager] method to execute on pkgs.
+// Purpose: provides one execution pipeline shared by `add`, `install`,
+// `upgrade`, and `uninstall` so batch progress, Ctrl+C handling, sudo caching,
+// and error formatting behave identically everywhere.
+//
+// Value: pre-authenticates sudo before raw-mode TUI or concurrent workers
+// start, switches cleanly between live streaming, Bubbletea progress UI, and
+// plain/verbose output, and flattens nested multi-errors into readable output.
+//
+// Impact: executes external provider/shell commands (unless opts.DryRun is
+// true), may prompt for sudo on interactive TTYs via [ensureSudoAuth], writes
+// progress and error summaries to cmd.OutOrStdout(), and suppresses m.Log
+// outside dry-run mode. Multi-package non-dry-run color TTY runs without
+// ao.stream or ao.verbose enter Bubbletea raw mode via [runBatchWithProgressUI].
+//
+// Why it exists: calling [envkit.Manager] methods directly would force every
+// subcommand to reimplement sudo pre-auth, raw-mode Ctrl+C handling, single-vs-
+// batch output capture, and nested error flattening.
+//
+// Arguments:
+//   - cmd: non-nil Cobra command with a non-nil Context() and stdio streams.
+//   - opts: non-nil shared root CLI options (DryRun, Workers, installPath).
+//   - pkgs: pre-validated packages to act on.
+//   - ao: per-run streaming, verbosity, extra commands, and force overrides.
+//   - action: [envkit.Manager] method to invoke on pkgs.
+//
+// Returns nil on success, an error wrapping the sudo failure if pre-auth fails,
+// errors.New("interrupted") on cancellation, or `"<N> package(s) failed"`
+// after writing all flattened leaf errors to stdout.
+//
+// Constraints: cmd and cmd.Context() must be non-nil (Cobra sets a default
+// context during Execute/ExecuteContext).
+//
+// Examples:
+//
+//	ao := actionOpts{actionName: "upgrade", stream: len(pkgs) == 1, verbose: verbose}
+//	err := runPackagesAction(cmd, opts, pkgs, ao, (*envkit.Manager).Upgrade)
 func runPackagesAction(cmd *cobra.Command, opts *Options, pkgs []envkit.Package, ao actionOpts,
 	action func(*envkit.Manager, context.Context, []envkit.Package) error,
 ) error {
@@ -128,7 +170,11 @@ func runPackagesAction(cmd *cobra.Command, opts *Options, pkgs []envkit.Package,
 		err = action(m, cmd.Context(), pkgs)
 	}
 	if interrupted || cmd.Context().Err() != nil {
-		fmt.Fprintf(cmd.OutOrStdout(), "\n%s interrupted; remaining packages were not processed\n", actionName)
+		fmt.Fprintf(
+			cmd.OutOrStdout(),
+			"\n%s interrupted; remaining packages were not processed\n",
+			actionName,
+		)
 		return errors.New("interrupted")
 	}
 	if err != nil {
@@ -138,13 +184,28 @@ func runPackagesAction(cmd *cobra.Command, opts *Options, pkgs []envkit.Package,
 	return nil
 }
 
-// useColor reports whether ANSI color output should be enabled for w: it
-// returns true only when the NO_COLOR environment variable is unset/empty and
-// w is an *os.File connected to a character device (TTY), so redirected or
-// piped output stays plain text.
+// useColor reports whether ANSI escape sequences should be emitted to w.
 //
-// Parameters:
-//   - w: output writer (typically cmd.OutOrStdout()).
+// Purpose: prevents raw ANSI codes from polluting piped output, log files,
+// tests, or environments where the user opted out via NO_COLOR.
+//
+// Value: centralizes the NO_COLOR convention and character-device check so
+// every subcommand, table, and error formatter agrees on color enablement.
+//
+// Impact: reads the NO_COLOR environment variable and stats w when it is an
+// *os.File. Also gates whether [runPackagesAction] uses the Bubbletea progress UI.
+//
+// Arguments:
+//   - w: output writer (typically cmd.OutOrStdout() or cmd.ErrOrStderr()).
+//
+// Returns true only when NO_COLOR is unset/empty and w is an *os.File backed
+// by a character device (os.ModeCharDevice).
+//
+// Examples:
+//
+//	if useColor(cmd.OutOrStdout()) {
+//		// emit ANSI-styled table or colored status lines
+//	}
 func useColor(w io.Writer) bool {
 	if os.Getenv("NO_COLOR") != "" {
 		return false
@@ -157,14 +218,9 @@ func useColor(w io.Writer) bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
-// printErrors expands joined errors from err and writes them under an
-// "errors:" heading after progress output completes, coloring each line red
-// when color is true.
-//
-// Parameters:
-//   - w: destination writer.
-//   - err: error (possibly multi-error from errors.Join) returned by an action.
-//   - color: whether to wrap error lines in ANSI red escape sequences.
+// printErrors expands joined errors in err via [flatten] and writes each leaf
+// error indented under an "\nerrors:" header to w, wrapping lines in ANSI red
+// when color is true. Does nothing if err yields no leaf errors.
 func printErrors(w io.Writer, err error, color bool) {
 	msgs := flatten(err)
 	if len(msgs) == 0 {
@@ -180,22 +236,16 @@ func printErrors(w io.Writer, err error, color bool) {
 	}
 }
 
-// countErrors returns the number of individual leaf errors inside err after
-// recursively expanding any [errors.Join] multi-errors.
-//
-// Parameters:
-//   - err: error returned by an action.
+// countErrors returns the number of leaf errors inside err after recursively
+// expanding nested multi-errors via [flatten].
 func countErrors(err error) int {
 	return len(flatten(err))
 }
 
-// flatten recursively unwraps multi-errors implementing `Unwrap() []error`
-// (such as those returned by [errors.Join]) into a flat slice of leaf errors.
-// Because [envkit.Manager.Install] joins per-provider errors which themselves
-// join per-package errors, recursion is required to list every failure cleanly.
-//
-// Parameters:
-//   - err: nil, a single error, or a nested multi-error.
+// flatten recursively expands multi-errors implementing `Unwrap() []error`
+// (such as [errors.Join]) into leaf errors. Required because [envkit.Manager]
+// joins per-provider errors that themselves join per-package errors. Returns
+// nil when err is nil.
 func flatten(err error) []error {
 	if err == nil {
 		return nil
@@ -210,10 +260,16 @@ func flatten(err error) []error {
 	return []error{err}
 }
 
+// sudoNeedsPromptFn reports whether cached sudo credentials are missing or
+// expired (`sudo -n true` fails). Package-level seam overridden in tests; not
+// safe for concurrent mutation across parallel tests.
 var sudoNeedsPromptFn = func(ctx context.Context) bool {
 	return exec.CommandContext(ctx, "sudo", "-n", "true").Run() != nil
 }
 
+// sudoPromptFn refreshes the caller's sudo timestamp interactively via
+// `sudo -v` attached to cmd's stdio streams. Package-level seam overridden in
+// tests; not safe for concurrent mutation across parallel tests.
 var sudoPromptFn = func(cmd *cobra.Command) error {
 	c := exec.CommandContext(cmd.Context(), "sudo", "-v")
 	c.Stdin = cmd.InOrStdin()
@@ -222,6 +278,9 @@ var sudoPromptFn = func(cmd *cobra.Command) error {
 	return c.Run()
 }
 
+// packageNeedsSudo reports whether acting on p requires elevated privileges:
+// either p.Sudo is explicitly set or p.Provider is "macports" (`port` always
+// requires root).
 func packageNeedsSudo(p envkit.Package) bool {
 	return p.Sudo || p.Provider == "macports"
 }
@@ -235,6 +294,30 @@ func anyNeedsSudo(pkgs []envkit.Package) bool {
 	return false
 }
 
+// ensureSudoAuth ensures a valid sudo credential timestamp exists before
+// running privileged package actions.
+//
+// Purpose: triggers the interactive sudo password prompt once up front while
+// the terminal is still in normal cooked mode.
+//
+// Value: avoids garbled or hanging password prompts inside Bubbletea raw-mode
+// progress UIs or concurrent worker goroutines.
+//
+// Impact: executes `sudo -n true` via [sudoNeedsPromptFn] and, when credentials
+// are not cached, prints a notice to cmd.ErrOrStderr() and runs `sudo -v`
+// interactively via [sudoPromptFn].
+//
+// Arguments:
+//   - cmd: non-nil Cobra command supplying Context() and stdio streams.
+//
+// Returns nil when credentials are already cached or `sudo -v` succeeds;
+// otherwise returns the error from [sudoPromptFn].
+//
+// Examples:
+//
+//	if err := ensureSudoAuth(cmd); err != nil {
+//		return fmt.Errorf("sudo authentication failed: %w", err)
+//	}
 func ensureSudoAuth(cmd *cobra.Command) error {
 	if !sudoNeedsPromptFn(cmd.Context()) {
 		return nil

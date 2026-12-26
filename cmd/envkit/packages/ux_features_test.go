@@ -84,7 +84,8 @@ func TestCompletionsDynamic(t *testing.T) {
 	if strings.Contains(joined, "kubectl") {
 		t.Fatalf("already-used package should be omitted, got: %v", items)
 	}
-	if !strings.Contains(joined, "helm\tbrew: Helm charts") || !strings.Contains(joined, "ruff\tuvx: Python linter") {
+	if !strings.Contains(joined, "helm\tbrew: Helm charts") ||
+		!strings.Contains(joined, "ruff\tuvx: Python linter") {
 		t.Fatalf("expected helm and ruff with descriptions, got: %v", items)
 	}
 
@@ -166,8 +167,13 @@ func TestWizardAutoFetchMetadataGitHubAndBrew(t *testing.T) {
 	}
 	nm, _ = m.Update(*msg)
 	m = nm.(wizardModel)
-	if m.res.Package.Description != "Fast fuzzy finder" || m.res.Package.Docs != "https://github.com/junegunn/fzf" {
-		t.Fatalf("expected github metadata auto-filled, got desc=%q docs=%q", m.res.Package.Description, m.res.Package.Docs)
+	if m.res.Package.Description != "Fast fuzzy finder" ||
+		m.res.Package.Docs != "https://github.com/junegunn/fzf" {
+		t.Fatalf(
+			"expected github metadata auto-filled, got desc=%q docs=%q",
+			m.res.Package.Description,
+			m.res.Package.Docs,
+		)
 	}
 
 	// Brew: entering cask-only package auto-detects Cask=true and fills desc/docs.
@@ -194,8 +200,13 @@ func TestWizardAutoFetchMetadataGitHubAndBrew(t *testing.T) {
 	if !m2.res.Package.Cask {
 		t.Fatalf("expected Cask=true auto-detected for cask-only brew package")
 	}
-	if m2.res.Package.Description != "Desktop terminal" || m2.res.Package.Docs != "https://ghostty.org" {
-		t.Fatalf("expected brew metadata auto-filled, got desc=%q docs=%q", m2.res.Package.Description, m2.res.Package.Docs)
+	if m2.res.Package.Description != "Desktop terminal" ||
+		m2.res.Package.Docs != "https://ghostty.org" {
+		t.Fatalf(
+			"expected brew metadata auto-filled, got desc=%q docs=%q",
+			m2.res.Package.Description,
+			m2.res.Package.Docs,
+		)
 	}
 }
 
@@ -257,7 +268,8 @@ func TestFilterActionsAndSaferUninstall(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("list --missing failed: %v", err)
 	}
-	if strings.Contains(out.String(), "helm") || !strings.Contains(out.String(), "kubectl") || !strings.Contains(out.String(), "ruff") {
+	if strings.Contains(out.String(), "helm") || !strings.Contains(out.String(), "kubectl") ||
+		!strings.Contains(out.String(), "ruff") {
 		t.Fatalf("unexpected list --missing output:\n%s", out.String())
 	}
 
@@ -281,7 +293,8 @@ func TestFilterActionsAndSaferUninstall(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("status --missing --provider brew failed: %v", err)
 	}
-	if !strings.Contains(out.String(), "kubectl") || strings.Contains(out.String(), "helm") || strings.Contains(out.String(), "ruff") {
+	if !strings.Contains(out.String(), "kubectl") || strings.Contains(out.String(), "helm") ||
+		strings.Contains(out.String(), "ruff") {
 		t.Fatalf("unexpected status --missing --provider brew output:\n%s", out.String())
 	}
 
@@ -329,7 +342,12 @@ func TestFilterActionsAndSaferUninstall(t *testing.T) {
 	m, _ = up.Update(tea.KeyMsg{Type: tea.KeyEnter}) // -> confirm stage
 	up = m.(uninstallPickerModel)
 	if up.stage != 1 || !up.removeYAML || len(up.chosenPackages()) != 1 {
-		t.Fatalf("unexpected uninstall picker state: stage=%d remove=%v chosen=%d", up.stage, up.removeYAML, len(up.chosenPackages()))
+		t.Fatalf(
+			"unexpected uninstall picker state: stage=%d remove=%v chosen=%d",
+			up.stage,
+			up.removeYAML,
+			len(up.chosenPackages()),
+		)
 	}
 	m, _ = up.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	up = m.(uninstallPickerModel)
@@ -520,7 +538,8 @@ func TestBrowseModelFilterAndActions(t *testing.T) {
 		t.Fatalf("expected pendingEdit=kubectl, got %+v", bm.pendingEdit)
 	}
 	view := bm.View()
-	if !strings.Contains(view, "envkit packages browse") || !strings.Contains(view, "tags: k8s, ops") {
+	if !strings.Contains(view, "envkit packages browse") ||
+		!strings.Contains(view, "tags: k8s, ops") {
 		t.Fatalf("expected browse title and tags in View(), got:\n%s", view)
 	}
 }
@@ -534,16 +553,22 @@ func TestBatchProgressModelEventsAndView(t *testing.T) {
 	pm := newBatchProgressModel("install", pkgs)
 	nm, _ := pm.Update(batchProgressMsg(envkit.ProgressEvent{Package: pkgs[0], Phase: "start"}))
 	pm = nm.(batchProgressModel)
-	nm, _ = pm.Update(batchProgressMsg(envkit.ProgressEvent{Package: pkgs[0], Phase: "done", Status: "installed"}))
+	nm, _ = pm.Update(
+		batchProgressMsg(envkit.ProgressEvent{Package: pkgs[0], Phase: "done", Status: "installed"}),
+	)
 	pm = nm.(batchProgressModel)
-	nm, _ = pm.Update(batchProgressMsg(envkit.ProgressEvent{Package: pkgs[2], Phase: "done", Status: "failed"}))
+	nm, _ = pm.Update(
+		batchProgressMsg(envkit.ProgressEvent{Package: pkgs[2], Phase: "done", Status: "failed"}),
+	)
 	pm = nm.(batchProgressModel)
 
 	if pm.done != 2 || pm.failed != 1 {
 		t.Fatalf("expected done=2 failed=1, got done=%d failed=%d", pm.done, pm.failed)
 	}
 	view := pm.View()
-	if !strings.Contains(view, "Progress:") || !strings.Contains(view, "2/3") || strings.Contains(view, "brew") || strings.Contains(view, "uvx") {
+	if !strings.Contains(view, "Progress:") || !strings.Contains(view, "2/3") ||
+		strings.Contains(view, "brew") ||
+		strings.Contains(view, "uvx") {
 		t.Fatalf("unexpected progress view:\n%s", view)
 	}
 }
@@ -570,7 +595,8 @@ func TestBrowseCurrentVersionAndSudoPrompt(t *testing.T) {
 	})
 	bm = nm.(browseModel)
 	view := bm.View()
-	if !strings.Contains(view, "version: 1.31.0 (pinned: 1.32.0)") || !strings.Contains(view, "status: installed") {
+	if !strings.Contains(view, "version: 1.31.0 (pinned: 1.32.0)") ||
+		!strings.Contains(view, "status: installed") {
 		t.Fatalf("expected installed + pinned version in detail box, got:\n%s", view)
 	}
 
@@ -673,7 +699,10 @@ func TestBrowseLayoutFilterRefreshAndDialog(t *testing.T) {
 	bm.statusGen = 7
 	bm.loading = true
 	nm, _ = bm.Update(browseStatusItemMsg{
-		gen: 7, res: envkit.StatusResult{Package: cfg.Plugins[1], Installed: true}, done: 12, total: 103,
+		gen:   7,
+		res:   envkit.StatusResult{Package: cfg.Plugins[1], Installed: true},
+		done:  12,
+		total: 103,
 	})
 	bm = nm.(browseModel)
 	if view := bm.View(); !strings.Contains(view, "12/103 helm") {
@@ -731,7 +760,8 @@ func TestBrowseLayoutFilterRefreshAndDialog(t *testing.T) {
 	if bm.wizard != nil || cmd != nil {
 		t.Fatalf("expected Esc to close the dialog without quitting browse")
 	}
-	if !strings.Contains(browseHelpText, "a: add") || !strings.Contains(browseHelpText, "i: install") {
+	if !strings.Contains(browseHelpText, "a: add") ||
+		!strings.Contains(browseHelpText, "i: install") {
 		t.Fatalf("expected help to list add and install keys")
 	}
 }
@@ -742,7 +772,11 @@ func TestEditAutofillsMissingDocsAndDescription(t *testing.T) {
 	var gotProv, gotKey string
 	metadataFetcher = func(_ context.Context, provider, key, _ string) (packageMetadata, error) {
 		gotProv, gotKey = provider, key
-		return packageMetadata{Description: "Fetched desc", Docs: "https://fetched.example", Source: "brew"}, nil
+		return packageMetadata{
+			Description: "Fetched desc",
+			Docs:        "https://fetched.example",
+			Source:      "brew",
+		}, nil
 	}
 	cfg := &envkit.Config{}
 
@@ -755,7 +789,8 @@ func TestEditAutofillsMissingDocsAndDescription(t *testing.T) {
 	nm, _ := em.Update(cmd())
 	em = nm.(editModel)
 	p := em.wiz.res.Package
-	if gotProv != "brew" || gotKey != "jq" || p.Description != "Fetched desc" || p.Docs != "https://fetched.example" {
+	if gotProv != "brew" || gotKey != "jq" || p.Description != "Fetched desc" ||
+		p.Docs != "https://fetched.example" {
 		t.Fatalf("expected autofill from brew/jq, got prov=%q key=%q pkg=%+v", gotProv, gotKey, p)
 	}
 	if !strings.Contains(em.View(), "auto-filled description and docs from brew") {
@@ -775,7 +810,11 @@ func TestEditAutofillsMissingDocsAndDescription(t *testing.T) {
 	if newEditModel(cfg, full).fetchMissingMetadataCmd() != nil {
 		t.Fatal("expected no fetch when both values are set")
 	}
-	if newEditModel(cfg, envkit.Package{Name: "tool", Provider: "curl"}).fetchMissingMetadataCmd() != nil {
+	if newEditModel(
+		cfg,
+		envkit.Package{Name: "tool", Provider: "curl"},
+	).fetchMissingMetadataCmd() !=
+		nil {
 		t.Fatal("expected no fetch when the package has no lookup identifier")
 	}
 }
@@ -788,8 +827,14 @@ func TestMetadataLookupKeyAndGitHubRepo(t *testing.T) {
 		{envkit.Package{Name: "jq", Provider: "brew"}, "jq"},
 		{envkit.Package{Name: "ts", Provider: "npm", Package: "typescript"}, "typescript"},
 		{envkit.Package{Name: "ruff", Provider: "uvx", Package: "ruff"}, "ruff"},
-		{envkit.Package{Name: "x", Provider: "pip", URL: "git+https://github.com/o/r"}, "git+https://github.com/o/r"},
-		{envkit.Package{Name: "air", Provider: "go", URL: "github.com/air-verse/air"}, "github.com/air-verse/air"},
+		{
+			envkit.Package{Name: "x", Provider: "pip", URL: "git+https://github.com/o/r"},
+			"git+https://github.com/o/r",
+		},
+		{
+			envkit.Package{Name: "air", Provider: "go", URL: "github.com/air-verse/air"},
+			"github.com/air-verse/air",
+		},
 		{envkit.Package{Name: "htop", Provider: "macports"}, "htop"},
 		{envkit.Package{Name: "tool", Provider: "curl"}, ""},
 	}
@@ -833,12 +878,12 @@ func TestImportScansAllProvidersByDefault(t *testing.T) {
 			"asdf plugin list":    "nodejs\nripgrep\n",
 		},
 		errs: map[string]error{
-			"uv tool list":                 errors.New("uv not found"),
-			"npm list -g --depth=0 --json": errors.New("npm not found"),
+			"uv tool list":                  errors.New("uv not found"),
+			"npm list -g --depth=0 --json":  errors.New("npm not found"),
 			"pnpm list -g --depth=0 --json": errors.New("pnpm not found"),
-			"helm plugin list":             errors.New("helm not found"),
-			"port echo requested":          errors.New("port not found"),
-			"go env GOBIN":                 errors.New("go not found"),
+			"helm plugin list":              errors.New("helm not found"),
+			"port echo requested":           errors.New("port not found"),
+			"go env GOBIN":                  errors.New("go not found"),
 		},
 	}
 	found, skipped := discoverAllImportCandidates(context.Background(), runner, existing)
@@ -893,8 +938,13 @@ func TestImportDiscoveryNpmPnpmHelmMacportsGo(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(helmDir, "helm-secrets", ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(helmDir, "helm-secrets", ".git", "config"),
-		[]byte("[remote \"origin\"]\n\turl = git@github.com:jkroepke/helm-secrets.git\n"), 0o644); err != nil {
+	if err := os.WriteFile(
+		filepath.Join(helmDir, "helm-secrets", ".git", "config"),
+		[]byte(
+			"[remote \"origin\"]\n\turl = git@github.com:jkroepke/helm-secrets.git\n",
+		),
+		0o644,
+	); err != nil {
 		t.Fatal(err)
 	}
 
@@ -928,8 +978,8 @@ func TestImportDiscoveryNpmPnpmHelmMacportsGo(t *testing.T) {
 					"linked": {"version": "link:../linked"}
 				}
 			}]`, pnpmPkgDir),
-			"helm plugin list": "NAME\tVERSION\tDESCRIPTION\ndiff\t3.15.6\tdiff plugin\nsecrets\t4.6.0\tsecrets plugin\n",
-			"helm env":         fmt.Sprintf("HELM_PLUGINS=%q\n", helmDir),
+			"helm plugin list":    "NAME\tVERSION\tDESCRIPTION\ndiff\t3.15.6\tdiff plugin\nsecrets\t4.6.0\tsecrets plugin\n",
+			"helm env":            fmt.Sprintf("HELM_PLUGINS=%q\n", helmDir),
 			"port echo requested": "htop\nffmpeg +gpl2 +nonfree\n",
 			"go env GOBIN":        goBin,
 			"go version -m " + filepath.Join(goBin, "dlv"):      "dlv: go1.27\n\tpath\tgithub.com/go-delve/delve/cmd/dlv\n\tmod\tgithub.com/go-delve/delve\tv1.28.0\th1:abc123=\n",
@@ -942,7 +992,8 @@ func TestImportDiscoveryNpmPnpmHelmMacportsGo(t *testing.T) {
 	if err != nil || len(npmCands) != 2 {
 		t.Fatalf("npm = %+v err=%v, want 2 candidates", npmCands, err)
 	}
-	if npmCands[0].Name != "@opencode/cli" || npmCands[0].Executable != "opencode" || npmCands[1].Name != "typescript" {
+	if npmCands[0].Name != "@opencode/cli" || npmCands[0].Executable != "opencode" ||
+		npmCands[1].Name != "typescript" {
 		t.Fatalf("unexpected npm candidates: %+v", npmCands)
 	}
 
@@ -964,12 +1015,14 @@ func TestImportDiscoveryNpmPnpmHelmMacportsGo(t *testing.T) {
 	if err != nil || len(mpCands) != 2 {
 		t.Fatalf("macports = %+v err=%v, want 2 candidates", mpCands, err)
 	}
-	if mpCands[0].Name != "ffmpeg" || mpCands[0].Package != "ffmpeg +gpl2 +nonfree" || mpCands[1].Name != "htop" {
+	if mpCands[0].Name != "ffmpeg" || mpCands[0].Package != "ffmpeg +gpl2 +nonfree" ||
+		mpCands[1].Name != "htop" {
 		t.Fatalf("unexpected macports candidates: %+v", mpCands)
 	}
 
 	goCands, err := discoverImportCandidates(context.Background(), runner, "go", nil)
-	if err != nil || len(goCands) != 1 || goCands[0].Name != "dlv" || goCands[0].URL != "github.com/go-delve/delve/cmd/dlv" {
+	if err != nil || len(goCands) != 1 || goCands[0].Name != "dlv" ||
+		goCands[0].URL != "github.com/go-delve/delve/cmd/dlv" {
 		t.Fatalf("go = %+v err=%v, want only dlv", goCands, err)
 	}
 }
@@ -1000,7 +1053,10 @@ func TestSanitizeTableCellAlignsGraphemeAndWcwidth(t *testing.T) {
 	}{
 		{"☁️ Live reload for Go apps", "☁ Live reload for Go apps"},
 		{"Render markdown on the CLI, with pizzazz! 💅🏻", "Render markdown on the CLI, with pizzazz! 💅"},
-		{"Jump helps you navigate faster by learning your habits. ✌️", "Jump helps you navigate faster by learning your habits. ✌"},
+		{
+			"Jump helps you navigate faster by learning your habits. ✌️",
+			"Jump helps you navigate faster by learning your habits. ✌",
+		},
 		{"🐱 cat alternative written in Go.", "🐱 cat alternative written in Go."},
 		{"dev 👨‍💻 tool", "dev 👨 tool"},
 		{"line1\nline2\ttab", "line1 line2 tab"},
@@ -1021,7 +1077,13 @@ func TestSanitizeTableCellAlignsGraphemeAndWcwidth(t *testing.T) {
 		{"glow", "Render markdown on the CLI, with pizzazz! 💅🏻", "installed"},
 		{"jump", "Jump helps you navigate faster by learning your habits. ✌️", "installed"},
 	}
-	if err := writeStyledTable(&buf, []string{"NAME", "DESCRIPTION", "STATUS"}, rows, []string{"go", "go", "github", "github"}, 1); err != nil {
+	if err := writeStyledTable(
+		&buf,
+		[]string{"NAME", "DESCRIPTION", "STATUS"},
+		rows,
+		[]string{"go", "go", "github", "github"},
+		1,
+	); err != nil {
 		t.Fatalf("writeStyledTable failed: %v", err)
 	}
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
@@ -1142,7 +1204,9 @@ func TestBrowseUpgradeNoticesShowVersions(t *testing.T) {
 	}
 
 	// Version unknown: plain success, no invented versions.
-	bm.applyActionResult(browseActionDoneMsg{action: "upgrade", pkg: "helm", pkgObj: helm, outcome: "upgraded"})
+	bm.applyActionResult(
+		browseActionDoneMsg{action: "upgrade", pkg: "helm", pkgObj: helm, outcome: "upgraded"},
+	)
 	if bm.notice != "upgrade helm succeeded" {
 		t.Fatalf("unexpected plain notice %q", bm.notice)
 	}
@@ -1153,12 +1217,19 @@ func TestCtrlCCancelsRunningActions(t *testing.T) {
 
 	// Batch progress view: first Ctrl+C cancels, second force quits.
 	cancelled := false
-	pm := newBatchProgressModel("upgrade", []envkit.Package{{Name: "a", Provider: "brew"}, {Name: "b", Provider: "brew"}})
+	pm := newBatchProgressModel(
+		"upgrade",
+		[]envkit.Package{{Name: "a", Provider: "brew"}, {Name: "b", Provider: "brew"}},
+	)
 	pm.cancel = func() { cancelled = true }
 	nm, cmd := pm.Update(ctrlC)
 	pm = nm.(batchProgressModel)
 	if !cancelled || !pm.cancelling || cmd != nil {
-		t.Fatalf("first Ctrl+C must cancel and keep waiting: cancelled=%v cancelling=%v", cancelled, pm.cancelling)
+		t.Fatalf(
+			"first Ctrl+C must cancel and keep waiting: cancelled=%v cancelling=%v",
+			cancelled,
+			pm.cancelling,
+		)
 	}
 	if !strings.Contains(pm.View(), "interrupting") {
 		t.Fatalf("expected interrupting note, got:\n%s", pm.View())
@@ -1185,9 +1256,20 @@ func TestCtrlCCancelsRunningActions(t *testing.T) {
 	m2, cmd = bm.Update(ctrlC)
 	bm = m2.(browseModel)
 	if !bm.cancelling || cmd != nil || !strings.Contains(bm.busyMsg, "cancelling") {
-		t.Fatalf("first Ctrl+C must cancel, not quit: cancelling=%v busyMsg=%q", bm.cancelling, bm.busyMsg)
+		t.Fatalf(
+			"first Ctrl+C must cancel, not quit: cancelling=%v busyMsg=%q",
+			bm.cancelling,
+			bm.busyMsg,
+		)
 	}
-	m2, _ = bm.Update(browseActionDoneMsg{action: "uninstall", pkg: "helm", pkgObj: cfg.Plugins[1], err: context.Canceled})
+	m2, _ = bm.Update(
+		browseActionDoneMsg{
+			action: "uninstall",
+			pkg:    "helm",
+			pkgObj: cfg.Plugins[1],
+			err:    context.Canceled,
+		},
+	)
 	bm = m2.(browseModel)
 	if bm.busy || bm.notice != "uninstall helm cancelled" {
 		t.Fatalf("expected cancelled notice, got busy=%v notice=%q", bm.busy, bm.notice)

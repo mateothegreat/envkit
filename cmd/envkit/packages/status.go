@@ -1,3 +1,16 @@
+// File status.go implements the `envkit packages status` subcommand, which
+// reports a compact three-column installation summary (NAME, PROVIDER, STATUS)
+// without running version probes.
+//
+// Purpose: provides a fast check of which declared packages are installed or
+// missing.
+//
+// Value: skips version resolution overhead compared to `packages list` while
+// still supporting provider, tag, and missing-only filters and TTY-aware output.
+//
+// Impact: registered on `envkit packages` by [NewCmd]; plain-text formatting is
+// consumed by scripts and tested by CLI integration tests.
+
 package packages
 
 import (
@@ -8,22 +21,34 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newStatusCmd builds the `packages status [package...]` subcommand, which
-// checks whether each selected package (or all packages when none are named)
-// is installed via [envkit.Manager.Status] and prints a compact three-column
-// summary (name, provider, status). Supports `--provider`, `--tags`, and
-// `--missing` filters.
+// newStatusCmd builds the `packages status [package...]` subcommand (alias `st`).
 //
-// Parameters:
-//   - opts: shared root CLI options providing File and Workers.
+// It loads selected packages (or all packages when no positional arguments are
+// passed), filters by `--provider` and `--tags`, queries installation state
+// concurrently via [envkit.Manager.Status], optionally filters to uninstalled
+// entries with `--missing`, and prints a three-column table (NAME, PROVIDER,
+// STATUS). On color-capable TTYs it delegates to [writeStyledTable] with
+// flexCol=-1; otherwise it prints rune-width-aligned plain lines.
+//
+// Arguments:
+//   - opts: shared root CLI options providing File and Workers; must be non-nil.
+//
+// Returns a configured [*cobra.Command] whose RunE returns manifest load,
+// validation, selection, or styled-table write errors.
+//
+// Example:
+//
+//	cmd := newStatusCmd(opts)
+//	cmd.SetArgs([]string{"--missing", "--provider", "brew"})
+//	err := cmd.Execute()
 func newStatusCmd(opts *Options) *cobra.Command {
 	var provs []string
 	var tags []string
 	var missing bool
 	cmd := &cobra.Command{
-		Use:       "status [package...]",
-		Aliases:   []string{"st"},
-		Short:     "Show whether packages are installed",
+		Use:               "status [package...]",
+		Aliases:           []string{"st"},
+		Short:             "Show whether packages are installed",
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pkgs, err := loadPackages(opts, args)
@@ -60,7 +85,8 @@ func newStatusCmd(opts *Options) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
+	cmd.Flags().
+		StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
 	cmd.Flags().StringSliceVar(&tags, "tags", nil, "filter packages by tag(s) (e.g. --tags k8s,cli)")
 	cmd.Flags().BoolVar(&missing, "missing", false, "show only packages that are not installed")
 	_ = cmd.RegisterFlagCompletionFunc("provider", completeProviders())

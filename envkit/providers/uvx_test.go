@@ -30,7 +30,9 @@ func TestUvxCheckURL(t *testing.T) {
 			t.Errorf("CheckURL(%q) unexpected error: %v", good, err)
 		}
 	}
-	if err := p.CheckURL(envkit.Package{Name: "http", Provider: "uvx", URL: "github.com/httpie/cli"}); err == nil {
+	if err := p.CheckURL(
+		envkit.Package{Name: "http", Provider: "uvx", URL: "github.com/httpie/cli"},
+	); err == nil {
 		t.Fatalf("expected CheckURL error for bare URL without scheme")
 	}
 }
@@ -44,22 +46,47 @@ func TestUvxInstallUpgradeUninstallStatus(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Latest install with separate package name.
-	httpPkg := envkit.Package{Name: "http", Executable: "http", Package: "httpie", Provider: "uvx", Version: "latest"}
+	httpPkg := envkit.Package{
+		Name:       "http",
+		Executable: "http",
+		Package:    "httpie",
+		Provider:   "uvx",
+		Version:    "latest",
+	}
 	if err := prov.Install(ctx, m, httpPkg); err != nil {
 		t.Fatal(err)
 	}
 	// 2. Pinned install with extras.
-	mypyPkg := envkit.Package{Name: "mypy", Executable: "mypy", Package: "mypy[faster-cache,reports]", Provider: "uvx", Version: "1.13.0"}
+	mypyPkg := envkit.Package{
+		Name:       "mypy",
+		Executable: "mypy",
+		Package:    "mypy[faster-cache,reports]",
+		Provider:   "uvx",
+		Version:    "1.13.0",
+	}
 	if err := prov.Install(ctx, m, mypyPkg); err != nil {
 		t.Fatal(err)
 	}
 	// 3. Version constraint range.
-	rangePkg := envkit.Package{Name: "ruff", Executable: "ruff", Package: "ruff", Provider: "uvx", Version: ">=0.3,<0.4"}
+	rangePkg := envkit.Package{
+		Name:       "ruff",
+		Executable: "ruff",
+		Package:    "ruff",
+		Provider:   "uvx",
+		Version:    ">=0.3,<0.4",
+	}
 	if err := prov.Install(ctx, m, rangePkg); err != nil {
 		t.Fatal(err)
 	}
 	// 4. Git URL with tag.
-	gitPkg := envkit.Package{Name: "httpie-git", Executable: "http", Package: "httpie", Provider: "uvx", URL: "git+https://github.com/httpie/cli", Version: "3.2.2"}
+	gitPkg := envkit.Package{
+		Name:       "httpie-git",
+		Executable: "http",
+		Package:    "httpie",
+		Provider:   "uvx",
+		URL:        "git+https://github.com/httpie/cli",
+		Version:    "3.2.2",
+	}
 	if err := prov.Install(ctx, m, gitPkg); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +129,11 @@ func TestUvxInstallUpgradeUninstallStatus(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("Status(mypy[...]) = (%v, %v), want (true, nil)", ok, err)
 	}
-	ok, err = prov.Status(ctx, m, envkit.Package{Name: "missing", Package: "not_installed", Provider: "uvx"})
+	ok, err = prov.Status(
+		ctx,
+		m,
+		envkit.Package{Name: "missing", Package: "not_installed", Provider: "uvx"},
+	)
 	if err != nil || ok {
 		t.Fatalf("Status(not_installed) = (%v, %v), want (false, nil)", ok, err)
 	}

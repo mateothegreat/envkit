@@ -39,7 +39,9 @@ func TestPipCheckURLAndSerial(t *testing.T) {
 			t.Errorf("CheckURL(%q) unexpected error: %v", good, err)
 		}
 	}
-	if err := p.CheckURL(envkit.Package{Name: "http", Provider: "pip", URL: "github.com/httpie/cli"}); err == nil {
+	if err := p.CheckURL(
+		envkit.Package{Name: "http", Provider: "pip", URL: "github.com/httpie/cli"},
+	); err == nil {
 		t.Fatalf("expected CheckURL error for bare URL without scheme")
 	}
 }
@@ -55,11 +57,23 @@ func TestPipInstallUpgradeUninstallStatus(t *testing.T) {
 	prov := providers.PipProvider{}
 	ctx := context.Background()
 
-	httpPkg := envkit.Package{Name: "http", Executable: "http", Package: "httpie", Provider: "pip", Version: "latest"}
+	httpPkg := envkit.Package{
+		Name:       "http",
+		Executable: "http",
+		Package:    "httpie",
+		Provider:   "pip",
+		Version:    "latest",
+	}
 	if err := prov.Install(ctx, m, httpPkg); err != nil {
 		t.Fatal(err)
 	}
-	mypyPkg := envkit.Package{Name: "mypy", Executable: "mypy", Package: "mypy[reports]", Provider: "pip", Version: "1.13.0"}
+	mypyPkg := envkit.Package{
+		Name:       "mypy",
+		Executable: "mypy",
+		Package:    "mypy[reports]",
+		Provider:   "pip",
+		Version:    "1.13.0",
+	}
 	if err := prov.Install(ctx, m, mypyPkg); err != nil {
 		t.Fatal(err)
 	}

@@ -58,7 +58,13 @@ func TestInstallRunsProvidersInParallel(t *testing.T) {
 func TestInstallParallelizesNonSerialProvider(t *testing.T) {
 	r := &sleepRunner{d: 200 * time.Millisecond}
 	var progress bytes.Buffer
-	m := &envkit.Manager{Runner: r, Providers: providers.All(), Workers: 4, Progress: &progress, LookPath: noLookPath}
+	m := &envkit.Manager{
+		Runner:    r,
+		Providers: providers.All(),
+		Workers:   4,
+		Progress:  &progress,
+		LookPath:  noLookPath,
+	}
 	pkgs := []envkit.Package{
 		{Name: "a", Provider: "go", URL: "example.com/a", Executable: "a"},
 		{Name: "b", Provider: "go", URL: "example.com/b", Executable: "b"},
@@ -80,7 +86,13 @@ func TestInstallParallelizesNonSerialProvider(t *testing.T) {
 func TestInstallSerializesBrewAndShowsPerProviderCounts(t *testing.T) {
 	r := &sleepRunner{d: 80 * time.Millisecond}
 	var progress bytes.Buffer
-	m := &envkit.Manager{Runner: r, Providers: providers.All(), Workers: 4, Progress: &progress, LookPath: noLookPath}
+	m := &envkit.Manager{
+		Runner:    r,
+		Providers: providers.All(),
+		Workers:   4,
+		Progress:  &progress,
+		LookPath:  noLookPath,
+	}
 	pkgs := []envkit.Package{
 		{Name: "b1", Provider: "brew", Executable: "b1"},
 		{Name: "b2", Provider: "brew", Executable: "b2"},

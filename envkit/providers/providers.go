@@ -1,12 +1,28 @@
-// Package providers implements the built-in [envkit.Provider] backends
-// supported by envkit: asdf, brew, go, npm, pnpm, curl, github, git, helm,
-// macports, pip, and uvx.
+// Package providers implements the 12 built-in [envkit.Provider] backends:
+// asdf, brew, go, npm, pnpm, curl, github, git, helm, macports, pip, and uvx.
 //
-// Each provider lives in its own file and delegates external commands to
-// [envkit.Manager.Exec] and [envkit.Manager.Query] so dry-run mode, logging,
-// memoization, and test runners work consistently. Keeping providers in a
-// separate subpackage lets callers inject [All] into [envkit.Manager.Providers]
-// while keeping the core envkit package free of provider-specific logic.
+// Purpose: encapsulates package-manager-specific install, upgrade, uninstall,
+// status, URL validation, and version detection behind [envkit.Provider] and
+// its optional companion interfaces ([envkit.SerialProvider],
+// [envkit.URLChecker], [envkit.CommandRunnerProvider],
+// [envkit.VersionProvider], and [envkit.LatestProvider]).
+//
+// Value: callers wire a single registry via [All] and get uniform dry-run
+// handling, structured logging, read-only query memoization, concurrency
+// control, and deterministic testing via fake [envkit.Runner] implementations.
+//
+// Impact: every built-in CLI command and library workflow relies on this
+// package to mutate or inspect host tools, so changing a provider's command
+// shape, memoization key, or validation rules directly affects packages.yaml
+// compatibility and host machine state.
+//
+// Why it exists: keeping concrete providers in a subpackage lets callers
+// inject [All] into [envkit.Manager.Providers] without creating an import
+// cycle with package [envkit].
+//
+// All provider types in this package are stateless zero-value structs safe to
+// construct as literals (for example `BrewProvider{}`) and reuse across
+// concurrent [envkit.Manager] calls unless noted otherwise.
 package providers
 
 import (
@@ -18,12 +34,32 @@ import (
 	"github.com/mateothegreat/envkit/envkit"
 )
 
-// All returns a fresh map of all built-in [envkit.Provider] implementations,
-// keyed by the provider names used in packages.yaml ("asdf", "brew", "go",
-// "npm", "helm", "pnpm", "curl", "github", "git", "macports", "pip", "uvx").
+// All returns a fresh registry map of all 12 built-in [envkit.Provider]
+// implementations keyed by their packages.yaml provider names ("asdf", "brew",
+// "go", "npm", "helm", "pnpm", "curl", "github", "git", "macports", "pip",
+// and "uvx").
 //
-// Pass the returned map to [envkit.Manager.Providers] and
-// [envkit.Config.Validate].
+// Value: returning a new map per call lets callers register custom providers
+// or override built-in entries without mutating shared package state.
+//
+// Impact: [envkit.Config.Validate] and [envkit.Manager] reject any package
+// whose Provider key is absent from the map passed to them, and the interactive
+// CLI wizard checks its provider list length against All.
+//
+// Returns a non-nil map containing one entry per built-in provider.
+// Safe for concurrent use; callers own the returned map.
+//
+// Examples:
+//
+//	provs := providers.All()
+//	if err := cfg.Validate(provs); err != nil {
+//		return err
+//	}
+//	mgr := &envkit.Manager{Providers: provs}
+//
+//	// Registering an additional custom provider on a per-manager copy:
+//	custom := providers.All()
+//	custom["cargo"] = myCargoProvider{}
 func All() map[string]envkit.Provider {
 	return map[string]envkit.Provider{
 		"asdf":     AsdfProvider{},
@@ -41,32 +77,44 @@ func All() map[string]envkit.Provider {
 	}
 }
 
-// onPath reports whether the executable named by p.BinName() can be found on
-// the current process's PATH via [os/exec.LookPath].
-//
-// Providers whose native global-list commands are slow (npm and pnpm) use
-// onPath as their [envkit.Provider.Status] implementation to avoid multi-second
-// subprocess scans.
-//
-// Parameters:
-//   - p: package whose executable name is checked.
+// onPath reports whether p.BinName() resolves on the host PATH via
+// [os/exec.LookPath], used by [NpmProvider.Status] and [PnpmProvider.Status]
+// to avoid multi-second global dependency tree scans. It invokes
+// [os/exec.LookPath] directly and does not consult [envkit.Manager.LookPath].
 func onPath(p envkit.Package) bool {
 	_, err := exec.LookPath(p.BinName())
 	return err == nil
 }
 
-// removeBinary deletes <dir>/<binName> from disk, logging the operation via
-// m.Logf and skipping deletion in dry-run mode.
+// removeBinary deletes <dir>/<binName> from disk, logging the removal via
+// m.Logf and skipping filesystem deletion when m.DryRun is true.
 //
-// When the file does not exist at <dir>/<binName>, removeBinary returns an
-// error instead of silently succeeding. If an executable with the same name
-// resolves elsewhere on PATH, the error reports that location so the user
-// knows the tool is managed by another provider.
+// Purpose: provides shared, diagnostic binary removal for providers whose
+// underlying tool has no native uninstall command ([CurlProvider],
+// [GitHubProvider], [GitProvider], and [GoProvider]).
 //
-// Parameters:
-//   - m: manager providing DryRun and Logf.
-//   - dir: directory expected to hold the binary.
-//   - binName: executable filename inside dir.
+// Value: when the target path is missing, removeBinary checks the host PATH
+// via [os/exec.LookPath] so the returned error alerts the user if another
+// provider owns an executable with the same name.
+//
+// Impact: permanently deletes the file at <dir>/<binName> when m.DryRun is
+// false; runs without sudo elevation, so root-owned paths fail with a
+// permission error.
+//
+// Arguments:
+//   - m: non-nil manager providing DryRun and Logf.
+//   - dir: directory expected to hold the executable.
+//   - binName: executable filename inside dir; must be non-empty.
+//
+// Returns nil on successful deletion or dry run, a descriptive error when
+// <dir>/<binName> does not exist (annotating any alternate PATH match), or the
+// underlying [os.Remove] error.
+//
+// Examples:
+//
+//	if err := removeBinary(m, "/Users/me/.local/bin", "fzf"); err != nil {
+//		return err
+//	}
 func removeBinary(m *envkit.Manager, dir, binName string) error {
 	bin := filepath.Join(dir, binName)
 	m.Logf("    rm %s", bin)

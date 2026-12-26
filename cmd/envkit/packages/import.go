@@ -1,3 +1,20 @@
+// File import.go implements the `envkit packages import` subcommand, including
+// local package discovery across 8 supported providers, an interactive Bubble
+// Tea multi-select picker, concurrent description/docs enrichment, and manifest
+// persistence.
+//
+// Purpose: lets users bootstrap or sync packages.yaml from tools already
+// installed on their machine without hand-writing YAML entries.
+//
+// Value: normalizes disparate provider CLI outputs (brew, uvx, asdf, npm, pnpm,
+// helm, macports, go), deduplicates against existing manifest entries and across
+// providers, resolves CLI executable names and Helm/Go URLs, and fetches
+// descriptions and docs before saving.
+//
+// Impact: registered on `envkit packages` by [NewCmd]; executes local provider
+// CLIs, performs HTTP metadata/GitHub lookups, and appends chosen entries to
+// opts.File via [envkit.AddPackage] unless opts.DryRun is set.
+
 package packages
 
 import (
@@ -20,19 +37,42 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// importProviders lists the providers `packages import` can scan, in scan order.
+// importProviders lists the 8 providers `packages import` can scan, in scan
+// order. Order determines deduplication precedence in
+// [discoverAllImportCandidates]: when two providers report the same package
+// name, the earlier provider wins.
 var importProviders = []string{"brew", "uvx", "asdf", "npm", "pnpm", "helm", "macports", "go"}
 
 // helmGitHubSearcher resolves a Helm plugin name (for example "diff") to a
 // GitHub repository URL when local plugin metadata does not contain one.
-// Replaced in unit tests to avoid network calls.
+// Defaults to [searchHelmPluginOnGitHub]; replaced in unit tests to avoid
+// network calls. Not safe to mutate concurrently with discovery scans.
 var helmGitHubSearcher = searchHelmPluginOnGitHub
 
-// newImportCmd builds the `packages import [--provider brew|uvx|asdf]`
-// subcommand, which discovers tools installed locally that are not yet
-// declared in opts.File and lets the user add them interactively (or
-// non-interactively with `--all`). Without `--provider` it scans every
-// provider in [importProviders] and lists the results together.
+// newImportCmd builds the `packages import` subcommand (alias `im`), which
+// discovers locally installed tools missing from opts.File across one provider
+// (`--provider`) or every provider in [importProviders], lets the user choose
+// entries via [runImportPicker] (or imports all with `--all`/`-a`), enriches
+// them via [enrichImportedPackages], and writes them with [envkit.AddPackage].
+//
+// When `--provider` is omitted, individual provider scan failures are logged to
+// stderr as skipped; RunE fails only if every provider in [importProviders]
+// fails. Under `--dry-run`, metadata enrichment still executes before printing
+// `[dry-run] would import ...` without modifying opts.File.
+//
+// Arguments:
+//   - opts: shared root CLI options providing File, DryRun, and Workers; must be
+//     non-nil.
+//
+// Returns a configured [*cobra.Command] whose RunE returns manifest-load,
+// discovery, picker (except [ErrWizardCancelled], which prints "cancelled" and
+// returns nil), or [envkit.AddPackage] errors.
+//
+// Examples:
+//
+//	cmd := newImportCmd(opts)
+//	cmd.SetArgs([]string{"--provider", "brew", "--all"})
+//	err := cmd.Execute()
 func newImportCmd(opts *Options) *cobra.Command {
 	var provider string
 	var all bool
@@ -47,13 +87,22 @@ func newImportCmd(opts *Options) *cobra.Command {
 			}
 			var candidates []envkit.Package
 			if provider != "" {
-				candidates, err = discoverImportCandidates(cmd.Context(), envkit.ExecRunner{}, provider, cfg.Plugins)
+				candidates, err = discoverImportCandidates(
+					cmd.Context(),
+					envkit.ExecRunner{},
+					provider,
+					cfg.Plugins,
+				)
 				if err != nil {
 					return err
 				}
 			} else {
 				var skipped []error
-				candidates, skipped = discoverAllImportCandidates(cmd.Context(), envkit.ExecRunner{}, cfg.Plugins)
+				candidates, skipped = discoverAllImportCandidates(
+					cmd.Context(),
+					envkit.ExecRunner{},
+					cfg.Plugins,
+				)
 				if len(skipped) == len(importProviders) {
 					return fmt.Errorf("no provider could be scanned: %w", errors.Join(skipped...))
 				}
@@ -85,7 +134,11 @@ func newImportCmd(opts *Options) *cobra.Command {
 
 			// Look up description and docs before writing, so imported
 			// entries arrive documented.
-			fmt.Fprintf(cmd.ErrOrStderr(), "fetching description and docs for %d package(s)...\n", len(selected))
+			fmt.Fprintf(
+				cmd.ErrOrStderr(),
+				"fetching description and docs for %d package(s)...\n",
+				len(selected),
+			)
 			selected = enrichImportedPackages(cmd.Context(), selected, opts.Workers)
 
 			for _, p := range selected {
@@ -96,34 +149,64 @@ func newImportCmd(opts *Options) *cobra.Command {
 				if err := envkit.AddPackage(opts.File, p); err != nil {
 					return err
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "imported %s (%s) into %s\n", p.Label(), p.Provider, opts.File)
+				fmt.Fprintf(
+					cmd.OutOrStdout(),
+					"imported %s (%s) into %s\n",
+					p.Label(),
+					p.Provider,
+					opts.File,
+				)
 			}
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&provider, "provider", "", "provider to scan: "+strings.Join(importProviders, ", ")+" (default: all of them)")
-	cmd.Flags().BoolVarP(&all, "all", "a", false, "import all discovered packages without interactive prompt")
-	_ = cmd.RegisterFlagCompletionFunc("provider", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-		return []string{
-			"brew\tHomebrew formulae (brew leaves) and casks",
-			"uvx\tuv tool list entries",
-			"asdf\tasdf plugin list entries",
-			"npm\tGlobal npm packages (npm list -g)",
-			"pnpm\tGlobal pnpm packages (pnpm list -g)",
-			"helm\tInstalled Helm plugins (helm plugin list)",
-			"macports\tRequested MacPorts ports (port echo requested)",
-			"go\tGo tools installed in GOBIN / GOPATH/bin",
-		}, cobra.ShellCompDirectiveNoFileComp
-	})
+	cmd.Flags().
+		StringVar(&provider, "provider", "", "provider to scan: "+strings.Join(importProviders, ", ")+" (default: all of them)")
+	cmd.Flags().
+		BoolVarP(&all, "all", "a", false, "import all discovered packages without interactive prompt")
+	_ = cmd.RegisterFlagCompletionFunc(
+		"provider",
+		func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+			return []string{
+				"brew\tHomebrew formulae (brew leaves) and casks",
+				"uvx\tuv tool list entries",
+				"asdf\tasdf plugin list entries",
+				"npm\tGlobal npm packages (npm list -g)",
+				"pnpm\tGlobal pnpm packages (pnpm list -g)",
+				"helm\tInstalled Helm plugins (helm plugin list)",
+				"macports\tRequested MacPorts ports (port echo requested)",
+				"go\tGo tools installed in GOBIN / GOPATH/bin",
+			}, cobra.ShellCompDirectiveNoFileComp
+		},
+	)
 	return cmd
 }
 
-// discoverAllImportCandidates scans every provider in [importProviders] and
-// returns the combined candidates sorted by name. A provider whose tool is
-// missing or fails is skipped and reported in the returned errors. A name
-// found by an earlier provider is not offered again by a later one, because
-// the packages file allows each name once.
-func discoverAllImportCandidates(ctx context.Context, runner envkit.Runner, existing []envkit.Package) ([]envkit.Package, []error) {
+// discoverAllImportCandidates scans every provider in [importProviders] in
+// order and returns the combined candidate packages sorted case-insensitively
+// by label, along with any per-provider scan errors.
+//
+// A provider whose CLI is missing or fails is skipped and recorded in the
+// returned error slice rather than aborting the scan. A package discovered by
+// an earlier provider is appended to the known set so later providers do not
+// offer duplicate names, since packages.yaml allows each name once.
+//
+// Arguments:
+//   - ctx: context propagated to each provider scan.
+//   - runner: command runner used to invoke provider CLIs.
+//   - existing: packages already declared in packages.yaml; not mutated.
+//
+// Returns the deduplicated, sorted candidates and a slice of wrapped errors
+// (`"<provider>: <err>"`) for each provider that could not be scanned.
+//
+// Example:
+//
+//	found, skipped := discoverAllImportCandidates(ctx, envkit.ExecRunner{}, cfg.Plugins)
+func discoverAllImportCandidates(
+	ctx context.Context,
+	runner envkit.Runner,
+	existing []envkit.Package,
+) ([]envkit.Package, []error) {
 	known := slices.Clone(existing)
 	var found []envkit.Package
 	var skipped []error
@@ -142,7 +225,43 @@ func discoverAllImportCandidates(ctx context.Context, runner envkit.Runner, exis
 	return found, skipped
 }
 
-func discoverImportCandidates(ctx context.Context, runner envkit.Runner, provider string, existing []envkit.Package) ([]envkit.Package, error) {
+// discoverImportCandidates scans a single provider for locally installed tools
+// not already present in existing and returns them sorted case-insensitively by
+// [envkit.Package.Label].
+//
+// Existing entries are matched case-insensitively by Label, Executable, and
+// path.Base(PkgName()). Provider-specific behaviors:
+//   - "brew": runs `brew leaves` (required) and `brew list --cask -1` (optional);
+//     splits three-segment `owner/tap/formula` into Tap and Package.
+//   - "uvx": parses top-level package lines from `uv tool list`.
+//   - "asdf": prefers `asdf plugin list --urls`, falling back to `asdf plugin list`.
+//   - "npm" / "pnpm": parses global JSON listings (tolerating non-zero exit
+//     codes when valid JSON is emitted), skips package-manager self entries and
+//     `file:`/`link:` deps, and infers executables via [nodePackageBin].
+//   - "helm": parses `helm plugin list`, skips names matching `<name>` or
+//     `helm-<name>`, and resolves URLs via [resolveHelmPluginURL].
+//   - "macports": parses `port echo requested`, preserving `+`/`-` variants.
+//   - "go": reads GOBIN / GOPATH/bin and inspects binaries via `go version -m`
+//     and [parseGoInstallModule], keeping only remote checksummed modules.
+//
+// Arguments:
+//   - ctx: context propagated to subprocess and Helm GitHub lookups.
+//   - runner: command runner used for provider CLI invocations.
+//   - provider: one of [importProviders]; any other value returns an error.
+//   - existing: already-declared packages excluded from results; not mutated.
+//
+// Returns sorted candidate packages, or an error if provider is unsupported or
+// its discovery command/directory read fails.
+//
+// Example:
+//
+//	cands, err := discoverImportCandidates(ctx, envkit.ExecRunner{}, "brew", cfg.Plugins)
+func discoverImportCandidates(
+	ctx context.Context,
+	runner envkit.Runner,
+	provider string,
+	existing []envkit.Package,
+) ([]envkit.Package, error) {
 	have := make(map[string]bool, len(existing)*2)
 	for _, p := range existing {
 		have[strings.ToLower(p.Label())] = true
@@ -423,7 +542,11 @@ func discoverImportCandidates(ctx context.Context, runner envkit.Runner, provide
 		}
 
 	default:
-		return nil, fmt.Errorf("import not supported for provider %q (supported: %s)", provider, strings.Join(importProviders, ", "))
+		return nil, fmt.Errorf(
+			"import not supported for provider %q (supported: %s)",
+			provider,
+			strings.Join(importProviders, ", "),
+		)
 	}
 
 	slices.SortFunc(found, func(a, b envkit.Package) int {
@@ -437,7 +560,10 @@ func isLocalNodeDep(v string) bool {
 }
 
 // nodePackageBin reads package.json inside pkgDir (when available) to discover
-// the installed CLI executable name, falling back to path.Base(pkgName).
+// the installed CLI executable name. For a map `bin` field it prefers
+// path.Base(pkgName) if present and otherwise picks the lexicographically first
+// binary key; for a string `bin` field or any read/parse error it falls back to
+// path.Base(pkgName).
 func nodePackageBin(pkgDir, pkgName string) string {
 	fallback := path.Base(pkgName)
 	if pkgDir == "" {
@@ -490,9 +616,21 @@ func helmPluginsDir(ctx context.Context, runner envkit.Runner) string {
 	return ""
 }
 
-// resolveHelmPluginURL looks up a Helm plugin's GitHub repository URL, first
-// inspecting local plugin git remotes under pluginsDir and falling back to a
-// GitHub repository search.
+// resolveHelmPluginURL resolves a Helm plugin's repository URL, first checking
+// local git remotes under pluginsDir via [helmPluginURLFromDir] and falling
+// back to [helmGitHubSearcher] when non-nil.
+//
+// Arguments:
+//   - ctx: context passed to [helmGitHubSearcher].
+//   - pluginsDir: local HELM_PLUGINS directory; empty skips local inspection.
+//   - pluginName: Helm plugin name without the "helm-" prefix (e.g. "diff").
+//
+// Returns the resolved repository URL, or "" if neither local inspection nor
+// GitHub search succeeds (errors are swallowed).
+//
+// Example:
+//
+//	u := resolveHelmPluginURL(ctx, pluginsDir, "diff")
 func resolveHelmPluginURL(ctx context.Context, pluginsDir, pluginName string) string {
 	if pluginsDir != "" {
 		if u := helmPluginURLFromDir(pluginsDir, pluginName); u != "" {
@@ -507,6 +645,9 @@ func resolveHelmPluginURL(ctx context.Context, pluginsDir, pluginName string) st
 	return ""
 }
 
+// helmPluginURLFromDir inspects pluginsDir for a plugin matching pluginName by
+// directory name, "helm-"+pluginName, or plugin.yaml's `name:` field, returning
+// its git origin URL normalized to GitHub HTTPS or an HTTP(S) URL without ".git".
 func helmPluginURLFromDir(pluginsDir, pluginName string) string {
 	entries, err := os.ReadDir(pluginsDir)
 	if err != nil {
@@ -543,6 +684,8 @@ func helmPluginURLFromDir(pluginsDir, pluginName string) string {
 	return ""
 }
 
+// gitOriginURL reads gitConfigPath and returns the `url` value under
+// `[remote "origin"]`, or "" if unreadable or absent.
 func gitOriginURL(gitConfigPath string) string {
 	data, err := os.ReadFile(gitConfigPath)
 	if err != nil {
@@ -567,9 +710,25 @@ func gitOriginURL(gitConfigPath string) string {
 	return ""
 }
 
-// searchHelmPluginOnGitHub queries GitHub's repository search API to find the
-// canonical GitHub repository for a Helm plugin (such as "diff" ->
-// https://github.com/databus23/helm-diff).
+// searchHelmPluginOnGitHub queries GitHub's public repository search API to
+// find the canonical GitHub repository for a Helm plugin (such as "diff" ->
+// "https://github.com/databus23/helm-diff").
+//
+// Searches `"helm-<pluginName> in:name"` sorted by stars descending (top 5)
+// under a 4-second timeout via [getJSON] (unauthenticated, subject to GitHub
+// search API rate limits). Prefers an exact case-insensitive match on
+// `"helm-"+pluginName`; otherwise returns the highest-starred match.
+//
+// Arguments:
+//   - ctx: parent context bounded with a 4-second timeout.
+//   - pluginName: Helm plugin name without the "helm-" prefix.
+//
+// Returns the repository HTML URL, or an error on HTTP/decode failure or when
+// no repositories match.
+//
+// Example:
+//
+//	u, err := searchHelmPluginOnGitHub(ctx, "diff")
 func searchHelmPluginOnGitHub(ctx context.Context, pluginName string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -596,6 +755,8 @@ func searchHelmPluginOnGitHub(ctx context.Context, pluginName string) (string, e
 	return payload.Items[0].HTMLURL, nil
 }
 
+// resolveGoBinDir returns `go env GOBIN` when non-empty, or `<first GOPATH>/bin`
+// otherwise. Returns an error if `go env` fails or GOPATH is empty.
 func resolveGoBinDir(ctx context.Context, runner envkit.Runner) (string, error) {
 	out, err := runner.Run(ctx, "go", "env", "GOBIN")
 	if err != nil {
@@ -615,10 +776,24 @@ func resolveGoBinDir(ctx context.Context, runner envkit.Runner) (string, error) 
 	return filepath.Join(gopath[0], "bin"), nil
 }
 
-// parseGoInstallModule extracts the installable Go import path from `go version
-// -m` output. Only binaries built from a remote module with a recorded module
-// checksum (`h1:...`) are returned, filtering out locally built `(devel)` and
-// `+dirty` binaries.
+// parseGoInstallModule extracts the installable remote Go import path from
+// `go version -m` output.
+//
+// Why it exists: local Go binaries built with `go build` or `go install .`
+// cannot be reproduced on another machine via `go install <path>@latest`.
+// Requiring a domain-like first path segment (containing ".") and an `h1:`
+// module checksum filters out `command-line-arguments`, `(devel)`, and `+dirty`
+// local builds.
+//
+// Arguments:
+//   - out: raw stdout from `go version -m <binary>`.
+//
+// Returns the remote import path and true when installable, or ("", false)
+// otherwise.
+//
+// Example:
+//
+//	importPath, ok := parseGoInstallModule(out)
 func parseGoInstallModule(out string) (string, bool) {
 	var importPath, modSum string
 	for _, line := range strings.Split(out, "\n") {
@@ -648,13 +823,37 @@ func parseGoInstallModule(out string) (string, bool) {
 	return importPath, true
 }
 
-// enrichImportedPackages fills the empty Description and Docs of each package
-// from the provider's metadata source. Lookups run concurrently; a failed
-// lookup leaves that package unchanged.
+// enrichImportedPackages returns a cloned slice of pkgs with empty Description
+// and Docs fields filled concurrently via [metadataFetcher].
 //
-// asdf packages are skipped: their only source is the plugin repository, which
-// describes the plugin ("asdf plugin for X") rather than the tool.
-func enrichImportedPackages(ctx context.Context, pkgs []envkit.Package, workers int) []envkit.Package {
+// Why it exists: imported entries discovered from local package managers lack
+// descriptions and documentation links; fetching them concurrently keeps
+// multi-package imports fast while leaving existing values untouched.
+//
+// asdf packages are skipped because their only source is the plugin repository,
+// which describes the plugin ("asdf plugin for X") rather than the tool itself.
+// Packages that already have both Description and Docs set, or that yield an
+// empty [metadataLookupKey], are also skipped. Failed lookups leave that
+// package unchanged.
+//
+// Arguments:
+//   - ctx: context propagated to [metadataFetcher].
+//   - pkgs: discovered packages to enrich; the caller's slice is not modified.
+//   - workers: maximum concurrent lookups; values <= 0 default to 8.
+//
+// Returns a new slice of packages with any fetched metadata applied.
+//
+// Constraints: safe for concurrent lookups; each goroutine writes only its own
+// element in the cloned slice.
+//
+// Example:
+//
+//	enriched := enrichImportedPackages(ctx, selected, opts.Workers)
+func enrichImportedPackages(
+	ctx context.Context,
+	pkgs []envkit.Package,
+	workers int,
+) []envkit.Package {
 	if workers <= 0 {
 		workers = 8
 	}
@@ -691,6 +890,10 @@ func enrichImportedPackages(ctx context.Context, pkgs []envkit.Package, workers 
 	return out
 }
 
+// importPickerModel is the Bubble Tea multi-select TUI model backing
+// [runImportPicker], supporting live filtering by label substring, exact
+// provider name, or "cask", plus Space and `a` selection toggles. Zero value is
+// not usable; construct via [newImportPickerModel].
 type importPickerModel struct {
 	provider  string
 	all       []envkit.Package
@@ -704,6 +907,8 @@ type importPickerModel struct {
 	cancelled bool
 }
 
+// newImportPickerModel initializes an [importPickerModel] displaying provider
+// in its header badge with all pkgs initially visible and unselected.
 func newImportPickerModel(provider string, pkgs []envkit.Package) importPickerModel {
 	fi := textinput.New()
 	fi.Placeholder = "filter discovered tools..."
@@ -722,7 +927,8 @@ func (m *importPickerModel) rebuild() {
 	q := strings.ToLower(strings.TrimSpace(m.filter.Value()))
 	m.filtered = m.filtered[:0]
 	for i, p := range m.all {
-		if q == "" || strings.Contains(strings.ToLower(p.Label()), q) || p.Provider == q || (p.Cask && q == "cask") {
+		if q == "" || strings.Contains(strings.ToLower(p.Label()), q) || p.Provider == q ||
+			(p.Cask && q == "cask") {
 			m.filtered = append(m.filtered, i)
 		}
 	}
@@ -816,7 +1022,15 @@ func (m importPickerModel) View() string {
 	var b strings.Builder
 	b.WriteString(wizHeaderStyle.Render("envkit packages import"))
 	b.WriteString("  " + wizBadgeStyle.Render("provider: "+m.provider) + "\n\n")
-	b.WriteString(wizSubtitleStyle.Render(fmt.Sprintf("Discovered %d installed package(s) missing from the manifest (%d selected):", len(m.all), len(m.selected))) + "\n")
+	b.WriteString(
+		wizSubtitleStyle.Render(
+			fmt.Sprintf(
+				"Discovered %d installed package(s) missing from the manifest (%d selected):",
+				len(m.all),
+				len(m.selected),
+			),
+		) + "\n",
+	)
 	if m.filtering || m.filter.Value() != "" {
 		b.WriteString("Filter: " + m.filter.View() + "\n")
 	}
@@ -859,11 +1073,35 @@ func (m importPickerModel) View() string {
 	if m.errMsg != "" {
 		b.WriteString("\n" + wizErrStyle.Render("✗ "+m.errMsg) + "\n")
 	}
-	b.WriteString("\n" + wizHelpStyle.Render("↑/↓: move • Space: toggle • a: toggle all • /: filter • Enter: import • q: cancel\n"))
+	b.WriteString(
+		"\n" + wizHelpStyle.Render(
+			"↑/↓: move • Space: toggle • a: toggle all • /: filter • Enter: import • q: cancel\n",
+		),
+	)
 	return b.String()
 }
 
-func runImportPicker(cmd *cobra.Command, provider string, pkgs []envkit.Package) ([]envkit.Package, error) {
+// runImportPicker launches the interactive Bubble Tea multi-select picker on
+// cmd's stdin and stdout streams so the user can choose which discovered tools
+// to add to packages.yaml.
+//
+// Arguments:
+//   - cmd: Cobra command supplying InOrStdin and OutOrStdout; must be non-nil.
+//   - provider: scope label shown in the picker header badge (single provider or
+//     "all (...)").
+//   - pkgs: discovered candidate packages to present.
+//
+// Returns the chosen packages in their original pkgs order, or
+// [ErrWizardCancelled] if the user cancelled, or any [tea.Program.Run] error.
+//
+// Example:
+//
+//	selected, err := runImportPicker(cmd, scope, candidates)
+func runImportPicker(
+	cmd *cobra.Command,
+	provider string,
+	pkgs []envkit.Package,
+) ([]envkit.Package, error) {
 	model := newImportPickerModel(provider, pkgs)
 	prog := tea.NewProgram(model, tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
 	finalModel, err := prog.Run()

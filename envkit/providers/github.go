@@ -22,27 +22,50 @@ import (
 )
 
 var (
-	// githubAPIBase is the GitHub REST API origin; overridden in tests.
+	// githubAPIBase is the GitHub REST API origin used by
+	// [fetchGitHubReleases]; tests override it with an httptest server URL.
 	githubAPIBase = "https://api.github.com"
-	// githubHTTPClient performs GitHub API and asset download requests; overridden in tests.
+	// githubHTTPClient performs GitHub API and asset download requests with a
+	// 2-minute overall timeout; tests override it alongside githubAPIBase.
 	githubHTTPClient = &http.Client{Timeout: 2 * time.Minute}
 )
 
-// GitHubProvider installs prebuilt release binaries from GitHub Releases.
+// GitHubProvider installs prebuilt release binaries from GitHub Releases
+// without shelling out to `gh` or `curl`.
 //
-// For each package, it queries all releases of the repository via the GitHub
-// API (`/repos/<owner>/<repo>/releases`), selects either the newest non-draft
-// stable release (when version is empty or "latest") or the matching pinned
-// tag, picks the release asset matching runtime.GOOS and runtime.GOARCH,
-// extracts the executable (supporting .tar.gz, .tgz, .zip, or raw binaries),
-// and installs it into [binDir] (p.Target, Manager.InstallPath, or ~/.local/bin).
+// Purpose: resolves releases from `/repos/<owner>/<repo>/releases`, picks the
+// archive or raw executable matching [runtime.GOOS] and [runtime.GOARCH],
+// unpacks `.tar.gz`/`.tgz`/`.zip` assets in memory, and atomically installs
+// the binary into [binDir] (p.Target, [envkit.Manager.InstallPath], or
+// "~/.local/bin").
 //
-// Because each download writes an independent file, GitHubProvider runs
-// concurrently across [envkit.Manager.Workers].
+// Value: automates OS/arch asset matching, draft/prerelease filtering,
+// archive extraction, and atomic temp-file-plus-rename replacement; honors
+// `GITHUB_TOKEN` or `GH_TOKEN` to raise GitHub API rate limits.
+//
+// Impact: implements [envkit.Provider] and [envkit.URLChecker]; does not
+// implement [envkit.SerialProvider] (runs concurrently across
+// [envkit.Manager.Workers]) or [envkit.VersionProvider]. Only the first 100
+// releases returned by the API are inspected, full asset payloads are buffered
+// in memory during extraction, and p.Sudo is not applied.
+//
+// The zero value is ready to use and safe for concurrent calls (assuming
+// tests are not mutating [githubAPIBase] or [githubHTTPClient]).
+//
+// Examples:
+//
+//	gh := providers.GitHubProvider{}
+//	err := gh.Install(ctx, mgr, envkit.Package{
+//		Name:       "fzf",
+//		Executable: "fzf",
+//		Provider:   "github",
+//		URL:        "https://github.com/junegunn/fzf",
+//		Version:    "latest",
+//	})
 type GitHubProvider struct{}
 
-// githubRelease models the subset of a GitHub Releases API item needed to
-// select a release, display release metadata, and locate downloadable assets.
+// githubRelease decodes the fields of a GitHub Releases API object needed for
+// release selection, display formatting, and asset lookup.
 type githubRelease struct {
 	TagName     string        `json:"tag_name"`
 	Name        string        `json:"name"`
@@ -54,7 +77,7 @@ type githubRelease struct {
 	Assets      []githubAsset `json:"assets"`
 }
 
-// githubAsset represents one downloadable file attached to a [githubRelease].
+// githubAsset decodes one downloadable asset attached to a [githubRelease].
 type githubAsset struct {
 	Name               string `json:"name"`
 	Size               int64  `json:"size"`
@@ -62,12 +85,21 @@ type githubAsset struct {
 }
 
 // CheckURL validates that p identifies a GitHub repository ("owner/repo") via
-// p.URL (or p.Package when p.URL is empty). Accepted forms include
-// "https://github.com/owner/repo", "https://github.com/owner/repo.git",
-// "github.com/owner/repo", and "owner/repo".
+// p.URL, or via p.Package when p.URL is empty.
 //
-// Parameters:
-//   - p: package entry being validated.
+// Arguments:
+//   - p: package entry being validated. Accepted forms include
+//     "https://github.com/owner/repo", "https://github.com/owner/repo.git",
+//     "github.com/owner/repo", and "owner/repo".
+//
+// Returns nil when an owner and repository can be parsed via [githubRepo], or
+// a descriptive error otherwise.
+//
+// Examples:
+//
+//	err := (providers.GitHubProvider{}).CheckURL(envkit.Package{
+//		URL: "https://github.com/junegunn/fzf",
+//	})
 func (GitHubProvider) CheckURL(p envkit.Package) error {
 	if _, _, err := githubRepo(p); err != nil {
 		return err
@@ -75,18 +107,36 @@ func (GitHubProvider) CheckURL(p envkit.Package) error {
 	return nil
 }
 
-// Install fetches the repository's releases, resolves the target release
-// (latest stable when version is empty or "latest", or the pinned tag), picks
-// the matching OS/arch asset, downloads it, and installs the binary into
+// Install resolves the target GitHub release for p, downloads the matching
+// OS/arch asset, extracts p.BinName(), and atomically installs it into
 // [binDir] with mode 0755.
 //
-// In dry-run mode, release resolution still runs (read-only) and the planned
-// download is logged via [envkit.Manager.Logf] without modifying the filesystem.
+// Impact: performs live HTTP requests to the GitHub Releases API even when
+// m.DryRun is true so the resolved tag and asset URL can be emitted via
+// m.Infof and m.Logf; skips downloading and filesystem writes in dry-run mode.
+// On real installs, buffers the full asset in memory, writes a temp file in
+// [binDir], sets mode 0755, and atomically replaces `<binDir>/<p.BinName()>`
+// via [os.Rename]. Does not apply p.Sudo.
 //
-// Parameters:
-//   - ctx: context controlling API and download cancellation.
-//   - m: manager providing DryRun, InstallPath, and Logf.
-//   - p: package entry specifying the repository, version, executable, and optional target.
+// Arguments:
+//   - ctx: context controlling HTTP API and asset download cancellation.
+//   - m: non-nil manager providing DryRun, InstallPath, Infof, and Logf.
+//   - p: package entry specifying the repo (URL or Package), optional Version
+//     (""/"latest" or tag with/without leading "v"), Executable, and optional
+//     Target.
+//
+// Returns any error from repository parsing, API fetch (including non-200 HTTP
+// responses or rate limits), release/asset matching, download, archive
+// extraction, or atomic file installation.
+//
+// Examples:
+//
+//	err := (providers.GitHubProvider{}).Install(ctx, mgr, envkit.Package{
+//		Name:       "fzf",
+//		Executable: "fzf",
+//		URL:        "https://github.com/junegunn/fzf",
+//		Version:    "0.60.0",
+//	})
 func (GitHubProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	owner, repo, err := githubRepo(p)
 	if err != nil {
@@ -144,24 +194,42 @@ func (GitHubProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.P
 	return os.Rename(tmpName, bin)
 }
 
-// Upgrade re-runs [GitHubProvider.Install], replacing the installed binary
-// with the latest (or pinned) release asset.
+// Upgrade re-runs [GitHubProvider.Install], atomically replacing the installed
+// binary with the latest (or pinned) release asset.
 //
-// Parameters:
+// Arguments:
 //   - ctx: context controlling API and download cancellation.
-//   - m: manager used for installation.
+//   - m: non-nil manager used for installation.
 //   - p: package entry to upgrade.
+//
+// Returns any error produced by [GitHubProvider.Install].
+//
+// Examples:
+//
+//	err := (providers.GitHubProvider{}).Upgrade(ctx, mgr, pkg)
 func (g GitHubProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	return g.Install(ctx, m, p)
 }
 
-// Uninstall removes `<binDir>/<p.BinName()>` from disk via [removeBinary].
-// Returns an error if the file is not present at the expected target path.
+// Uninstall deletes `<binDir>/<p.BinName()>` from disk via [removeBinary].
 //
-// Parameters:
+// Impact: deletes the local binary without sudo elevation; fails if the file
+// does not exist at the resolved [binDir] path.
+//
+// Arguments:
 //   - ctx: unused; file removal is local.
-//   - m: manager providing InstallPath, DryRun, and Logf.
+//   - m: non-nil manager providing InstallPath, DryRun, and Logf.
 //   - p: package entry to remove.
+//
+// Returns nil on removal or dry run, or an error from [binDir] or
+// [removeBinary].
+//
+// Examples:
+//
+//	err := (providers.GitHubProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//		Name:       "fzf",
+//		Executable: "fzf",
+//	})
 func (GitHubProvider) Uninstall(_ context.Context, m *envkit.Manager, p envkit.Package) error {
 	dir, err := binDir(m, p)
 	if err != nil {
@@ -170,12 +238,22 @@ func (GitHubProvider) Uninstall(_ context.Context, m *envkit.Manager, p envkit.P
 	return removeBinary(m, dir, p.BinName())
 }
 
-// Status reports whether `<binDir>/<p.BinName()>` exists on disk.
+// Status reports whether `<binDir>/<p.BinName()>` exists on disk via [os.Stat].
 //
-// Parameters:
-//   - ctx: unused; status is a local os.Stat call.
-//   - m: manager providing InstallPath.
-//   - p: package entry to inspect.
+// Arguments:
+//   - ctx: unused; status is a local filesystem stat.
+//   - m: non-nil manager providing InstallPath.
+//   - p: package entry to inspect; p.Target overrides m.InstallPath.
+//
+// Returns (true, nil) if present, (false, nil) if absent, or (false, err) on
+// other [binDir] or [os.Stat] errors.
+//
+// Examples:
+//
+//	ok, err := (providers.GitHubProvider{}).Status(ctx, mgr, envkit.Package{
+//		Name:       "fzf",
+//		Executable: "fzf",
+//	})
 func (GitHubProvider) Status(_ context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
 	dir, err := binDir(m, p)
 	if err != nil {
@@ -188,21 +266,18 @@ func (GitHubProvider) Status(_ context.Context, m *envkit.Manager, p envkit.Pack
 	return err == nil, err
 }
 
-// githubRepo extracts the GitHub owner and repository name from p.URL (or
-// p.Package when p.URL is empty).
-//
-// Parameters:
-//   - p: package entry containing a GitHub repository reference.
-//
-// Returns owner, repo, or an error if neither field contains a valid
-// "owner/repo" specification.
+// githubRepo extracts owner and repo from p.URL (falling back to p.Package)
+// by stripping optional "http(s)://", "github.com/", surrounding slashes, and
+// a trailing ".git" suffix, returning the first two path segments.
 func githubRepo(p envkit.Package) (string, string, error) {
 	raw := strings.TrimSpace(p.URL)
 	if raw == "" {
 		raw = strings.TrimSpace(p.Package)
 	}
 	if raw == "" {
-		return "", "", errors.New("github provider requires url (e.g. https://github.com/owner/repo or owner/repo)")
+		return "", "", errors.New(
+			"github provider requires url (e.g. https://github.com/owner/repo or owner/repo)",
+		)
 	}
 	s := strings.TrimPrefix(raw, "https://")
 	s = strings.TrimPrefix(s, "http://")
@@ -210,21 +285,36 @@ func githubRepo(p envkit.Package) (string, string, error) {
 	s = strings.TrimSuffix(strings.Trim(s, "/"), ".git")
 	parts := strings.Split(s, "/")
 	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return "", "", fmt.Errorf("invalid github repo %q (want owner/repo or https://github.com/owner/repo)", raw)
+		return "", "", fmt.Errorf(
+			"invalid github repo %q (want owner/repo or https://github.com/owner/repo)",
+			raw,
+		)
 	}
 	return parts[0], parts[1], nil
 }
 
-// fetchGitHubReleases lists releases for owner/repo from the GitHub REST API,
-// requesting up to 100 entries per page. When GITHUB_TOKEN or GH_TOKEN is set
-// in the environment, it is sent as a Bearer token to raise API rate limits.
+// fetchGitHubReleases queries the GitHub REST API for up to 100 releases of
+// owner/repo on page 1, authenticating with Bearer [githubToken] when set.
 //
-// Parameters:
+// Impact: performs a single HTTP GET without pagination, so pinned tags older
+// than the newest 100 releases are not returned. Non-200 responses include up
+// to 512 bytes of the response body in the returned error.
+//
+// Arguments:
 //   - ctx: context controlling request cancellation.
-//   - owner: GitHub user or organization name.
-//   - repo: GitHub repository name.
+//   - owner: non-empty GitHub user or organization name.
+//   - repo: non-empty GitHub repository name.
+//
+// Returns the decoded slice of [githubRelease] items (possibly empty) or an
+// error on request creation, transport failure, non-200 status, or JSON decode
+// failure.
 func fetchGitHubReleases(ctx context.Context, owner, repo string) ([]githubRelease, error) {
-	url := fmt.Sprintf("%s/repos/%s/%s/releases?per_page=100", strings.TrimRight(githubAPIBase, "/"), owner, repo)
+	url := fmt.Sprintf(
+		"%s/repos/%s/%s/releases?per_page=100",
+		strings.TrimRight(githubAPIBase, "/"),
+		owner,
+		repo,
+	)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -241,7 +331,13 @@ func fetchGitHubReleases(ctx context.Context, owner, repo string) ([]githubRelea
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("github releases %s/%s: HTTP %d: %s", owner, repo, resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf(
+			"github releases %s/%s: HTTP %d: %s",
+			owner,
+			repo,
+			resp.StatusCode,
+			strings.TrimSpace(string(body)),
+		)
 	}
 	var releases []githubRelease
 	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
@@ -250,7 +346,7 @@ func fetchGitHubReleases(ctx context.Context, owner, repo string) ([]githubRelea
 	return releases, nil
 }
 
-// githubToken returns the first non-empty token from GITHUB_TOKEN or GH_TOKEN.
+// githubToken returns GITHUB_TOKEN if non-empty, otherwise GH_TOKEN.
 func githubToken() string {
 	if t := os.Getenv("GITHUB_TOKEN"); t != "" {
 		return t
@@ -258,17 +354,22 @@ func githubToken() string {
 	return os.Getenv("GH_TOKEN")
 }
 
-// selectGitHubRelease picks the release matching version from releases.
+// selectGitHubRelease picks the non-draft release matching version from
+// releases.
 //
-// When version is "" or "latest", it inspects all non-draft releases and
-// returns the most recently published stable (non-prerelease) release; if a
-// repository has only prereleases, it falls back to the newest non-draft
-// prerelease. When version is pinned, it matches tag_name with or without a
-// leading "v".
+// Purpose: resolves "" or "latest" to the newest stable release (falling back
+// to the newest prerelease when a repository has only prereleases), and
+// matches pinned versions with or without a leading "v" prefix.
 //
-// Parameters:
-//   - releases: list of releases returned by [fetchGitHubReleases].
-//   - version: desired version string ("", "latest", or a tag/version pin).
+// Arguments:
+//   - releases: slice of candidate releases returned by [fetchGitHubReleases];
+//     draft entries are always ignored.
+//   - version: "", "latest", or a tag/version pin (for example "1.0.0" or
+//     "v1.0.0"); pinned lookups match non-draft prereleases as well as stable
+//     releases.
+//
+// Returns the selected [githubRelease], or an error if no published release
+// exists or the pinned version is not found.
 func selectGitHubRelease(releases []githubRelease, version string) (githubRelease, error) {
 	if version == "" || version == "latest" {
 		var bestStable, bestAny *githubRelease
@@ -305,7 +406,7 @@ func selectGitHubRelease(releases []githubRelease, version string) (githubReleas
 	return githubRelease{}, fmt.Errorf("github release %q not found", version)
 }
 
-// releaseTime returns r.PublishedAt when set, falling back to r.CreatedAt.
+// releaseTime returns r.PublishedAt when non-zero, falling back to r.CreatedAt.
 func releaseTime(r githubRelease) time.Time {
 	if !r.PublishedAt.IsZero() {
 		return r.PublishedAt
@@ -313,9 +414,14 @@ func releaseTime(r githubRelease) time.Time {
 	return r.CreatedAt
 }
 
-// formatGitHubReleaseInfo builds a concise multi-line summary of the resolved
-// GitHub release and chosen asset for display during installation.
-func formatGitHubReleaseInfo(owner, repo string, rel githubRelease, asset githubAsset, dest string) string {
+// formatGitHubReleaseInfo formats a multi-line summary of the selected release,
+// publication date, URL, asset name/size, and destination path for m.Infof.
+func formatGitHubReleaseInfo(
+	owner, repo string,
+	rel githubRelease,
+	asset githubAsset,
+	dest string,
+) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "github release %s/%s %s", owner, repo, rel.TagName)
 	if name := strings.TrimSpace(rel.Name); name != "" && name != rel.TagName {
@@ -356,13 +462,24 @@ func formatByteSize(n int64) string {
 	}
 }
 
-// selectGitHubAsset chooses the release asset best matching goos and goarch,
-// ignoring non-binary artifacts (checksums, signatures, packages, docs).
+// selectGitHubAsset selects the highest-scoring release asset matching goos
+// and goarch after filtering out non-binary artifacts via [isIgnoredAsset].
 //
-// Parameters:
-//   - assets: candidate assets attached to a release.
-//   - goos: target operating system (for example runtime.GOOS).
-//   - goarch: target CPU architecture (for example runtime.GOARCH).
+// Purpose: heuristically chooses an extractable binary asset across diverse
+// upstream naming conventions without requiring per-package asset templates.
+//
+// Value: ranks `.tar.gz`/`.tgz` (score 3) over `.zip` (score 2) over dotless
+// raw binaries (score 1) over other matching filenames (score 0); ties go to
+// the first asset encountered in assets.
+//
+// Arguments:
+//   - assets: candidate assets from a [githubRelease].
+//   - goos: target Go OS name (such as [runtime.GOOS]), matched via [osAliases].
+//   - goarch: target Go arch name (such as [runtime.GOARCH]), matched via
+//     [archAliases].
+//
+// Returns the chosen [githubAsset], or an error if no non-ignored asset
+// contains both an OS alias and an arch alias.
 func selectGitHubAsset(assets []githubAsset, goos, goarch string) (githubAsset, error) {
 	osTerms := osAliases(goos)
 	archTerms := archAliases(goarch)
@@ -397,8 +514,8 @@ func selectGitHubAsset(assets []githubAsset, goos, goarch string) (githubAsset, 
 	return *best, nil
 }
 
-// osAliases returns lowercase filename substrings commonly used in GitHub
-// release assets to identify goos.
+// osAliases returns lowercase filename substrings that identify goos in GitHub
+// release asset names, falling back to []string{goos} for unrecognized values.
 func osAliases(goos string) []string {
 	switch goos {
 	case "darwin":
@@ -412,8 +529,8 @@ func osAliases(goos string) []string {
 	}
 }
 
-// archAliases returns lowercase filename substrings commonly used in GitHub
-// release assets to identify goarch.
+// archAliases returns lowercase filename substrings that identify goarch in
+// GitHub release asset names, falling back to []string{goarch}.
 func archAliases(goarch string) []string {
 	switch goarch {
 	case "arm64":
@@ -427,9 +544,9 @@ func archAliases(goarch string) []string {
 	}
 }
 
-// isIgnoredAsset reports whether a lowercase asset filename is a checksum,
-// signature, metadata, or OS installer package rather than an extractable
-// binary archive or raw executable.
+// isIgnoredAsset reports whether lowercase asset filename name is a checksum,
+// signature, metadata file, OS installer package, or unsupported archive format
+// (such as .tar.xz, .tar.bz2, or .zst) that [extractBinary] cannot unpack.
 func isIgnoredAsset(name string) bool {
 	for _, suf := range []string{
 		".sha256", ".sha512", ".md5", ".sig", ".asc", ".pem",
@@ -443,7 +560,6 @@ func isIgnoredAsset(name string) bool {
 	return strings.Contains(name, "checksum") || strings.Contains(name, "sha256sum")
 }
 
-// containsAny reports whether s contains at least one substring from terms.
 func containsAny(s string, terms []string) bool {
 	for _, t := range terms {
 		if strings.Contains(s, t) {
@@ -453,11 +569,19 @@ func containsAny(s string, terms []string) bool {
 	return false
 }
 
-// downloadBytes fetches rawURL via githubHTTPClient and returns its body bytes.
+// downloadBytes fetches rawURL via [githubHTTPClient] and reads the entire
+// response body into memory.
 //
-// Parameters:
+// Impact: attaches Bearer [githubToken] only when rawURL contains
+// "api.github.com" (to avoid leaking tokens to third-party redirect hosts);
+// buffers the complete response body without an upper size cap.
+//
+// Arguments:
 //   - ctx: context controlling request cancellation.
-//   - rawURL: direct asset download URL.
+//   - rawURL: asset download URL.
+//
+// Returns the response body bytes, or an error on request creation, transport
+// failure, non-200 HTTP status, or body read failure.
 func downloadBytes(ctx context.Context, rawURL string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -478,14 +602,18 @@ func downloadBytes(ctx context.Context, rawURL string) ([]byte, error) {
 	return io.ReadAll(resp.Body)
 }
 
-// extractBinary unpacks the executable named binName from a downloaded asset.
-// It supports .tar.gz / .tgz archives, .zip archives, and raw executables
-// (returned as-is when assetName has no recognized archive extension).
+// extractBinary unpacks the executable named binName from a downloaded release
+// asset, supporting `.tar.gz`/`.tgz`, `.zip`, and raw binary passthrough.
 //
-// Parameters:
-//   - assetName: filename of the downloaded release asset.
-//   - data: raw bytes of the downloaded asset.
-//   - binName: expected executable base name (for example "fzf").
+// Arguments:
+//   - assetName: asset filename; its lowercased suffix selects the extractor
+//     (".tar.gz"/".tgz", ".zip", or raw passthrough for any other suffix).
+//   - data: full downloaded asset bytes; returned directly without copying for
+//     raw binaries.
+//   - binName: expected executable basename (for example "fzf").
+//
+// Returns the extracted executable bytes, or an error if archive decoding
+// fails or binName cannot be located in a multi-file archive.
 func extractBinary(assetName string, data []byte, binName string) ([]byte, error) {
 	lower := strings.ToLower(assetName)
 	switch {
@@ -498,9 +626,9 @@ func extractBinary(assetName string, data []byte, binName string) ([]byte, error
 	}
 }
 
-// extractFromTarGz reads a gzipped tar archive and returns the contents of the
-// file matching binName (or binName+".exe"), falling back to the sole regular
-// file when the archive contains only one file.
+// extractFromTarGz returns the regular file in a gzipped tar archive whose
+// basename matches binName or binName+".exe", falling back to the archive's
+// sole regular file when it contains only one regular entry.
 func extractFromTarGz(data []byte, binName string) ([]byte, error) {
 	gz, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
@@ -541,9 +669,9 @@ func extractFromTarGz(data []byte, binName string) ([]byte, error) {
 	return nil, fmt.Errorf("binary %q not found in tar.gz archive", binName)
 }
 
-// extractFromZip reads a zip archive and returns the contents of the entry
-// matching binName (or binName+".exe"), falling back to the sole non-directory
-// entry when the archive contains only one file.
+// extractFromZip returns the non-directory entry in a zip archive whose
+// basename matches binName or binName+".exe", falling back to the archive's
+// sole file when it contains only one non-directory entry.
 func extractFromZip(data []byte, binName string) ([]byte, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -572,7 +700,6 @@ func extractFromZip(data []byte, binName string) ([]byte, error) {
 	return nil, fmt.Errorf("binary %q not found in zip archive", binName)
 }
 
-// readZipFile opens f and returns all of its decompressed bytes.
 func readZipFile(f *zip.File) ([]byte, error) {
 	rc, err := f.Open()
 	if err != nil {

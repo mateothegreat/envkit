@@ -11,20 +11,27 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newAddCmd builds the `packages add <name>` subcommand, which appends a new
-// [envkit.Package] entry to opts.File via [envkit.AddPackage] and keeps the
-// `plugins` list sorted ascending by name.
+// newAddCmd builds the `packages add [name]` (alias `a`) subcommand.
 //
-// When `--bin` is omitted, Executable defaults to `<name>`. When called with
-// no positional arguments and no flags (`envkit packages add`), it launches
-// the interactive Bubbletea wizard. Otherwise `--provider` is required.
-// Repeatable `--command` flags attach post-install shell commands stored under
-// YAML `commands:`. The entry is validated before modifying opts.File, and
-// when `--install` is passed the package is installed before being written so
-// a failed install never leaves a broken entry in opts.File.
+// Purpose: adds a new [envkit.Package] entry to opts.File (sorted ascending by
+// label), either through CLI flags or via the interactive Bubbletea wizard.
 //
-// Parameters:
-//   - opts: shared root CLI options providing opts.File.
+// Value: validates fields, deduplicates repeatable `--dependency`, `--command`,
+// and `--tags` flags, registers shell completions, and ensures `--install` or
+// `--force` installs before writing so failed installs never corrupt opts.File.
+//
+// Impact: when invoked with no positional args and no local flags, launches
+// [runWizard]; otherwise requires exactly one positional `<name>` and
+// `--provider`. Mutates opts.File via [executeAdd] unless opts.DryRun is true.
+//
+// Arguments:
+//   - opts: non-nil shared root CLI options providing File, DryRun, and Workers.
+//
+// Returns the configured `add` *cobra.Command.
+//
+// Examples:
+//
+//	parent.AddCommand(newAddCmd(opts))
 func newAddCmd(opts *Options) *cobra.Command {
 	var p envkit.Package
 	var deps []string
@@ -33,10 +40,10 @@ func newAddCmd(opts *Options) *cobra.Command {
 	var install bool
 	var force bool
 	cmd := &cobra.Command{
-		Use:       "add [name]",
-		Aliases:   []string{"a"},
-		Short:     "Add a package to the file (interactive wizard when called with no args/flags)",
-		Args:      cobra.MaximumNArgs(1),
+		Use:     "add [name]",
+		Aliases: []string{"a"},
+		Short:   "Add a package to the file (interactive wizard when called with no args/flags)",
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 && !hasLocalFlags(cmd) {
 				cfg, err := envkit.Load(opts.File)
@@ -98,7 +105,12 @@ func newAddCmd(opts *Options) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&p.Provider, "provider", "", "provider: asdf, brew, go, npm, pnpm, curl, github, git, helm, macports, pip, uvx (required when non-interactive)")
+	f.StringVar(
+		&p.Provider,
+		"provider",
+		"",
+		"provider: asdf, brew, go, npm, pnpm, curl, github, git, helm, macports, pip, uvx (required when non-interactive)",
+	)
 	f.StringVar(&p.Version, "version", "latest", "version to pin, or latest")
 	f.StringVar(&p.Executable, "bin", "", "executable name (default: name)")
 	f.StringVar(&p.URL, "url", "", "repo, module, or plugin url")
@@ -106,24 +118,91 @@ func newAddCmd(opts *Options) *cobra.Command {
 	f.StringVar(&p.Tap, "tap", "", "brew tap")
 	f.BoolVar(&p.Cask, "cask", false, "install Homebrew package as a cask (--cask)")
 	f.StringVar(&p.Target, "target", "", "install directory override for curl/github binaries")
-	f.StringVar(&p.Interpreter, "interpreter", "", "interpreter to run downloaded curl script (e.g. sh, bash, python3)")
-	f.BoolVar(&p.Save, "save", false, "keep cloned git repository on disk instead of using a temporary directory")
-	f.BoolVar(&p.Sudo, "sudo", false, "run post-install commands (and curl installer scripts) with sudo")
+	f.StringVar(
+		&p.Interpreter,
+		"interpreter",
+		"",
+		"interpreter to run downloaded curl script (e.g. sh, bash, python3)",
+	)
+	f.BoolVar(
+		&p.Save,
+		"save",
+		false,
+		"keep cloned git repository on disk instead of using a temporary directory",
+	)
+	f.BoolVar(
+		&p.Sudo,
+		"sudo",
+		false,
+		"run post-install commands (and curl installer scripts) with sudo",
+	)
 	f.StringVar(&p.Docs, "docs", "", "documentation url")
 	f.StringVar(&p.Description, "description", "", "package description")
-	f.StringSliceVar(&tags, "tags", nil, "comma-separated tag(s) to associate with the package (e.g. --tags a,b,c)")
-	f.StringSliceVar(&deps, "dependency", nil, "package dependency name(s) that must be installed first")
-	f.StringArrayVar(&cmds, "command", nil, "post-install shell command(s) to run after install and save to the packages file")
+	f.StringSliceVar(
+		&tags,
+		"tags",
+		nil,
+		"comma-separated tag(s) to associate with the package (e.g. --tags a,b,c)",
+	)
+	f.StringSliceVar(
+		&deps,
+		"dependency",
+		nil,
+		"package dependency name(s) that must be installed first",
+	)
+	f.StringArrayVar(
+		&cmds,
+		"command",
+		nil,
+		"post-install shell command(s) to run after install and save to the packages file",
+	)
 	f.BoolVar(&install, "install", false, "install the package before adding it")
-	f.BoolVar(&force, "force", false, "overwrite existing entry, install even if already installed, and run commands")
+	f.BoolVar(
+		&force,
+		"force",
+		false,
+		"overwrite existing entry, install even if already installed, and run commands",
+	)
 	_ = cmd.RegisterFlagCompletionFunc("provider", completeProviders())
 	_ = cmd.RegisterFlagCompletionFunc("tags", completeTags(opts))
 	_ = cmd.RegisterFlagCompletionFunc("dependency", completePackageNames(opts))
 	return cmd
 }
 
-// executeAdd validates p, optionally installs p (and its dependencies), and
-// writes p to opts.File via [envkit.AddPackage] or [envkit.UpsertPackage].
+// executeAdd normalizes defaults on p, validates p and its dependencies,
+// optionally installs p (and transitive dependencies), and writes p to
+// opts.File unless opts.DryRun is true.
+//
+// Purpose: shares the full add/upsert validation, install-before-write, and
+// dry-run pipeline between the CLI `add` command, the add wizard, and `browse`.
+//
+// Value: prevents broken entries from reaching opts.File by validating against
+// [providers.All] and verifying install success before mutating YAML, and
+// prints a helpful `envkit packages install <name>` hint on duplicate entries.
+//
+// Impact: reads opts.File, sets opts.installPath when installing, runs
+// [runPackagesAction] with `(*envkit.Manager).Install` whenever install or
+// force is true, and writes opts.File via [envkit.UpsertPackage] (when force)
+// or [envkit.AddPackage] (otherwise). Defaults empty Executable to p.Name and
+// empty Package to p.Name for `uvx`. When overwriting an existing entry under
+// force, re-validates the full candidate manifest to catch dependency cycles.
+//
+// Arguments:
+//   - cmd: non-nil Cobra command providing Context() and stdio streams.
+//   - opts: non-nil shared root CLI options (File, DryRun, Workers; receives
+//     installPath when installing).
+//   - p: package entry to validate, optionally install, and persist.
+//   - install: when true, installs p and its dependencies before writing.
+//   - force: when true, allows overwriting an existing entry, forces
+//     installation (even if already present), runs commands, and uses upsert.
+//
+// Returns nil on success, an error wrapping [envkit.ErrPackageExists] if p
+// already exists without force, or a [notAddedError]-wrapped validation or
+// install error (leaving opts.File untouched).
+//
+// Examples:
+//
+//	err := executeAdd(cmd, opts, pkg, true, false)
 func executeAdd(cmd *cobra.Command, opts *Options, p envkit.Package, install, force bool) error {
 	if p.Executable == "" {
 		p.Executable = p.Name
@@ -155,12 +234,19 @@ func executeAdd(cmd *cobra.Command, opts *Options, p envkit.Package, install, fo
 	}
 	pOnly := p
 	pOnly.Dependencies = nil
-	if err := (&envkit.Config{Plugins: []envkit.Package{pOnly}}).Validate(providers.All()); err != nil {
+	if err := (&envkit.Config{Plugins: []envkit.Package{pOnly}}).Validate(
+		providers.All(),
+	); err != nil {
 		return notAddedError(cmd, p.Label(), opts.File, err)
 	}
 	for _, dep := range p.Dependencies {
 		if dep.Name == "" || dep.Name == p.Label() || !existingNames[dep.Name] {
-			return notAddedError(cmd, p.Label(), opts.File, fmt.Errorf("unknown or invalid dependency %q", dep.Name))
+			return notAddedError(
+				cmd,
+				p.Label(),
+				opts.File,
+				fmt.Errorf("unknown or invalid dependency %q", dep.Name),
+			)
 		}
 	}
 	candidatePlugins := slices.Clone(cfg.Plugins)
@@ -214,7 +300,16 @@ func executeAdd(cmd *cobra.Command, opts *Options, p envkit.Package, install, fo
 			verb = "update"
 			prep = "in"
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "[dry-run] would %s %s (%s, %s) %s %s\n", verb, p.Name, p.Provider, p.Version, prep, opts.File)
+		fmt.Fprintf(
+			cmd.OutOrStdout(),
+			"[dry-run] would %s %s (%s, %s) %s %s\n",
+			verb,
+			p.Name,
+			p.Provider,
+			p.Version,
+			prep,
+			opts.File,
+		)
 		return nil
 	}
 	if force {
@@ -227,7 +322,16 @@ func executeAdd(cmd *cobra.Command, opts *Options, p envkit.Package, install, fo
 			verb = "updated"
 			prep = "in"
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s %s (%s, %s) %s %s\n", verb, p.Name, p.Provider, p.Version, prep, opts.File)
+		fmt.Fprintf(
+			cmd.OutOrStdout(),
+			"%s %s (%s, %s) %s %s\n",
+			verb,
+			p.Name,
+			p.Provider,
+			p.Version,
+			prep,
+			opts.File,
+		)
 		return nil
 	}
 	if err := envkit.AddPackage(opts.File, p); err != nil {
@@ -240,18 +344,19 @@ func executeAdd(cmd *cobra.Command, opts *Options, p envkit.Package, install, fo
 		}
 		return err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "added %s (%s, %s) to %s\n", p.Name, p.Provider, p.Version, opts.File)
+	fmt.Fprintf(
+		cmd.OutOrStdout(),
+		"added %s (%s, %s) to %s\n",
+		p.Name,
+		p.Provider,
+		p.Version,
+		opts.File,
+	)
 	return nil
 }
 
-// notAddedError appends a yellow notice after err telling the user that name
-// was not written to file because validation or installation failed.
-//
-// Parameters:
-//   - cmd: Cobra command whose stderr stream controls color detection.
-//   - name: package label that was not added.
-//   - file: packages file path left unmodified.
-//   - err: underlying validation or installation error.
+// notAddedError wraps err with a newline-separated `"<name> was not added to
+// <file>"` notice, colored ANSI yellow when cmd.ErrOrStderr() supports color.
 func notAddedError(cmd *cobra.Command, name, file string, err error) error {
 	notice := fmt.Sprintf("%s was not added to %s", name, file)
 	if useColor(cmd.ErrOrStderr()) {

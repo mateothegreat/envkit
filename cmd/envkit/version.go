@@ -1,11 +1,11 @@
 package main
 
-// version is the release version, automatically updated at build time.
-// Use `make release` to bump version, tag, build, and install.
-// Updated by: scripts/update-version.sh
+// version is the CLI release version printed by `envkit --version` / `-v`.
+// Rewritten in place by scripts/update-version.sh during `make release`;
+// changing its format affects the `envkit {{.Version}}` output template.
 const version = "0.17.0"
 
-// buildVersion returns the version printed by `envkit --version`.
+// buildVersion returns the static release version string embedded in version.
 func buildVersion() string {
 	return version
 }

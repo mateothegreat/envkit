@@ -41,7 +41,16 @@ func TestAddSortsAndRemoveDeletes(t *testing.T) {
 	if err := os.WriteFile(file, []byte(initial), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := envkit.AddPackage(file, envkit.Package{Name: "bat", Executable: "bat", Provider: "brew", Version: "latest", Description: "cat clone with syntax highlighting"}); err != nil {
+	if err := envkit.AddPackage(
+		file,
+		envkit.Package{
+			Name:        "bat",
+			Executable:  "bat",
+			Provider:    "brew",
+			Version:     "latest",
+			Description: "cat clone with syntax highlighting",
+		},
+	); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := envkit.Load(file)
@@ -49,7 +58,11 @@ func TestAddSortsAndRemoveDeletes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Plugins[0].Description != "cat clone with syntax highlighting" {
-		t.Fatalf("description = %q, want %q", cfg.Plugins[0].Description, "cat clone with syntax highlighting")
+		t.Fatalf(
+			"description = %q, want %q",
+			cfg.Plugins[0].Description,
+			"cat clone with syntax highlighting",
+		)
 	}
 	var got []string
 	for _, p := range cfg.Plugins {

@@ -92,7 +92,8 @@ func TestInstallCmdDependenciesValidationAndDryRun(t *testing.T) {
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetArgs([]string{"install", "--dependency", "git"})
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--dependency requires at least one target package") {
+	if err := cmd.Execute(); err == nil ||
+		!strings.Contains(err.Error(), "--dependency requires at least one target package") {
 		t.Fatalf("want missing target error, got %v", err)
 	}
 
@@ -101,7 +102,8 @@ func TestInstallCmdDependenciesValidationAndDryRun(t *testing.T) {
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetArgs([]string{"install", "jq", "--dependency", "nope"})
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), `unknown dependency "nope"`) {
+	if err := cmd.Execute(); err == nil ||
+		!strings.Contains(err.Error(), `unknown dependency "nope"`) {
 		t.Fatalf("want unknown dependency error, got %v", err)
 	}
 
@@ -114,7 +116,9 @@ func TestInstallCmdDependenciesValidationAndDryRun(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("dry-run install failed: %v", err)
 	}
-	if !strings.Contains(out.String(), "[git:brew]") || !strings.Contains(out.String(), "[asdf:brew]") || !strings.Contains(out.String(), "[jq:brew]") {
+	if !strings.Contains(out.String(), "[git:brew]") ||
+		!strings.Contains(out.String(), "[asdf:brew]") ||
+		!strings.Contains(out.String(), "[jq:brew]") {
 		t.Fatalf("expected git, asdf, jq in dry-run output, got:\n%s", out.String())
 	}
 	cfg, err := envkit.Load(file)
@@ -249,7 +253,8 @@ plugins:
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetArgs([]string{"install", "--command", c1})
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--command requires at least one target package") {
+	if err := cmd.Execute(); err == nil ||
+		!strings.Contains(err.Error(), "--command requires at least one target package") {
 		t.Fatalf("want missing target error, got %v", err)
 	}
 
@@ -312,7 +317,8 @@ func TestAddCmdInterpreterWritesYAMLAndValidatesProvider(t *testing.T) {
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetArgs([]string{"add", "bad", "--provider", "brew", "--interpreter", "sh"})
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "interpreter is only supported for curl provider") {
+	if err := cmd.Execute(); err == nil ||
+		!strings.Contains(err.Error(), "interpreter is only supported for curl provider") {
 		t.Fatalf("want non-curl interpreter error, got %v", err)
 	}
 
@@ -407,7 +413,8 @@ func TestAddCmdSaveFlagWritesYAMLAndValidatesProvider(t *testing.T) {
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetArgs([]string{"add", "bad", "--provider", "brew", "--save"})
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "save is only supported for git provider") {
+	if err := cmd.Execute(); err == nil ||
+		!strings.Contains(err.Error(), "save is only supported for git provider") {
 		t.Fatalf("want non-git save error, got %v", err)
 	}
 
@@ -490,7 +497,8 @@ func TestAddAndInstallCmdSudoFlags(t *testing.T) {
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	cmd.SetArgs([]string{"install", "--sudo"})
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--sudo requires at least one target package") {
+	if err := cmd.Execute(); err == nil ||
+		!strings.Contains(err.Error(), "--sudo requires at least one target package") {
 		t.Fatalf("want missing target error, got %v", err)
 	}
 

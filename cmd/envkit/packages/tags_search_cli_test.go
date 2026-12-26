@@ -88,7 +88,8 @@ plugins:
 	if err := json.Unmarshal(out.Bytes(), &listRows); err != nil {
 		t.Fatalf("unmarshal list json: %v\n%s", err, out.String())
 	}
-	if len(listRows) != 1 || listRows[0].Name != "mytool" || !reflect.DeepEqual(listRows[0].Tags, []string{"cli", "dev", "search"}) {
+	if len(listRows) != 1 || listRows[0].Name != "mytool" ||
+		!reflect.DeepEqual(listRows[0].Tags, []string{"cli", "dev", "search"}) {
 		t.Fatalf("list --tags got %+v", listRows)
 	}
 
@@ -153,7 +154,8 @@ plugins:
 	if len(searchRows) != 1 || searchRows[0]["name"] != "existing" {
 		t.Fatalf("unexpected search json: %+v", searchRows)
 	}
-	if searchRows[0]["in_path"] != false || searchRows[0]["path"] != "" || searchRows[0]["installed_version"] != "" {
+	if searchRows[0]["in_path"] != false || searchRows[0]["path"] != "" ||
+		searchRows[0]["installed_version"] != "" {
 		t.Fatalf("expected missing binary fields, got %+v", searchRows[0])
 	}
 
@@ -248,7 +250,8 @@ func TestUninstallRemoveCLI(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
 	cmd.SetArgs([]string{"uninstall", "--remove"})
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--remove requires at least one target package") {
+	if err := cmd.Execute(); err == nil ||
+		!strings.Contains(err.Error(), "--remove requires at least one target package") {
 		t.Fatalf("expected target error, got %v", err)
 	}
 

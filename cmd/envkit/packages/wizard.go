@@ -1,3 +1,20 @@
+// File wizard.go implements the interactive Bubble Tea package wizard, shared
+// TUI lipgloss styles (`wiz*Style`), the exported [ErrWizardCancelled] sentinel,
+// and shared CLI helpers ([hasLocalFlags], [parseCommaTags]).
+//
+// Purpose: guides users step-by-step through adding provider-specific package
+// entries with inline validation, autocomplete suggestions, async metadata
+// autofill, and paste-newline protection.
+//
+// Value: centralizes provider-specific field prompts, URL/tap/dependency
+// validation, and consistent TUI styling so `add`, `edit`, `browse`,
+// `uninstall`, and `import` share one source of truth.
+//
+// Impact: embedded by [browseModel] (modal add dialog) and [editModel] (field
+// editing in edit.go), launched directly by `packages add` (add.go), and shared
+// via [ErrWizardCancelled], [hasLocalFlags], [parseCommaTags], and `wiz*Style`
+// across the package.
+
 package packages
 
 import (
@@ -18,10 +35,31 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ErrWizardCancelled is returned when the user aborts the interactive wizard
-// with Ctrl+C or q on the confirmation screen.
+// ErrWizardCancelled is the sentinel error returned when a user aborts an
+// interactive TUI flow without confirming (such as Ctrl+C, Esc/q on a top-level
+// selector, or selecting Cancel on a confirmation screen).
+//
+// Purpose: lets CLI subcommands distinguish intentional user cancellation from
+// real runtime or I/O failures.
+//
+// Value: callers check `errors.Is(err, ErrWizardCancelled)` to print a clean
+// "cancelled" message and exit 0 instead of reporting an error.
+//
+// Impact: returned by [runWizard], [runUninstallPicker], [runImportPicker], and
+// [editPackageInteractive] and checked by `add`, `edit`, `uninstall`, `import`,
+// and `browse`. Changing its identity breaks `errors.Is` callers.
+//
+// Example:
+//
+//	res, err := runWizard(cmd, wizardModeAdd, cfg, wizardResult{IsNewPackage: true})
+//	if errors.Is(err, ErrWizardCancelled) {
+//		fmt.Fprintln(cmd.OutOrStdout(), "cancelled")
+//		return nil
+//	}
 var ErrWizardCancelled = errors.New("wizard cancelled")
 
+// wizardMode selects whether [wizardModel] runs the add-package flow or the
+// install-existing-or-new flow.
 type wizardMode int
 
 const (
@@ -29,6 +67,7 @@ const (
 	wizardModeInstall
 )
 
+// wizardStage identifies the active screen in the [wizardModel] state machine.
 type wizardStage int
 
 const (
@@ -39,6 +78,7 @@ const (
 	stageConfirm
 )
 
+// stepKind selects the input widget rendered for a [wizardStep].
 type stepKind int
 
 const (
@@ -53,6 +93,9 @@ type providerOption struct {
 	desc string
 }
 
+// wizardProviders lists all 12 supported providers shown in `stageProvider` and
+// in `edit.go`'s provider selector. Must stay in sync with [providers.All]
+// (enforced by TestWizardAllProvidersAskOptionalTagsAndIgnorePastedEnter).
 var wizardProviders = []providerOption{
 	{name: "asdf", desc: "Version-managed tools via asdf plugins"},
 	{name: "brew", desc: "Homebrew formulae, casks, and taps"},
@@ -68,21 +111,26 @@ var wizardProviders = []providerOption{
 	{name: "uvx", desc: "Isolated Python CLI tools via uv tool"},
 }
 
-// wizardResult holds the outcome collected by the Bubbletea wizard for either
-// adding a package or installing existing packages.
+// wizardResult holds the outcome collected by [wizardModel] for either adding
+// a new package (IsNewPackage == true) or installing existing packages
+// (IsNewPackage == false).
+//
+// Zero value is usable as an empty initial seed passed to [newWizardModel] or
+// [runWizard]; [newWizardModel] defaults Install to true and sets UseTap when
+// Package.Tap is non-empty.
 type wizardResult struct {
 	// IsNewPackage is true when creating (and optionally installing) a new
 	// package entry; false when installing existing packages from packages.yaml.
 	IsNewPackage bool
 
-	// Fields for new package creation (`packages add --wizard` or new-package
-	// path of `packages install --wizard`).
+	// Fields for new package creation (interactive `packages add` and the modal
+	// add dialog in `packages browse`).
 	Package envkit.Package
 	Install bool
 	Force   bool
 	UseTap  bool
 
-	// Fields for installing existing packages (`packages install` wizard).
+	// Fields for installing existing packages (`wizardModeInstall`).
 	SelectedNames []string
 	ExtraTags     []string
 	ExtraDeps     []string
@@ -90,6 +138,8 @@ type wizardResult struct {
 	ExtraSudo     bool
 }
 
+// wizardStep declaratively defines one prompt in [wizardModel]'s dynamic form,
+// including optional conditional visibility (showIf) and typed load/apply hooks.
 type wizardStep struct {
 	key         string
 	title       string
@@ -107,6 +157,13 @@ type wizardStep struct {
 	applyChoice func(int, *wizardResult)
 }
 
+// wizardModel is the Bubble Tea state machine powering [runWizard], the modal
+// add dialog in [browseModel], and individual field editing in [editModel].
+//
+// Zero value is not usable; construct via [newWizardModel]. pasteGuard and
+// fetchMeta default to false so unit tests run deterministically without clock
+// sensitivity or network calls, and are enabled by [runWizard] and
+// [browseModel.openAddWizard].
 type wizardModel struct {
 	mode      wizardMode
 	stage     wizardStage
@@ -152,6 +209,9 @@ type wizardModel struct {
 	lastPasteAt time.Time
 }
 
+// Shared lipgloss styles reused across wizard.go, browse.go, edit.go,
+// import.go, and uninstall.go for consistent TUI headings, selections, badges,
+// errors, help footers, and rounded dialog borders.
 var (
 	wizHeaderStyle = lipgloss.NewStyle().
 			Bold(true).
@@ -181,6 +241,25 @@ var (
 			Padding(0, 1)
 )
 
+// newWizardModel constructs a [wizardModel] starting at stageProvider from cfg
+// and an optional initial [wizardResult].
+//
+// Populates existing package labels and per-provider manifest counts from
+// cfg.Plugins, aligns provCursor with initial.Package.Provider if set, sets
+// initial.UseTap when initial.Package.Tap is non-empty, and always initializes
+// initial.Install to true for both wizardModeAdd and wizardModeInstall.
+//
+// Arguments:
+//   - mode: [wizardModeAdd] or [wizardModeInstall].
+//   - cfg: loaded manifest used for duplicate/dependency validation and
+//     autocomplete suggestions; must be non-nil.
+//   - initial: starting result values (e.g. `wizardResult{IsNewPackage: true}`).
+//
+// Returns a ready-to-run [wizardModel] with pasteGuard and fetchMeta disabled.
+//
+// Example:
+//
+//	m := newWizardModel(wizardModeAdd, cfg, wizardResult{IsNewPackage: true})
 func newWizardModel(mode wizardMode, cfg *envkit.Config, initial wizardResult) wizardModel {
 	existing := make(map[string]bool, len(cfg.Plugins))
 	provCount := make(map[string]int)
@@ -235,8 +314,23 @@ func (m *wizardModel) now() time.Time {
 	return time.Now()
 }
 
-// recordTextInput tracks multi-rune or rapid-burst input typical of clipboard
-// pastes (including non-bracketed pastes where Paste is false).
+// recordTextInput tracks multi-rune or rapid-burst key events characteristic of
+// clipboard pastes (including terminals without bracketed paste where msg.Paste
+// is false).
+//
+// Why it exists: terminals without bracketed paste deliver pasted text as rapid
+// KeyRunes events followed immediately by KeyEnter; recording bursts of >= 4
+// runes arriving < 15ms apart lets [wizardModel.isPastedEnter] ignore the
+// trailing Enter instead of silently skipping optional steps such as tags.
+//
+// Arguments:
+//   - msg: key event received in `stepText` or `stepCommands`.
+//
+// No-op when m.pasteGuard is false.
+//
+// Example:
+//
+//	m.recordTextInput(msg)
 func (m *wizardModel) recordTextInput(msg tea.KeyMsg) {
 	if !m.pasteGuard {
 		return
@@ -262,7 +356,20 @@ func (m *wizardModel) recordTextInput(msg tea.KeyMsg) {
 }
 
 // isPastedEnter reports whether an Enter key event is a trailing newline from
-// a bracketed or raw clipboard paste rather than an intentional user submit.
+// a bracketed (`msg.Paste == true`) or raw clipboard paste (within 50ms of
+// m.lastPasteAt when m.pasteGuard is enabled) rather than an intentional user
+// submit.
+//
+// Arguments:
+//   - msg: Enter key event to classify.
+//
+// Returns true when the caller should ignore the Enter event.
+//
+// Example:
+//
+//	if msg.String() == "enter" && m.isPastedEnter(msg) {
+//		return m, nil
+//	}
 func (m *wizardModel) isPastedEnter(msg tea.KeyMsg) bool {
 	if msg.Paste {
 		return true
@@ -277,6 +384,20 @@ func (m wizardModel) Init() tea.Cmd {
 	return textinput.Blink
 }
 
+// Update processes Bubble Tea messages for [wizardModel]: applies matching
+// asynchronous [metadataFetchedMsg] values into empty Description/Docs fields
+// (and Cask unless m.caskTouched is true) without overwriting user input,
+// aborts on Ctrl+C, dispatches keys to the active stage handler, and forwards
+// remaining messages (such as cursor blink) to the text input during form steps.
+//
+// Arguments:
+//   - msg: incoming [tea.Msg].
+//
+// Returns the updated model and next [tea.Cmd].
+//
+// Example:
+//
+//	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 func (m wizardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case metadataFetchedMsg:
@@ -349,7 +470,8 @@ func (m wizardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateConfirm(msg)
 		}
 	}
-	if m.stage == stageForm && m.currentStep().kind != stepConfirm && m.currentStep().kind != stepChoice {
+	if m.stage == stageForm && m.currentStep().kind != stepConfirm &&
+		m.currentStep().kind != stepChoice {
 		var cmd tea.Cmd
 		m.input, cmd = m.input.Update(msg)
 		return m, cmd
@@ -357,6 +479,9 @@ func (m wizardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// updateProvider handles navigation and provider selection on stageProvider,
+// transitioning to stageInstallChoice (when existing entries exist in
+// wizardModeInstall) or directly into the new-package form.
 func (m wizardModel) updateProvider(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.errMsg = ""
 	switch msg.String() {
@@ -394,6 +519,8 @@ func (m wizardModel) updateProvider(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// updateInstallChoice handles the two-option menu on stageInstallChoice
+// (install existing packages vs add and install a new package).
 func (m wizardModel) updateInstallChoice(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.errMsg = ""
 	switch msg.String() {
@@ -424,6 +551,8 @@ func (m wizardModel) updateInstallChoice(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// updateSelectPackages handles multi-selection (Space, `a` toggle-all, Enter)
+// on stageSelectPackages before starting the existing-install follow-up form.
 func (m wizardModel) updateSelectPackages(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.errMsg = ""
 	switch msg.String() {
@@ -469,6 +598,10 @@ func (m wizardModel) updateSelectPackages(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// updateForm handles input for the current [wizardStep] across stepConfirm,
+// stepChoice (supporting single-letter option shortcuts and setting caskTouched),
+// stepCommands (Enter adds or advances on empty; Backspace on empty removes the
+// last command), and stepText (with paste-newline guards and async metadata fetch).
 func (m wizardModel) updateForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	step := m.currentStep()
 	switch msg.String() {
@@ -604,6 +737,9 @@ func (m wizardModel) updateForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 }
 
+// updateConfirm handles the review screen: toggles Confirm/Cancel, jumps back
+// to the tags step on `t`/`T`, steps back on Esc/Shift+Tab, or finishes on
+// Enter/q.
 func (m wizardModel) updateConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "left", "right", "h", "l", "tab", " ":
@@ -721,6 +857,9 @@ func (m wizardModel) currentStep() wizardStep {
 	return wizardStep{}
 }
 
+// loadCurrentStep synchronizes m.input, m.boolVal, or m.choiceVal with the
+// active [wizardStep] and populates autocomplete suggestions from cfg.Plugins
+// for dependency and tag fields.
 func (m *wizardModel) loadCurrentStep() {
 	step := m.currentStep()
 	m.input.SetSuggestions(nil)
@@ -789,6 +928,22 @@ func (m wizardModel) packagesForProvider(provider string) []envkit.Package {
 
 // buildNewPackageSteps constructs the provider-tailored sequence of wizard
 // questions for adding (and optionally installing) a new package.
+//
+// Also called by [editModel] in edit.go to derive the editable field list for a
+// package's provider. Validates URLs via [envkit.URLChecker] when supported by
+// the provider, validates Homebrew taps via [providers.ValidateBrewTap], always
+// includes an unconditional optional "tags" step, dynamically reveals "tap"
+// when UseTap is true and "sudo" for non-curl providers only when post-install
+// commands are present, and appends the "install" confirmation in wizardModeAdd.
+//
+// Arguments:
+//   - provider: provider name (e.g. "brew", "github", "uvx", "curl").
+//
+// Returns the ordered slice of [wizardStep] definitions for provider.
+//
+// Example:
+//
+//	steps := m.buildNewPackageSteps("brew")
 func (m wizardModel) buildNewPackageSteps(provider string) []wizardStep {
 	checkURL := func(url string, r *wizardResult) error {
 		tmp := r.Package
@@ -812,7 +967,10 @@ func (m wizardModel) buildNewPackageSteps(provider string) []wizardStep {
 			load:        func(r *wizardResult) string { return r.Package.Name },
 			apply: func(val string, r *wizardResult) error {
 				if !r.Force && m.existing[val] {
-					return fmt.Errorf("package %q already exists in packages.yaml (use --force to overwrite)", val)
+					return fmt.Errorf(
+						"package %q already exists in packages.yaml (use --force to overwrite)",
+						val,
+					)
 				}
 				r.Package.Name = val
 				return nil
@@ -860,7 +1018,8 @@ func (m wizardModel) buildNewPackageSteps(provider string) []wizardStep {
 		)
 
 	case "brew":
-		steps = append(steps,
+		steps = append(
+			steps,
 			wizardStep{
 				key:     "cask",
 				title:   "Homebrew package type",
@@ -920,7 +1079,10 @@ func (m wizardModel) buildNewPackageSteps(provider string) []wizardStep {
 					return nil
 				},
 			},
-			versionStep("latest", "Version label (Homebrew installs formula/cask default; usually latest)"),
+			versionStep(
+				"latest",
+				"Version label (Homebrew installs formula/cask default; usually latest)",
+			),
 		)
 
 	case "go":
@@ -1035,7 +1197,8 @@ func (m wizardModel) buildNewPackageSteps(provider string) []wizardStep {
 		)
 
 	case "git":
-		steps = append(steps,
+		steps = append(
+			steps,
 			wizardStep{
 				key:         "url",
 				title:       "Git repository URL (required)",
@@ -1063,7 +1226,9 @@ func (m wizardModel) buildNewPackageSteps(provider string) []wizardStep {
 					r.Package.Save = v
 				},
 			},
-			targetStep("Target directory (clone destination when saved, or binary location e.g. /usr/local/bin)"),
+			targetStep(
+				"Target directory (clone destination when saved, or binary location e.g. /usr/local/bin)",
+			),
 		)
 
 	case "helm":
@@ -1404,6 +1569,8 @@ func sudoStep(title string) wizardStep {
 	}
 }
 
+// View renders the wizard header, active provider badge, metadata auto-fill
+// note, and the current stage's interactive controls.
 func (m wizardModel) View() string {
 	var b strings.Builder
 
@@ -1437,16 +1604,32 @@ func (m wizardModel) View() string {
 					countNote = fmt.Sprintf(" (%d in manifest)", n)
 				}
 			}
-			b.WriteString(fmt.Sprintf("%s%s %s%s\n", cursor, name, wizHelpStyle.Render(opt.desc), wizHelpStyle.Render(countNote)))
+			b.WriteString(
+				fmt.Sprintf(
+					"%s%s %s%s\n",
+					cursor,
+					name,
+					wizHelpStyle.Render(opt.desc),
+					wizHelpStyle.Render(countNote),
+				),
+			)
 		}
 		b.WriteString("\n")
 		b.WriteString(wizHelpStyle.Render("↑/↓ or j/k: move • Enter: select • Esc/Ctrl+C: cancel"))
 
 	case stageInstallChoice:
-		b.WriteString(wizSubtitleStyle.Render(fmt.Sprintf("What would you like to do for %s?", m.res.Package.Provider)))
+		b.WriteString(
+			wizSubtitleStyle.Render(
+				fmt.Sprintf("What would you like to do for %s?", m.res.Package.Provider),
+			),
+		)
 		b.WriteString("\n\n")
 		choices := []string{
-			fmt.Sprintf("Install existing %s package(s) from packages.yaml (%d available)", m.res.Package.Provider, len(m.provPkgs)),
+			fmt.Sprintf(
+				"Install existing %s package(s) from packages.yaml (%d available)",
+				m.res.Package.Provider,
+				len(m.provPkgs),
+			),
 			fmt.Sprintf("Add & install a new %s package", m.res.Package.Provider),
 		}
 		for i, c := range choices {
@@ -1462,7 +1645,11 @@ func (m wizardModel) View() string {
 		b.WriteString(wizHelpStyle.Render("↑/↓: move • Enter: continue • Esc: back • Ctrl+C: cancel"))
 
 	case stageSelectPackages:
-		b.WriteString(wizSubtitleStyle.Render(fmt.Sprintf("Select %s package(s) to install:", m.res.Package.Provider)))
+		b.WriteString(
+			wizSubtitleStyle.Render(
+				fmt.Sprintf("Select %s package(s) to install:", m.res.Package.Provider),
+			),
+		)
 		b.WriteString("\n\n")
 		for i, p := range m.provPkgs {
 			cursor := "  "
@@ -1485,7 +1672,11 @@ func (m wizardModel) View() string {
 			b.WriteString("\n" + wizErrStyle.Render("✗ "+m.errMsg) + "\n")
 		}
 		b.WriteString("\n")
-		b.WriteString(wizHelpStyle.Render("↑/↓: move • Space: toggle • a: toggle all • Enter: continue • Esc: back • Ctrl+C: cancel"))
+		b.WriteString(
+			wizHelpStyle.Render(
+				"↑/↓: move • Space: toggle • a: toggle all • Enter: continue • Esc: back • Ctrl+C: cancel",
+			),
+		)
 
 	case stageForm:
 		step := m.currentStep()
@@ -1563,7 +1754,11 @@ func (m wizardModel) View() string {
 			cancelBtn = wizErrStyle.Render("[ Cancel ]")
 		}
 		b.WriteString(fmt.Sprintf("%s   %s\n\n", okBtn, cancelBtn))
-		b.WriteString(wizHelpStyle.Render("←/→ or y/n: toggle • t: edit tags • Enter: submit • Esc: back • Ctrl+C: cancel"))
+		b.WriteString(
+			wizHelpStyle.Render(
+				"←/→ or y/n: toggle • t: edit tags • Enter: submit • Esc: back • Ctrl+C: cancel",
+			),
+		)
 	}
 
 	return b.String() + "\n"
@@ -1647,6 +1842,9 @@ func (m wizardModel) answeredStepsView() string {
 	return b.String()
 }
 
+// summaryText formats the review preview shown on stageConfirm: marshaled YAML
+// with normalized Executable and uvx Package defaults for new packages, or a
+// plain-text action summary for existing-package installs.
 func (m wizardModel) summaryText() string {
 	if m.res.IsNewPackage {
 		p := m.res.Package
@@ -1670,7 +1868,12 @@ func (m wizardModel) summaryText() string {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Action: Install %d existing %s package(s)\n", len(m.res.SelectedNames), m.res.Package.Provider)
+	fmt.Fprintf(
+		&b,
+		"Action: Install %d existing %s package(s)\n",
+		len(m.res.SelectedNames),
+		m.res.Package.Provider,
+	)
 	fmt.Fprintf(&b, "Packages: %s", strings.Join(m.res.SelectedNames, ", "))
 	if len(m.res.ExtraTags) > 0 {
 		fmt.Fprintf(&b, "\nTags: %s", strings.Join(m.res.ExtraTags, ", "))
@@ -1693,6 +1896,21 @@ func (m wizardModel) summaryText() string {
 // hasLocalFlags reports whether any flag defined directly on cmd (excluding
 // inherited persistent flags such as --config, --dry-run, and --workers) was
 // explicitly passed on the command line.
+//
+// Purpose: lets subcommands like `packages add` and `packages uninstall` open
+// their interactive TUI only when invoked without local flags, even if global
+// persistent flags like `--config` or `--dry-run` were supplied.
+//
+// Arguments:
+//   - cmd: executed Cobra command; must be non-nil.
+//
+// Returns true if at least one non-inherited flag on cmd was set.
+//
+// Example:
+//
+//	if len(args) == 0 && !hasLocalFlags(cmd) {
+//		return runInteractive(cmd, opts)
+//	}
 func hasLocalFlags(cmd *cobra.Command) bool {
 	changed := false
 	cmd.Flags().Visit(func(f *pflag.Flag) {
@@ -1703,8 +1921,22 @@ func hasLocalFlags(cmd *cobra.Command) bool {
 	return changed
 }
 
-// maybeFetchMetadataCmd returns a command that looks up description and docs
-// metadata after a step that changes the package identifier, or nil.
+// maybeFetchMetadataCmd returns an asynchronous [tea.Cmd] that fetches
+// description, docs, and Homebrew cask metadata via [metadataFetcher] after a
+// step that updates the package's lookup identifier ("name", "url", "tap", or
+// "package").
+//
+// Arguments:
+//   - completedStepKey: key of the [wizardStep] just applied.
+//
+// Returns nil when m.fetchMeta is false, m.res.IsNewPackage is false,
+// completedStepKey does not affect the lookup key, or [metadataLookupKey] is
+// empty; otherwise returns a [tea.Cmd] emitting [metadataFetchedMsg] (or nil on
+// fetch error).
+//
+// Example:
+//
+//	fetchCmd := m.maybeFetchMetadataCmd(step.key)
 func (m wizardModel) maybeFetchMetadataCmd(completedStepKey string) tea.Cmd {
 	if !m.fetchMeta || !m.res.IsNewPackage {
 		return nil
@@ -1729,9 +1961,28 @@ func (m wizardModel) maybeFetchMetadataCmd(completedStepKey string) tea.Cmd {
 	}
 }
 
-// runWizard launches the Bubbletea wizard program attached to cmd's streams
-// and returns the completed wizardResult or ErrWizardCancelled.
-func runWizard(cmd *cobra.Command, mode wizardMode, cfg *envkit.Config, initial wizardResult) (wizardResult, error) {
+// runWizard launches the interactive Bubble Tea wizard on cmd's stdin and
+// stdout streams with paste-newline protection (pasteGuard) and asynchronous
+// metadata autofill (fetchMeta) enabled.
+//
+// Arguments:
+//   - cmd: Cobra command supplying InOrStdin and OutOrStdout; must be non-nil.
+//   - mode: [wizardModeAdd] or [wizardModeInstall].
+//   - cfg: loaded manifest passed to [newWizardModel]; must be non-nil.
+//   - initial: initial [wizardResult] seed.
+//
+// Returns the completed [wizardResult], or [ErrWizardCancelled] if the user
+// aborted before confirming, or any error from [tea.Program.Run].
+//
+// Example:
+//
+//	res, err := runWizard(cmd, wizardModeAdd, cfg, wizardResult{IsNewPackage: true})
+func runWizard(
+	cmd *cobra.Command,
+	mode wizardMode,
+	cfg *envkit.Config,
+	initial wizardResult,
+) (wizardResult, error) {
 	model := newWizardModel(mode, cfg, initial)
 	model.pasteGuard = true
 	model.fetchMeta = true
@@ -1747,8 +1998,22 @@ func runWizard(cmd *cobra.Command, mode wizardMode, cfg *envkit.Config, initial 
 	return fm.res, nil
 }
 
-// parseCommaTags trims, validates non-empty, and case-insensitively deduplicates
-// tag strings while preserving order.
+// parseCommaTags trims whitespace, rejects empty entries, and deduplicates tag
+// strings case-insensitively while preserving the first-seen casing and order.
+//
+// Purpose: enforces consistent tag normalization across `packages add --tags`,
+// `packages install --tags`, and the interactive wizard.
+//
+// Arguments:
+//   - raw: tag strings (already split on commas by pflag or [strings.Split]).
+//
+// Returns the cleaned tag slice, or an error (`"tag cannot be empty"`) if any
+// element is empty after trimming.
+//
+// Examples:
+//
+//	tags, err := parseCommaTags([]string{"cli", "DEV", "dev"}) // []string{"cli", "DEV"}, nil
+//	_, err = parseCommaTags([]string{"cli", " "})             // error: tag cannot be empty
 func parseCommaTags(raw []string) ([]string, error) {
 	var out []string
 	seen := make(map[string]bool, len(raw))

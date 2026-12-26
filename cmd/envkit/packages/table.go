@@ -12,23 +12,40 @@ import (
 	"github.com/charmbracelet/x/term"
 )
 
-// writeStyledTable renders headers and rows as a bordered table whose columns
-// are sized to their longest cell, so long names never shift later columns.
-// Each row is colored with the color of its provider (providers[i] belongs to
-// rows[i]).
+// writeStyledTable renders headers and rows to w as a single-line-per-row
+// rounded-border table colored per row by provider.
 //
-// When the table is wider than the terminal attached to w, the flexCol column
-// is truncated first (cells end in "…") so the other columns keep their full
-// text. If that is not enough, or flexCol is negative, the widest columns are
-// shortened instead. Every row stays on one line.
+// Purpose: gives `list`, `search`, and `status` aligned, color-coded tabular
+// output that fits narrow terminals without wrapping rows or breaking borders.
 //
-// Parameters:
-//   - w: destination writer; its terminal width is used when w is a terminal.
+// Value: sanitizes emoji/control characters via [sanitizeTableRows] and shrinks
+// flexCol first via [fitFlexColumn] before letting lipgloss shrink other
+// columns, keeping package names and statuses readable.
+//
+// Impact: writes the rendered table plus a trailing newline to w without
+// mutating caller-owned rows. Queries terminal width via [terminalWidth];
+// non-TTY writers render unconstrained natural widths.
+//
+// Why it exists: lipgloss tables shrink the widest columns uniformly when
+// constrained by Width and misalign right borders when cells contain Unicode
+// modifiers whose grapheme width disagrees with terminal wcwidth.
+//
+// Arguments:
+//   - w: destination writer; terminal column width is queried when w is a TTY.
 //   - headers: column titles.
-//   - rows: cell text, one slice per row, matching headers in length.
-//   - providers: provider name per row, used to pick the row color.
-//   - flexCol: index of the column to truncate first on narrow terminals, or
-//     -1 for none.
+//   - rows: cell values (one slice per row, matching headers length); never mutated.
+//   - providers: provider name per row used to color row i via
+//     [browseProviderStyle]; rows beyond len(providers) use uncolored cells.
+//   - flexCol: zero-based column index to truncate first on narrow terminals,
+//     or negative (such as -1) to disable flex truncation.
+//
+// Returns any write error from fmt.Fprintln.
+//
+// Examples:
+//
+//	err := writeStyledTable(out, []string{"NAME", "DESCRIPTION", "STATUS"},
+//		[][]string{{"jq", "JSON processor", "installed"}},
+//		[]string{"brew"}, 1)
 func writeStyledTable(
 	w io.Writer,
 	headers []string,
@@ -73,8 +90,8 @@ func writeStyledTable(
 	return err
 }
 
-// sanitizeTableRows returns a copy of rows with each cell passed through
-// [sanitizeTableCell]. The input slice is not modified.
+// sanitizeTableRows returns a deep copy of rows with every cell passed through
+// [sanitizeTableCell], leaving the input slice unmodified.
 func sanitizeTableRows(rows [][]string) [][]string {
 	out := make([][]string, len(rows))
 	for i, r := range rows {
@@ -87,10 +104,34 @@ func sanitizeTableRows(rows [][]string) [][]string {
 	return out
 }
 
-// sanitizeTableCell strips Unicode modifiers whose display width disagrees
-// between grapheme-cluster width (used by lipgloss) and wcwidth-based terminals
-// (such as xterm.js and macOS Terminal), and replaces control whitespace with
-// spaces so every table row stays on one line with aligned borders.
+// sanitizeTableCell removes Unicode modifiers that cause terminal width
+// disagreement and collapses control whitespace to single spaces.
+//
+// Purpose: keeps every rendered table row on one line with aligned right
+// borders across terminals.
+//
+// Value: prevents package descriptions fetched from GitHub/npm/PyPI
+// containing emoji sequences or newlines from skewing table borders.
+//
+// Impact: strips Zero-Width Joiners (`\u200D`) plus the immediately following
+// non-space rune, variation selectors VS15/VS16 (`\uFE0E`/`\uFE0F`), combining
+// enclosing keycap (`\u20E3`), Fitzpatrick skin-tone modifiers
+// (`U+1F3FB..U+1F3FF`), and tag characters (`U+E0020..U+E007F`), and replaces
+// `\n`, `\r`, and `\t` with ASCII space.
+//
+// Why it exists: lipgloss measures grapheme-cluster display width whereas
+// wcwidth-based terminals (such as xterm.js and macOS Terminal) measure
+// individual runes, causing right-border misalignment on composite emoji.
+//
+// Arguments:
+//   - s: raw cell text.
+//
+// Returns the sanitized single-line cell string.
+//
+// Examples:
+//
+//	sanitizeTableCell("☁️ Live reload\nfor Go") // "☁ Live reload for Go"
+//	sanitizeTableCell("dev 👨‍💻 tool")          // "dev 👨 tool"
 func sanitizeTableCell(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -125,13 +166,37 @@ func sanitizeTableCell(s string) string {
 	return b.String()
 }
 
-// flexColumnMinWidth is the narrowest a flex column is truncated to before
-// other columns start shrinking as well.
+// flexColumnMinWidth is the floor width (in terminal columns) for flexCol in
+// [fitFlexColumn] before [writeStyledTable] lets other columns shrink too.
 const flexColumnMinWidth = 12
 
-// fitFlexColumn returns rows with the flexCol cells truncated so the rendered
-// table fits in limit terminal columns. Rows are copied; the input is not
-// modified.
+// fitFlexColumn truncates cells in column flexCol with `"…"` so the rendered
+// table fits within limit terminal columns.
+//
+// Purpose: absorbs terminal width pressure in a designated description column
+// before sacrificing short identifying columns like NAME or STATUS.
+//
+// Value: calculates exact border and padding overhead (`1 + sum(width + 3)`)
+// and copies only rows whose flexCol cell exceeds the remaining budget.
+//
+// Impact: clamps available flexCol width to at least [flexColumnMinWidth] and
+// the width of headers[flexCol], so very narrow terminals still fall back to
+// lipgloss table width capping in [writeStyledTable]. Never mutates rows.
+//
+// Arguments:
+//   - headers: column header strings.
+//   - rows: table rows; never mutated (only truncated rows are cloned).
+//   - flexCol: valid index into headers (`0 <= flexCol < len(headers)`).
+//   - limit: target terminal width in columns.
+//
+// Returns a slice of rows with oversized flexCol cells truncated via
+// [ansi.Truncate].
+//
+// Constraints: caller must ensure `0 <= flexCol < len(headers)`.
+//
+// Examples:
+//
+//	fitted := fitFlexColumn([]string{"NAME", "DESCRIPTION", "STATUS"}, rows, 1, 70)
 func fitFlexColumn(headers []string, rows [][]string, flexCol, limit int) [][]string {
 	// Table structure: "│ col0 │ col1 │ ... │"
 	// Each column costs: width + 2 padding + 1 right border.
@@ -162,8 +227,8 @@ func fitFlexColumn(headers []string, rows [][]string, flexCol, limit int) [][]st
 	return out
 }
 
-// terminalWidth returns the column count of the terminal attached to w, or 0
-// when w is not a terminal.
+// terminalWidth returns the column width of w when it is a non-nil *os.File
+// TTY, or 0 for non-terminal writers or when [term.GetSize] fails.
 func terminalWidth(w io.Writer) int {
 	f, ok := w.(*os.File)
 	if !ok || f == nil || !term.IsTerminal(f.Fd()) {

@@ -13,17 +13,46 @@ import (
 
 // GoProvider installs and manages Go CLI tools via `go install <module>@<ver>`.
 //
-// Because `go install` compiles independent binaries into GOBIN/GOPATH/bin and
-// Go's module cache is concurrency-safe, GoProvider runs in parallel across
-// [envkit.Manager.Workers].
+// Purpose: builds and installs Go main packages into GOBIN (or the first
+// GOPATH/bin directory) and removes or inspects those binaries on disk.
+//
+// Value: runs installs concurrently across [envkit.Manager.Workers] because
+// Go's module cache is concurrency-safe, synthesizes uninstall support via
+// [removeBinary], and resolves installed versions with zero subprocesses via
+// [GoProvider.InstalledVersion].
+//
+// Impact: implements [envkit.Provider], [envkit.URLChecker], and
+// [envkit.VersionProvider]; does not implement [envkit.SerialProvider].
+//
+// The zero value is ready to use and safe for concurrent calls.
+//
+// Examples:
+//
+//	gp := providers.GoProvider{}
+//	err := gp.Install(ctx, mgr, envkit.Package{
+//		Name:     "air",
+//		Provider: "go",
+//		URL:      "github.com/air-verse/air",
+//		Version:  "latest",
+//	})
 type GoProvider struct{}
 
 // CheckURL validates that p.URL is a non-empty Go module path without an
-// "http://" or "https://" scheme (for example "github.com/air-verse/air"),
-// because `go install` rejects schemed URLs.
+// "http://" or "https://" scheme (for example "github.com/air-verse/air").
 //
-// Parameters:
-//   - p: package entry being validated.
+// Purpose: catches schemed URLs early during validation because `go install`
+// rejects them.
+//
+// Arguments:
+//   - p: package entry being validated; only p.URL is inspected.
+//
+// Returns nil when p.URL is non-empty and scheme-free, or an error otherwise.
+//
+// Examples:
+//
+//	err := (providers.GoProvider{}).CheckURL(envkit.Package{
+//		URL: "github.com/air-verse/air",
+//	})
 func (GoProvider) CheckURL(p envkit.Package) error {
 	if p.URL == "" {
 		return errors.New("requires url (module path)")
@@ -34,12 +63,28 @@ func (GoProvider) CheckURL(p envkit.Package) error {
 	return nil
 }
 
-// Install compiles and installs p via `go install <p.URL>@<p.VersionOrLatest()>`.
+// Install compiles and installs p via
+// `go install <p.URL>@<p.VersionOrLatest()>`.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for Exec calls.
-//   - p: package entry with module path in p.URL.
+// Impact: downloads module dependencies into the Go module cache and writes
+// the compiled executable into `GOBIN` or `<first GOPATH>/bin`. p.URL must not
+// already contain an `@version` suffix.
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `go install`.
+//   - m: non-nil manager used for Exec calls.
+//   - p: package entry with a non-empty Go module path in p.URL and optional
+//     version in p.Version (empty defaults to "latest").
+//
+// Returns an error if p.URL is empty or `go install` fails.
+//
+// Examples:
+//
+//	err := (providers.GoProvider{}).Install(ctx, mgr, envkit.Package{
+//		Name:    "air",
+//		URL:     "github.com/air-verse/air",
+//		Version: "v1.61.0",
+//	})
 func (GoProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	if p.URL == "" {
 		return fmt.Errorf("go provider requires url")
@@ -48,25 +93,46 @@ func (GoProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Packa
 	return err
 }
 
-// Upgrade re-runs [GoProvider.Install], which pulls and builds the configured
-// version (or latest) of the module.
+// Upgrade re-runs [GoProvider.Install] to fetch and rebuild the configured (or
+// latest) version of p's Go module.
 //
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for Exec calls.
+// Arguments:
+//   - ctx: context controlling cancellation of `go install`.
+//   - m: non-nil manager used for Exec calls.
 //   - p: package entry to upgrade.
+//
+// Returns any error produced by [GoProvider.Install].
+//
+// Examples:
+//
+//	err := (providers.GoProvider{}).Upgrade(ctx, mgr, pkg)
 func (g GoProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	return g.Install(ctx, m, p)
 }
 
-// Uninstall removes the compiled binary from the Go bin directory resolved by
-// [goBinDir] via [removeBinary] (because Go has no built-in `go uninstall`
-// subcommand). Returns an error if the binary is not present in goBinDir.
+// Uninstall deletes `<goBinDir>/<p.BinName()>` via [removeBinary].
 //
-// Parameters:
-//   - ctx: context propagated to `go env` queries.
-//   - m: manager providing Query, DryRun, and Logf.
-//   - p: package entry whose binary name is removed.
+// Why it exists: the Go toolchain provides no `go uninstall` subcommand, so
+// uninstall resolves GOBIN/GOPATH/bin via [goBinDir] and removes the binary
+// directly.
+//
+// Impact: permanently deletes the compiled binary when m.DryRun is false;
+// fails if the binary is absent from [goBinDir].
+//
+// Arguments:
+//   - ctx: context controlling cancellation of `go env` queries.
+//   - m: non-nil manager providing Query, DryRun, and Logf.
+//   - p: package entry whose executable name is removed.
+//
+// Returns nil on removal or dry run, or an error from [goBinDir] or
+// [removeBinary].
+//
+// Examples:
+//
+//	err := (providers.GoProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//		Name:       "air",
+//		Executable: "air",
+//	})
 func (GoProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
 	dir, err := goBinDir(ctx, m)
 	if err != nil {
@@ -75,12 +141,23 @@ func (GoProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Pac
 	return removeBinary(m, dir, p.BinName())
 }
 
-// Status checks whether `<goBinDir>/<p.BinName()>` exists on disk.
+// Status reports whether `<goBinDir>/<p.BinName()>` exists on disk.
 //
-// Parameters:
-//   - ctx: context propagated to `go env` queries.
-//   - m: manager used to resolve GOBIN/GOPATH.
+// Arguments:
+//   - ctx: context controlling cancellation of `go env` queries.
+//   - m: non-nil manager used to resolve GOBIN/GOPATH.
 //   - p: package entry to inspect.
+//
+// Returns (true, nil) if the binary exists in [goBinDir], (false, nil) if it
+// does not exist, or (false, err) if [goBinDir] or [os.Stat] fails. Runs
+// unmemoized `go env` queries per call.
+//
+// Examples:
+//
+//	ok, err := (providers.GoProvider{}).Status(ctx, mgr, envkit.Package{
+//		Name:       "air",
+//		Executable: "air",
+//	})
 func (GoProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
 	dir, err := goBinDir(ctx, m)
 	if err != nil {
@@ -93,14 +170,8 @@ func (GoProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Packag
 	return err == nil, err
 }
 
-// goBinDir determines where `go install` places compiled executables: it
-// queries `go env GOBIN` first and, when empty, falls back to `<first GOPATH>/bin`.
-//
-// Parameters:
-//   - ctx: context controlling command cancellation.
-//   - m: manager used for read-only Query calls.
-//
-// Returns the bin directory path, or an error if `go env` fails or GOPATH is empty.
+// goBinDir resolves where `go install` writes executables: `go env GOBIN` when
+// non-empty, otherwise `<first GOPATH entry>/bin`.
 func goBinDir(ctx context.Context, m *envkit.Manager) (string, error) {
 	out, err := m.Query(ctx, "go", "env", "GOBIN")
 	if err != nil {

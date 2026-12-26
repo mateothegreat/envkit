@@ -1,3 +1,20 @@
+// File install.go implements the `envkit packages install` subcommand for
+// installing declared packages (with transitive dependencies) and optionally
+// attaching and persisting tags, dependencies, post-install commands, and sudo.
+//
+// Purpose: provides a single non-interactive entry point for full environment
+// bootstrap, filtered batch installs, and targeted installs that also update
+// package metadata in packages.yaml.
+//
+// Value: validates candidate manifest mutations (including dependency cycle
+// checks) before running any provider commands, and persists metadata only after
+// a successful non-dry-run install so failed runs never leave partial YAML edits.
+//
+// Impact: registered on `envkit packages` by [NewCmd]; mutates installed tools
+// on the host and, when mutating flags are used without --dry-run, rewrites
+// opts.File via [envkit.AddTags], [envkit.AddDependencies], [envkit.AddCommands],
+// and [envkit.SetSudo].
+
 package packages
 
 import (
@@ -10,19 +27,41 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newInstallCmd builds the `packages install [package...]` subcommand.
+// newInstallCmd builds the `packages install [package...]` subcommand (alias `i`).
 //
-// When called with no positional arguments (`envkit packages install`), it
-// installs every package in opts.File non-interactively; `--all` (`-a`) states
-// that explicitly. Filter by `--provider`, `--tags`, and/or `--missing` when no
-// package names are passed.
+// Execution modes:
+//   - Batch / filtered install (no mutating flags `--dependency`, `--command`,
+//     `--sudo`, and `--tags` only when no positional package names are given):
+//     installs all packages when no names are passed (or with `--all`/`-a`), or
+//     the named packages, narrowed by `--provider`, `--tags` (no-arg mode), and
+//     `--missing`. Resolves transitive dependencies via [runAction] with
+//     withDeps=true. Prints "no matching packages to install" when filters match
+//     nothing.
+//   - Targeted mutating install (positional package names plus any of `--tags`,
+//     `--dependency`, `--command`, or `--sudo`): validates tags, dependencies
+//     (must exist, non-self, acyclic), and non-empty commands on a cloned
+//     candidate [envkit.Config], runs `(*envkit.Manager).Install` via
+//     [runPackagesAction] with newly supplied commands passed as extraCmds, and
+//     persists those additions to opts.File when opts.DryRun is false. Note that
+//     `--provider` and `--missing` are not applied in this mode.
 //
-// When positional package names are given, `--tags`, `--dependency`,
-// `--command`, and `--sudo` attach and persist those settings onto the targeted
-// package(s) after a successful non-dry-run install.
+// Arguments:
+//   - opts: shared root CLI options providing File, DryRun, and Workers; must be
+//     non-nil.
 //
-// Parameters:
-//   - opts: shared root CLI options.
+// Returns a configured [*cobra.Command] whose RunE returns an error when `--all`
+// is combined with package names, when mutating flags lack target packages, or
+// when validation, cycle detection, installation, or YAML persistence fails.
+//
+// Examples:
+//
+//	cmd := newInstallCmd(opts)
+//	cmd.SetArgs([]string{"--missing", "--provider", "brew"})
+//	err := cmd.Execute()
+//
+//	cmd = newInstallCmd(opts)
+//	cmd.SetArgs([]string{"jq", "--dependency", "git", "--tags", "cli,json"})
+//	err = cmd.Execute()
 func newInstallCmd(opts *Options) *cobra.Command {
 	var all bool
 	var missing bool
@@ -33,9 +72,9 @@ func newInstallCmd(opts *Options) *cobra.Command {
 	var cmds []string
 	var sudo bool
 	cmd := &cobra.Command{
-		Use:       "install [package...]",
-		Aliases:   []string{"i"},
-		Short:     "Install packages (all when no package names; --missing, --provider, or --tags to filter)",
+		Use:               "install [package...]",
+		Aliases:           []string{"i"},
+		Short:             "Install packages (all when no package names; --missing, --provider, or --tags to filter)",
 		ValidArgsFunction: completePackageNames(opts),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			selected := args
@@ -45,7 +84,9 @@ func newInstallCmd(opts *Options) *cobra.Command {
 
 			// Filter mode: when no positional package names were passed and
 			// --provider, --tags, and/or --missing filters were provided (without mutating flags).
-			if len(selected) == 0 && (len(provs) > 0 || len(tags) > 0 || missing) && len(deps) == 0 && len(cmds) == 0 && !sudo {
+			if len(selected) == 0 && (len(provs) > 0 || len(tags) > 0 || missing) && len(deps) == 0 &&
+				len(cmds) == 0 &&
+				!sudo {
 				pkgs, err := loadPackages(opts, nil)
 				if err != nil {
 					return err
@@ -70,7 +111,7 @@ func newInstallCmd(opts *Options) *cobra.Command {
 				for _, p := range filtered {
 					names = append(names, p.Label())
 				}
-			return runAction(cmd, opts, names, true, (*envkit.Manager).Install, verbose)
+				return runAction(cmd, opts, names, true, (*envkit.Manager).Install, verbose)
 			}
 
 			if len(tags) == 0 && len(deps) == 0 && len(cmds) == 0 && !sudo {
@@ -251,7 +292,13 @@ func newInstallCmd(opts *Options) *cobra.Command {
 				}
 			}
 			stream := len(pkgs) == 1 && len(selected) > 0
-			if err := runPackagesAction(cmd, opts, pkgs, actionOpts{actionName: "install", stream: stream, verbose: verbose, extraCmds: extraCmds}, (*envkit.Manager).Install); err != nil {
+			if err := runPackagesAction(
+				cmd,
+				opts,
+				pkgs,
+				actionOpts{actionName: "install", stream: stream, verbose: verbose, extraCmds: extraCmds},
+				(*envkit.Manager).Install,
+			); err != nil {
 				return err
 			}
 			if !opts.DryRun {
@@ -280,13 +327,20 @@ func newInstallCmd(opts *Options) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "install all packages in the packages file")
-	cmd.Flags().BoolVar(&missing, "missing", false, "install only packages that are not currently installed")
-	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "print timestamped progress lines for each package")
-	cmd.Flags().StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
-	cmd.Flags().StringSliceVar(&tags, "tags", nil, "filter by tag(s) when no package names given, or attach tags onto named package(s)")
-	cmd.Flags().StringSliceVar(&deps, "dependency", nil, "package dependency name(s) to install first and save to the packages file")
-	cmd.Flags().StringArrayVar(&cmds, "command", nil, "post-install shell command(s) to run after install and save to the packages file")
-	cmd.Flags().BoolVar(&sudo, "sudo", false, "run post-install commands (and curl installer scripts) with sudo and save to the packages file")
+	cmd.Flags().
+		BoolVar(&missing, "missing", false, "install only packages that are not currently installed")
+	cmd.Flags().
+		BoolVarP(&verbose, "verbose", "v", false, "print timestamped progress lines for each package")
+	cmd.Flags().
+		StringSliceVar(&provs, "provider", nil, "filter packages by provider(s) (e.g. --provider brew,uvx)")
+	cmd.Flags().
+		StringSliceVar(&tags, "tags", nil, "filter by tag(s) when no package names given, or attach tags onto named package(s)")
+	cmd.Flags().
+		StringSliceVar(&deps, "dependency", nil, "package dependency name(s) to install first and save to the packages file")
+	cmd.Flags().
+		StringArrayVar(&cmds, "command", nil, "post-install shell command(s) to run after install and save to the packages file")
+	cmd.Flags().
+		BoolVar(&sudo, "sudo", false, "run post-install commands (and curl installer scripts) with sudo and save to the packages file")
 	_ = cmd.RegisterFlagCompletionFunc("provider", completeProviders())
 	_ = cmd.RegisterFlagCompletionFunc("tags", completeTags(opts))
 	_ = cmd.RegisterFlagCompletionFunc("dependency", completePackageNames(opts))

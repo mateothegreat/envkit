@@ -7,12 +7,26 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newRemoveCmd builds the `packages remove <name>` (alias `rm`) subcommand,
-// which deletes the matching entry from opts.File via [envkit.RemovePackage]
-// without uninstalling the tool from the system.
+// newRemoveCmd builds the `packages remove <name>` (alias `rm`) subcommand.
 //
-// Parameters:
-//   - opts: shared root CLI options providing opts.File.
+// Purpose: removes a single declared package entry from opts.File without
+// uninstalling the corresponding tool from the local system.
+//
+// Value: supports `--dry-run`, tab-completes declared package labels via
+// [completePackageNames], and preserves surrounding YAML comments and formatting
+// via [envkit.RemovePackage].
+//
+// Impact: mutates opts.File on disk when opts.DryRun is false; leaves installed
+// binaries untouched (use `packages uninstall --remove` to also uninstall).
+//
+// Arguments:
+//   - opts: non-nil shared root CLI options providing File and DryRun.
+//
+// Returns the configured `remove` *cobra.Command.
+//
+// Examples:
+//
+//	parent.AddCommand(newRemoveCmd(opts))
 func newRemoveCmd(opts *Options) *cobra.Command {
 	return &cobra.Command{
 		Use:               "remove <name>",

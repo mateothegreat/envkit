@@ -1,3 +1,18 @@
+// Concurrent package lifecycle orchestration for envkit.
+//
+// Purpose: coordinate install, upgrade, uninstall, and status operations across
+// pluggable [Provider] backends with dependency ordering, per-provider
+// serialization, dry-run gating, read-only query memoization, and thread-safe
+// progress/log reporting.
+//
+// Value: individual providers stay small and stateless while callers get
+// parallel execution, Ctrl+C cancellation, structured [ProgressEvent] hooks,
+// and consistent error aggregation without reimplementing worker pools.
+//
+// Impact: every mutating and read-only `envkit packages` command runs through
+// [Manager]. Changing concurrency, memoization, or callback locking affects
+// all 12 built-in providers and both CLI and TUI frontends.
+
 package envkit
 
 import (
@@ -12,108 +27,137 @@ import (
 )
 
 // Provider is the contract implemented by every package manager backend
-// (such as asdf, brew, go, npm, pnpm, curl, and helm).
+// (built-in: asdf, brew, go, npm, pnpm, curl, github, git, helm, macports,
+// pip, and uvx).
 //
-// Implementations must execute external commands through [Manager.Exec] (for
-// mutating actions) and [Manager.Query] (for read-only inspection) rather than
-// calling os/exec directly so dry-run mode, logging, output capture, and test
-// runners work uniformly across all providers.
+// Purpose: decouple package-manager-specific CLI invocations from envkit's
+// orchestration, dependency ordering, dry-run handling, and progress UI.
+//
+// Value: adding a new package manager requires implementing only four methods
+// (plus optional [URLChecker], [SerialProvider], [CommandRunnerProvider],
+// [VersionProvider], or [LatestProvider] interfaces).
+//
+// Impact: registered by name in [Manager.Providers] and validated via
+// [Config.Validate]. Implementations must execute external commands through
+// [Manager.Exec]/[Manager.ExecInDir] (mutations) and [Manager.Query] (reads)
+// rather than calling [os/exec] directly so dry-run mode, logging, output
+// capture, and test runners work uniformly.
+//
+// Constraints: methods are invoked concurrently from worker goroutines unless
+// the provider also implements [SerialProvider] returning true; implementations
+// must be safe for concurrent calls (typically stateless value types).
 type Provider interface {
-	// Install installs package p using m. It is called only after [Manager]
-	// has confirmed p is not already installed.
+	// Install installs package p using m. [Manager.Install] calls Install only
+	// when p is forced via [Manager.Force] or not already detected as installed.
 	Install(ctx context.Context, m *Manager, p Package) error
-	// Upgrade updates package p to its configured version (or latest).
+	// Upgrade updates installed package p to its configured version (or latest).
 	Upgrade(ctx context.Context, m *Manager, p Package) error
 	// Uninstall removes package p via the provider.
 	Uninstall(ctx context.Context, m *Manager, p Package) error
 	// Status reports whether package p is currently installed according to
-	// the provider. It is called as a fallback when p's executable is not
-	// found on PATH.
+	// the provider. Called as a fallback when p's executable is not on PATH.
 	Status(ctx context.Context, m *Manager, p Package) (bool, error)
 }
 
-// SerialProvider is an optional interface implemented by providers whose
-// mutating operations cannot safely run concurrently for the same package
-// manager (for example Homebrew acquires an internal lock, and npm/pnpm mutate
-// a shared global cache and node_modules tree).
+// SerialProvider is an optional interface implemented by a [Provider] whose
+// mutating commands cannot safely run concurrently for the same package
+// manager (for example brew, npm, pnpm, pip, and macports hold global locks or
+// mutate shared caches/registries).
 //
-// When Serial returns true, [Manager.Install] limits that provider's group to
-// 1 worker while still running different providers concurrently alongside it.
+// Impact: when Serial returns true, [Manager.Install] and [Manager.Upgrade]
+// cap that provider's worker pool to 1 while still running different providers
+// concurrently alongside it.
 type SerialProvider interface {
-	// Serial reports whether packages belonging to this provider must install
-	// one at a time rather than fanning out across [Manager.Workers].
+	// Serial reports whether packages belonging to this provider must run one
+	// at a time during Install and Upgrade rather than fanning out across
+	// [Manager.Workers].
 	Serial() bool
 }
 
 // CommandRunnerProvider is an optional interface implemented by a [Provider]
-// that runs [Package.Commands] itself (for example inside a cloned repository
-// or temporary checkout directory before cleanup). When HandlesCommands returns
-// true for a package, [Manager.Install] does not run p.Commands again after
-// Provider.Install returns.
+// that executes [Package.Commands] itself (used by GitProvider so commands run
+// inside a cloned checkout before temporary-directory cleanup). When
+// HandlesCommands returns true for p, [Manager.Install] skips running
+// p.Commands after [Provider.Install] returns.
 type CommandRunnerProvider interface {
 	// HandlesCommands reports whether this provider already executes p.Commands
 	// during Install.
 	HandlesCommands(p Package) bool
 }
 
+// Internal control-flow sentinels mapped by runOne and report to skipped or
+// already-installed outcomes instead of treating them as errors.
 var (
-	// errNoProvider signals that a Package entry has no Provider configured
-	// and should be reported as skipped rather than treated as a failure.
+	// errNoProvider signals that a Package has an empty Provider and should be
+	// reported as skipped (testable externally via [IsNoProvider]).
 	errNoProvider = errors.New("no provider")
 	// errAlreadyInstalled signals during Install that a Package is already
-	// present (on PATH or in its package manager) and should be skipped
-	// without invoking Provider.Install.
+	// present (on PATH or in its provider) and should be skipped.
 	errAlreadyInstalled = errors.New("already installed")
-	// errNotInstalled signals during Upgrade that a Package is not installed,
-	// so the upgrade is skipped and reported as "not installed", not a failure.
+	// errNotInstalled signals during Upgrade that a Package is not installed
+	// and should be skipped rather than failed.
 	errNotInstalled = errors.New("not installed")
 )
 
-// Manager orchestrates package installation, upgrade, uninstallation, and
-// status queries across configured [Provider] implementations.
+// Manager orchestrates package installation, upgrade, uninstallation, status
+// queries, PATH inspection, and version lookups across configured [Provider]
+// implementations.
 //
-// It centralizes concurrency (worker pools and per-provider serialization),
-// dry-run handling, read-only query memoization, thread-safe progress/log
-// output, and error collection so individual providers stay small and stateless.
+// Role and lifecycle: constructed and configured by callers before invoking
+// action methods. Holds internal mutexes (logMu, memoMu) and a read-only query
+// memo cache (memos), so a Manager must not be copied after first use. Because
+// [Manager.Install] does not clear memos on completion, create a fresh Manager
+// when you need post-install status/version queries on the same process.
 //
-// A Manager must not be copied after first use because it holds mutexes.
+// Zero value: partially usable—Runner defaults to a capture-only [ExecRunner],
+// LookPath defaults to [os/exec.LookPath], Workers defaults to
+// [DefaultWorkers], and nil Log/Progress discard output—but Providers must be
+// populated (typically with providers.All()) or every package with a non-empty
+// Provider fails with an unsupported-provider error.
+//
+// Constraints: do not mutate exported configuration fields while an action
+// method is running. All Progress, Log, OnProgress, and OnStatusProgress calls
+// are serialized under logMu.
 type Manager struct {
-	// Runner executes external commands. When nil, [Manager.runner] defaults
-	// to a capture-only [ExecRunner].
+	// Runner executes external commands. When nil, defaults to a capture-only
+	// [ExecRunner].
 	Runner Runner
-	// DryRun logs mutating commands via [Manager.Exec] without executing them.
-	// Read-only commands via [Manager.Query] still run so version resolution
-	// and status checks remain accurate.
+	// DryRun logs mutating commands via [Manager.Exec] and [Manager.ExecInDir]
+	// without invoking Runner. Read-only commands via [Manager.Query] still
+	// execute so version resolution and status checks remain accurate.
 	DryRun bool
-	// Log receives diagnostic lines from [Manager.Logf] (for example dry-run
-	// commands). When nil, diagnostic logs are discarded.
+	// Log receives diagnostic lines from [Manager.Logf] (and fallback output
+	// from [Manager.Infof] when Progress is nil). Nil discards diagnostic logs.
 	Log io.Writer
 	// Providers maps provider names from packages.yaml (such as "brew" or
 	// "asdf") to their [Provider] implementations (typically providers.All()).
 	// Injecting this map avoids an import cycle between envkit and
 	// envkit/providers.
 	Providers map[string]Provider
-	// Progress receives one formatted line per finished package during
-	// Install, Upgrade, and Uninstall, plus an end-of-run summary for Install.
-	// When nil, progress output is suppressed.
+	// Progress receives the end-of-run summary for [Manager.Install], messages
+	// from [Manager.Infof], and—only when Verbose is true—timestamped per-
+	// package start and completion lines during Install, Upgrade, and
+	// Uninstall. Nil suppresses progress output.
 	Progress io.Writer
-	// Verbose enables timestamped progress lines on Progress when true.
-	// When false, only the final summary is written (for TUI or non-verbose mode).
+	// Verbose enables timestamped per-package start and finish lines on
+	// Progress when true. When false, Progress receives only Install's final
+	// summary (and Infof lines), suited for TUI or quiet batch runs.
 	Verbose bool
 	// Color enables ANSI escape codes on Progress and summary lines. Callers
 	// typically enable this only when Progress is a TTY and NO_COLOR is unset.
 	Color bool
-	// Workers sets the concurrency limit for [Manager.Status] and for
-	// non-serial providers in [Manager.Install]. Values <= 0 use
+	// Workers sets the concurrency limit for [Manager.Status],
+	// [Manager.Inspect], [Manager.InstalledVersions], and non-serial provider
+	// groups in [Manager.Install] and [Manager.Upgrade]. Values <= 0 use
 	// [DefaultWorkers].
 	Workers int
-	// LookPath resolves a command name on PATH (matching exec.LookPath).
+	// LookPath resolves a command name on PATH (matching [os/exec.LookPath]).
 	// When nil, [os/exec.LookPath] is used. Tests override this to isolate
 	// behavior from tools installed on the host machine.
 	LookPath func(file string) (string, error)
 
-	// logMu serializes writes to Log and Progress and protects tracker
-	// counters so concurrent goroutines never interleave output lines.
+	// logMu serializes writes to Log/Progress, OnProgress/OnStatusProgress
+	// callbacks, and tracker mutations across concurrent goroutines.
 	logMu sync.Mutex
 
 	// memoMu guards memos so expensive read-only queries (like listing all
@@ -121,17 +165,20 @@ type Manager struct {
 	memoMu sync.Mutex
 	memos  map[string]memoResult
 
-	// InstallPath overrides the target directory used by the curl provider.
-	// When empty, curl defaults to "~/.local/bin".
+	// InstallPath overrides the default destination directory used by `curl`,
+	// `github`, and saved `git` providers (unless overridden by
+	// [Package.Target]). When empty, those providers default to "~/.local/bin".
 	InstallPath string
 
-	// ExtraCommands maps package labels to post-install shell commands passed
-	// explicitly on the CLI. When non-empty for a package, those commands still
-	// run during Install even if the package is already installed.
+	// ExtraCommands maps package labels to explicit post-install shell commands
+	// passed on the CLI. During [Manager.Install], when a package is already
+	// installed and not in Force, these commands still run instead of skipping
+	// the package; when freshly installed or forced, [Package.Commands] run
+	// instead.
 	ExtraCommands map[string][]string
 
-	// Force maps package labels that Install should reinstall (and execute
-	// post-install Commands for) even when already present on PATH or in their
+	// Force maps package labels that [Manager.Install] should reinstall (and
+	// run [Package.Commands] for) even when already present on PATH or in their
 	// provider.
 	Force map[string]bool
 
@@ -141,63 +188,94 @@ type Manager struct {
 	OnProgress func(ProgressEvent)
 
 	// OnStatusProgress, when non-nil, receives per-package progress during
-	// Status and InstalledVersions. Phase is "start" or "done".
-	// Invocations are serialized under logMu so callbacks do not race.
+	// [Manager.Status] and [Manager.InstalledVersions]. Phase is "start" or
+	// "done"; invocations are serialized under logMu so callbacks do not race.
 	OnStatusProgress func(ProgressEvent)
 }
 
 // ProgressEvent describes a single package lifecycle transition emitted to
-// [Manager.OnProgress] during Install, Upgrade, or Uninstall.
+// [Manager.OnProgress] (during Install, Upgrade, Uninstall) or
+// [Manager.OnStatusProgress] (during Status and InstalledVersions).
+//
+// Role and lifecycle: immutable value event passed synchronously under logMu;
+// callbacks must return promptly and must not call back into methods that lock
+// logMu (such as [Manager.Logf] or [Manager.Infof]).
 type ProgressEvent struct {
-	Action  string
-	Phase   string // "start" or "done"
+	// Action is "install", "upgrade", or "uninstall" for OnProgress events,
+	// and empty for OnStatusProgress events.
+	Action string
+	// Phase is "start" when processing begins or "done" when it finishes.
+	Phase string // "start" or "done"
+	// Package is the manifest entry associated with this event.
 	Package Package
-	// Status is "installed", "upgraded", "uninstalled", "already installed",
-	// "not installed", "skipped", "failed" or [StatusAlreadyLatest].
+	// Status is populated on "done" events: "installed", "upgraded",
+	// "uninstalled", "already installed", "not installed", "skipped", "failed",
+	// or [StatusAlreadyLatest] (empty for InstalledVersions and errored Status).
 	Status string
 	// FromVersion and ToVersion are the installed versions before and after
 	// an upgrade. Both are empty for other actions, for dry runs, and when
 	// the version could not be detected.
 	FromVersion string
 	ToVersion   string
-	Err         error
-	ProvDone    int
-	ProvTotal   int
-	TotalDone   int
-	Total       int
+	// Err holds the raw error returned by the step (including internal
+	// skip sentinels such as errAlreadyInstalled) on OnProgress "done" events.
+	Err error
+	// ProvDone and ProvTotal track completed and total packages for Package's
+	// provider group (zero on OnStatusProgress events).
+	ProvDone  int
+	ProvTotal int
+	// TotalDone and Total track overall completed and total packages across
+	// the run (zero on OnStatusProgress events).
+	TotalDone int
+	Total     int
 }
 
-// StatusAlreadyLatest is the [ProgressEvent.Status] of an upgrade that left
-// the installed version unchanged because it was already current.
+// StatusAlreadyLatest is the [ProgressEvent.Status] of an upgrade whose
+// installed version was already current before and after the step.
 const StatusAlreadyLatest = "already latest"
 
-// resetMemos discards every cached [Manager.Memo] result so the next query
-// runs again. Call it after a command that changes what is installed.
+// resetMemos clears all cached [Manager.Memo] entries under memoMu so the next
+// read-only query observes state changes (called by [Manager.Upgrade] after a
+// successful upgrade).
 func (m *Manager) resetMemos() {
 	m.memoMu.Lock()
 	defer m.memoMu.Unlock()
 	m.memos = nil
 }
 
-// memoResult caches the output and error of a memoized [Manager.Memo] call.
 type memoResult struct {
 	out string
 	err error
 }
 
-// Memo executes fn the first time key is requested on m and caches its result
-// for the lifetime of m. Subsequent calls with the same key return the cached
-// output and error without re-running fn.
+// Memo executes fn the first time key is requested on m and caches both its
+// output and error for the lifetime of m (or until resetMemos clears the cache).
 //
-// Holding memoMu across fn guarantees that even when many worker goroutines
-// request the same key simultaneously (for example `brew list --versions`),
-// the underlying command runs only once while other workers wait for it.
+// Purpose: prevent N concurrent worker goroutines from running the same slow
+// bulk package-manager query (such as `brew list --versions` or
+// `brew outdated --json=v2`) N times.
 //
-// Parameters:
-//   - key: unique cache identifier (typically the command string).
-//   - fn: read-only function to invoke on cache miss.
+// Value: subsequent callers with the same key return immediately in memory
+// without spawning another subprocess.
 //
-// Returns the stdout string and error produced by fn.
+// Impact: both successes and errors are cached. Only [Manager.Upgrade] clears
+// the cache via resetMemos; [Manager.Install] does not.
+//
+// Arguments:
+//   - key: unique cache identifier (typically the exact CLI command string).
+//   - fn: read-only function invoked on cache miss; must be non-nil on miss.
+//
+// Returns the stdout string and error produced by fn (fresh or cached).
+//
+// Constraints: safe for concurrent calls, but memoMu is held across the
+// execution of fn—fn MUST NOT call m.Memo recursively or it will deadlock, and
+// unrelated keys block until an in-flight fn finishes.
+//
+// Examples:
+//
+//	out, err := m.Memo("brew list --versions", func() (string, error) {
+//		return m.Query(ctx, "brew", "list", "--versions")
+//	})
 func (m *Manager) Memo(key string, fn func() (string, error)) (string, error) {
 	m.memoMu.Lock()
 	defer m.memoMu.Unlock()
@@ -212,47 +290,76 @@ func (m *Manager) Memo(key string, fn func() (string, error)) (string, error) {
 	return out, err
 }
 
-// DefaultWorkers is the concurrency limit used by [Manager.Status] and
-// parallel [Manager.Install] provider groups when [Manager.Workers] is <= 0.
+// DefaultWorkers is the concurrency limit used by [Manager.Status],
+// [Manager.Inspect], [Manager.InstalledVersions], and non-serial groups in
+// [Manager.Install] and [Manager.Upgrade] when [Manager.Workers] is <= 0.
 const DefaultWorkers = 10
 
-// StatusResult pairs a [Package] with the outcome of checking whether it is
-// installed via [Manager.Status].
+// StatusResult pairs a [Package] with its installation status from
+// [Manager.Status].
+//
+// Zero value represents a not-installed package with no lookup error.
 type StatusResult struct {
-	// Package is the entry that was checked.
+	// Package is the manifest entry that was checked.
 	Package Package
-	// Installed is true when the package's command was found on PATH or its
-	// provider reported it as installed.
+	// Installed is true when the package's executable was found on PATH or its
+	// provider's Status method reported true.
 	Installed bool
-	// Err holds any error encountered while resolving the provider or querying
-	// status (including [errNoProvider], testable via [IsNoProvider]).
+	// Err holds any error resolving the provider or querying status, including
+	// the unexported no-provider sentinel testable via [IsNoProvider].
 	Err error
 }
 
-// Install installs every package in pkgs that is not already installed.
+// Install installs every package in pkgs that is not already installed (or is
+// listed in [Manager.Force]).
+//
+// Purpose: install a set of packages as fast as safely possible while honoring
+// inter-package dependencies, per-provider locking, and post-install commands.
+//
+// Value: callers pass a flat package slice and get automatic topological
+// ordering, cross-provider parallelism, per-provider serialization, fast PATH
+// pre-checks, and joined error reporting.
 //
 // Concurrency and dependency model:
 //   - Packages are topologically sorted first so dependencies precede
-//     dependents within every provider group (preventing deadlocks in
+//     dependents within every provider group (preventing deadlocks inside
 //     single-worker serial providers).
-//   - Packages are grouped by Provider while preserving first-seen group order.
-//   - Each provider group runs in its own goroutine, so different providers
-//     install concurrently.
-//   - Within a group, providers implementing [SerialProvider] (brew, npm, pnpm)
-//     use 1 worker; all other providers fan out up to min(workers, len(group)).
-//   - Each package waits on per-package completion gates for any dependencies
-//     present in pkgs; if a dependency fails, dependents fail immediately
-//     without running their provider.
-//   - Before invoking Provider.Install, [Manager.isInstalled] checks PATH and
-//     provider status so already-present tools are skipped quickly.
+//   - Packages are grouped by Provider (preserving first-seen provider order)
+//     and each provider group runs concurrently in its own goroutine.
+//   - Providers implementing [SerialProvider] returning true (brew, npm, pnpm,
+//     pip, macports) use 1 worker; all others fan out up to
+//     min(workers, len(group)).
+//   - Each package waits on per-package completion gates for any in-run
+//     dependencies; if a dependency fails, dependents fail immediately without
+//     invoking their provider.
+//   - Unless listed in [Manager.Force], already-installed packages are skipped
+//     (running [Manager.ExtraCommands] if configured for that label); freshly
+//     installed or forced packages run [Package.Commands] unless their provider
+//     implements [CommandRunnerProvider] with HandlesCommands(p) == true.
 //
-// When all groups finish, a summary line (counts and elapsed time) is written
-// to [Manager.Progress]. Failures do not abort other packages; all errors are
-// collected and returned together via [errors.Join].
+// Impact: executes mutating provider commands and shell commands via `sh -c`
+// (gated by [Manager.DryRun]). Writes an end-of-run summary line to
+// [Manager.Progress] when non-nil. Does not clear [Manager.Memo] entries.
 //
-// Parameters:
-//   - ctx: context propagated to provider status checks and install commands.
-//   - pkgs: slice of packages to install.
+// Arguments:
+//   - ctx: context propagated to status checks, provider installs, dependency
+//     waits, and post-install commands; cancellation stops starting new packages.
+//   - pkgs: packages to install; fails immediately if pkgs contains a
+//     dependency cycle.
+//
+// Returns nil if all packages succeed or are skipped, a cycle error if
+// dependency sorting fails, or an [errors.Join] multi-error containing every
+// package failure.
+//
+// Examples:
+//
+//	pkgs, err := cfg.SelectWithDeps(nil)
+//	if err != nil {
+//		return err
+//	}
+//	if err := mgr.Install(ctx, pkgs); err != nil {
+//		return err
+//	}
 func (m *Manager) Install(ctx context.Context, pkgs []Package) error {
 	ordered, err := topoSort(pkgs)
 	if err != nil {
@@ -307,15 +414,33 @@ func (m *Manager) Install(ctx context.Context, pkgs []Package) error {
 }
 
 // RunCommandsInDir executes each shell command in cmds sequentially via
-// `sh -c` (or `sudo sh -c` when sudo is true) in working directory dir (or the
-// current directory when dir is empty) through [Manager.ExecInDir] so dry-run
-// mode, logging, and output routing apply uniformly.
+// `sh -c` (or `sudo sh -c` when sudo is true) inside working directory dir
+// through [Manager.ExecInDir].
 //
-// Parameters:
-//   - ctx: context propagated to each command execution.
-//   - dir: working directory for each command; empty uses current directory.
-//   - cmds: shell command strings to execute in order.
-//   - sudo: when true, wraps each command invocation with `sudo`.
+// Purpose: run post-install setup commands (from [Package.Commands] or
+// [Manager.ExtraCommands]) with the same dry-run, logging, and working-
+// directory handling as provider commands.
+//
+// Value: both [Manager.Install] and [CommandRunnerProvider] backends (such as
+// GitProvider) share one consistent shell-execution and error-wrapping path.
+//
+// Impact: passes each command string directly to `/bin/sh -c` (optionally with
+// `sudo`), so commands come from trusted manifest entries and can mutate host
+// state. Stops on the first failing command without running later ones.
+//
+// Arguments:
+//   - ctx: context propagated to each [Manager.ExecInDir] call.
+//   - dir: working directory for each command; empty inherits the current
+//     process directory.
+//   - cmds: ordered shell command strings; nil or empty is a no-op returning nil.
+//   - sudo: when true, prefixes each invocation with `sudo`.
+//
+// Returns nil if all commands succeed (or in DryRun mode), or an error wrapped
+// as `command "<cmd>": <err>` on the first failure.
+//
+// Examples:
+//
+//	err := mgr.RunCommandsInDir(ctx, "/tmp/repo", []string{"./install.sh"}, false)
 func (m *Manager) RunCommandsInDir(
 	ctx context.Context,
 	dir string,
@@ -336,16 +461,14 @@ func (m *Manager) RunCommandsInDir(
 	return nil
 }
 
-// depGate coordinates completion of a dependency package across concurrent
-// provider goroutines. Dependents wait on done and inspect err afterward.
+// depGate is a one-shot completion barrier coordinating dependency packages
+// across concurrent provider goroutines; dependents wait on done then read err.
 type depGate struct {
 	once sync.Once
 	done chan struct{}
 	err  error
 }
 
-// finish records err (if non-nil) and closes done exactly once so waiting
-// dependents unblock.
 func (g *depGate) finish(err error) {
 	g.once.Do(func() {
 		g.err = err
@@ -353,13 +476,8 @@ func (g *depGate) finish(err error) {
 	})
 }
 
-// waitDeps blocks until every dependency of p that is part of the current run
-// has finished, returning an error if ctx is canceled or any dependency failed.
-//
-// Parameters:
-//   - ctx: context controlling cancellation while waiting.
-//   - p: package whose Dependencies are awaited.
-//   - gates: map of package labels to their completion gates for this run.
+// waitDeps blocks until every dependency of p present in gates has completed
+// or ctx is cancelled, returning an error if any in-run dependency failed.
 func waitDeps(ctx context.Context, p Package, gates map[string]*depGate) error {
 	for _, dep := range p.Dependencies {
 		dg, ok := gates[dep.Name]
@@ -378,8 +496,6 @@ func waitDeps(ctx context.Context, p Package, gates map[string]*depGate) error {
 	return nil
 }
 
-// workers returns the effective positive worker count, substituting
-// [DefaultWorkers] when m.Workers is unset or non-positive.
 func (m *Manager) workers() int {
 	if m.Workers <= 0 {
 		return DefaultWorkers
@@ -387,11 +503,6 @@ func (m *Manager) workers() int {
 	return m.Workers
 }
 
-// isSerial reports whether the named provider opts into single-worker
-// execution by implementing [SerialProvider] and returning true.
-//
-// Parameters:
-//   - name: provider key from [Package.Provider].
 func (m *Manager) isSerial(name string) bool {
 	if prov, ok := m.Providers[name]; ok {
 		if sp, ok := prov.(SerialProvider); ok {
@@ -401,17 +512,39 @@ func (m *Manager) isSerial(name string) bool {
 	return false
 }
 
-// Upgrade upgrades each package in pkgs grouped by provider: every provider
-// gets its own goroutine so providers run concurrently, while packages inside
-// a [SerialProvider] group (such as brew, which holds a global lock) run one
-// at a time. Providers implementing [LatestProvider] skip the upgrade command
-// for packages that are already at the newest version. Pinned versions remain at their configured version while "latest"
-// entries move to the newest available release. Packages not currently installed
-// are skipped. Failures are collected and joined.
+// Upgrade upgrades every installed package in pkgs concurrently by provider,
+// reporting version transitions and skipping already-current or not-installed
+// packages.
 //
-// Parameters:
-//   - ctx: context propagated to provider upgrade commands.
+// Purpose: keep installed tools up to date while avoiding redundant upgrade
+// runs and showing exact before/after version diffs.
+//
+// Value: parallelizes across providers, serializes [SerialProvider] groups,
+// short-circuits already-current packages via [LatestProvider], and invalidates
+// memoized queries after each upgrade so reported post-upgrade versions reflect
+// what was actually installed.
+//
+// Impact: executes mutating provider upgrades. Unlike [Manager.Install],
+// Upgrade does not topologically sort pkgs, does not enforce dependency gates,
+// and does not print an end-of-run summary line. When [Manager.DryRun] is true,
+// Upgrade skips the isInstalled and [LatestProvider] checks and invokes
+// [Provider.Upgrade] directly so dry-run logs the commands that would run.
+// After each successful upgrade, resetMemos clears all cached [Manager.Memo]
+// entries across m.
+//
+// Arguments:
+//   - ctx: context propagated to version lookups and provider upgrade commands;
+//     cancellation prevents starting additional packages.
 //   - pkgs: slice of packages to upgrade.
+//
+// Returns nil if all packages upgrade or are skipped (not installed / no
+// provider), or an [errors.Join] multi-error collecting all failures.
+//
+// Examples:
+//
+//	if err := mgr.Upgrade(ctx, pkgs); err != nil {
+//		return err
+//	}
 func (m *Manager) Upgrade(ctx context.Context, pkgs []Package) error {
 	groups := make(map[string][]Package)
 	var names []string
@@ -470,29 +603,59 @@ func (m *Manager) Upgrade(ctx context.Context, pkgs []Package) error {
 	return errors.Join(errs...)
 }
 
-// Uninstall removes each package in pkgs sequentially using its provider.
-// Failures do not stop remaining removals and are returned joined together.
+// Uninstall removes each package in pkgs sequentially in input order via its
+// [Provider.Uninstall] method.
 //
-// Parameters:
-//   - ctx: context propagated to provider uninstall commands.
-//   - pkgs: slice of packages to uninstall.
+// Impact: executes mutating provider removals (gated by [Manager.DryRun]).
+// Does not run concurrently, does not check isInstalled beforehand, does not
+// reorder dependencies, and does not write an end-of-run summary line. Stops
+// starting new packages once ctx is cancelled.
+//
+// Arguments:
+//   - ctx: context propagated to each [Provider.Uninstall] call.
+//   - pkgs: packages to uninstall in order.
+//
+// Returns nil if all removals succeed or are skipped (no provider), or an
+// [errors.Join] multi-error collecting every failure.
+//
+// Examples:
+//
+//	if err := mgr.Uninstall(ctx, pkgs); err != nil {
+//		return err
+//	}
 func (m *Manager) Uninstall(ctx context.Context, pkgs []Package) error {
 	return m.each(ctx, "uninstall", pkgs, func(ctx context.Context, prov Provider, p Package) error {
 		return prov.Uninstall(ctx, m, p)
 	}, newTracker(pkgs), nil)
 }
 
-// Status checks whether each package in pkgs is installed and returns a
-// [StatusResult] slice in the exact same order as pkgs.
+// Status checks whether each package in pkgs is installed using a concurrent
+// worker pool and returns a [StatusResult] slice in the exact order of pkgs.
 //
-// Checks run concurrently across a worker pool of size [Manager.Workers]
-// (defaulting to [DefaultWorkers]). Individual provider or lookup errors are
-// recorded on the corresponding [StatusResult.Err] rather than failing the
-// entire call.
+// Purpose: resolve installation status across large manifests quickly by
+// checking PATH in microseconds before falling back to memoized
+// [Provider.Status] queries.
 //
-// Parameters:
-//   - ctx: context propagated to provider status queries.
+// Value: callers receive deterministic order-preserving results and optional
+// live progress callbacks via [Manager.OnStatusProgress] without managing
+// goroutines or synchronization.
+//
+// Impact: spawns [Manager.Workers] goroutines (defaulting to [DefaultWorkers]).
+// Read-only; invokes [Manager.OnStatusProgress] ("start"/"done") under logMu.
+// Individual lookup or provider errors are stored on [StatusResult.Err] rather
+// than aborting other checks.
+//
+// Arguments:
+//   - ctx: context propagated to [Provider.Status] fallback calls.
 //   - pkgs: packages to inspect.
+//
+// Returns a slice of length len(pkgs) preserving input order.
+//
+// Examples:
+//
+//	for _, r := range mgr.Status(ctx, cfg.Plugins) {
+//		fmt.Printf("%s installed=%t err=%v\n", r.Package.Label(), r.Installed, r.Err)
+//	}
 func (m *Manager) Status(ctx context.Context, pkgs []Package) []StatusResult {
 	out := make([]StatusResult, len(pkgs))
 	workers := m.Workers
@@ -518,14 +681,9 @@ func (m *Manager) Status(ctx context.Context, pkgs []Package) []StatusResult {
 	return out
 }
 
-// status determines whether a single package p is installed. It checks PATH
-// first via [Manager.lookPath] because PATH resolution takes microseconds and
-// avoids invoking slow package managers when the executable is already usable;
-// if not on PATH, it falls back to the package's [Provider.Status].
-//
-// Parameters:
-//   - ctx: context propagated to Provider.Status if needed.
-//   - p: package entry to check.
+// status checks PATH first (microseconds) before falling back to
+// [Provider.Status], emitting "start"/"done" events to [Manager.OnStatusProgress]
+// under logMu.
 func (m *Manager) status(ctx context.Context, p Package) StatusResult {
 	m.logMu.Lock()
 	if m.OnStatusProgress != nil {
@@ -568,15 +726,9 @@ func (m *Manager) status(ctx context.Context, p Package) StatusResult {
 	return res
 }
 
-// isInstalled reports whether p is already installed before running an install.
-// Like [Manager.status], it checks PATH first and then asks prov.Status.
-// Errors from prov.Status are treated as "not installed" so install can still
-// proceed and surface any real failure.
-//
-// Parameters:
-//   - ctx: context propagated to prov.Status.
-//   - prov: resolved provider for p.
-//   - p: package entry to check.
+// isInstalled checks PATH first then prov.Status, treating provider status
+// errors as not installed so Install/Upgrade can proceed and surface real
+// failures.
 func (m *Manager) isInstalled(ctx context.Context, prov Provider, p Package) bool {
 	if name := p.BinName(); name != "" && name != "." {
 		if _, err := m.lookPath(name); err == nil {
@@ -587,11 +739,6 @@ func (m *Manager) isInstalled(ctx context.Context, prov Provider, p Package) boo
 	return err == nil && installed
 }
 
-// lookPath resolves executable file on PATH, using [Manager.LookPath] when
-// provided (such as in tests) and falling back to [os/exec.LookPath].
-//
-// Parameters:
-//   - file: executable name to search for.
 func (m *Manager) lookPath(file string) (string, error) {
 	if m.LookPath != nil {
 		return m.LookPath(file)
@@ -599,23 +746,15 @@ func (m *Manager) lookPath(file string) (string, error) {
 	return exec.LookPath(file)
 }
 
-// IsNoProvider reports whether err indicates that a package has no provider
-// configured (the unexported errNoProvider sentinel). Callers use this to
-// distinguish "no provider" status entries from real errors.
-//
-// Parameters:
-//   - err: error returned from status or action execution.
+// IsNoProvider reports whether err wraps the unexported errNoProvider sentinel,
+// letting callers distinguish provider-less manifest entries from real errors
+// in [StatusResult.Err].
 func IsNoProvider(err error) bool {
 	return errors.Is(err, errNoProvider)
 }
 
-// provider looks up the [Provider] registered for p.Provider in m.Providers.
-//
-// Parameters:
-//   - p: package whose Provider field is resolved.
-//
-// Returns errNoProvider when p.Provider is empty, or an error if the provider
-// name is not present in m.Providers.
+// provider looks up p.Provider in m.Providers, returning errNoProvider when
+// p.Provider is empty or an unsupported-provider error when missing.
 func (m *Manager) provider(p Package) (Provider, error) {
 	if p.Provider == "" {
 		return nil, errNoProvider
@@ -627,19 +766,10 @@ func (m *Manager) provider(p Package) (Provider, error) {
 	return prov, nil
 }
 
-// step is the per-package callback executed by [Manager.each],
-// [Manager.runGroup], and [Manager.runOne] for a given action.
 type step func(ctx context.Context, prov Provider, p Package) error
 
-// each executes fn sequentially for every package in pkgs, continuing past
-// individual failures and returning all non-skip errors joined together.
-//
-// Parameters:
-//   - ctx: context passed to each step.
-//   - action: verb used in progress and error messages ("install", "upgrade", "uninstall").
-//   - pkgs: packages to process in order.
-//   - fn: provider operation to invoke per package.
-//   - tr: shared progress tracker updated as each package completes.
+// each executes fn sequentially via runOne, stopping before starting new
+// packages once ctx is cancelled and returning all non-skip errors joined.
 func (m *Manager) each(
 	ctx context.Context,
 	action string,
@@ -661,18 +791,9 @@ func (m *Manager) each(
 	return errors.Join(errs...)
 }
 
-// runGroup executes fn for every package in pkgs using up to workers
-// goroutines. When workers <= 1 it delegates directly to [Manager.each] without
-// spawning extra goroutines. Errors are collected in slice order and joined.
-//
-// Parameters:
-//   - ctx: context passed to each step.
-//   - action: verb used in progress and error messages.
-//   - pkgs: packages belonging to a single provider group.
-//   - workers: concurrency limit for this group.
-//   - fn: provider operation to invoke per package.
-//   - tr: shared progress tracker across all groups of the run.
-//   - gates: optional per-package dependency gates (non-nil for Install).
+// runGroup executes fn across up to workers goroutines (delegating to each
+// when workers <= 1), draining remaining jobs without starting them once ctx
+// is cancelled and joining errors in input slice order.
 func (m *Manager) runGroup(
 	ctx context.Context,
 	action string,
@@ -709,18 +830,10 @@ func (m *Manager) runGroup(
 	return errors.Join(errs...)
 }
 
-// runOne awaits any in-run dependencies in gates, resolves p's provider,
-// executes fn, signals p's completion gate, records the result in tr via
-// [Manager.report], and returns a wrapped error for real failures (returning
-// nil for skipped or already-installed packages).
-//
-// Parameters:
-//   - ctx: context passed to fn.
-//   - action: action verb for reporting and error wrapping.
-//   - p: package to process.
-//   - fn: provider operation to run.
-//   - tr: progress tracker for the enclosing run.
-//   - gates: optional per-package dependency gates (non-nil for Install).
+// runOne awaits any in-run dependency gates, resolves p's provider, emits start
+// progress, invokes fn, signals p's completion gate (passing nil for skip
+// sentinels so dependents still unblock), emits done progress, and returns a
+// wrapped error only for real failures.
 func (m *Manager) runOne(
 	ctx context.Context,
 	action string,
@@ -757,15 +870,13 @@ func (m *Manager) runOne(
 	return nil
 }
 
-// counter holds the completed and total package counts for a single provider.
 type counter struct {
 	total int
 	done  int
 }
 
-// tracker accumulates timing, per-provider progress, and outcome counts across
-// all goroutines participating in a single [Manager] action. All mutations
-// happen under [Manager.logMu].
+// tracker accumulates timing, per-provider progress, outcome counts, and
+// upgrade version pairs for a single run; all accesses must hold Manager.logMu.
 type tracker struct {
 	start     time.Time
 	total     int
@@ -780,8 +891,8 @@ type tracker struct {
 	versions map[string][2]string
 }
 
-// setVersions records the installed version of p before and after an upgrade
-// so [Manager.report] can describe the change.
+// setVersions records p's before/after upgrade versions under m.logMu so
+// report can include version transitions in progress events and output.
 func (tr *tracker) setVersions(m *Manager, p Package, before, after string) {
 	m.logMu.Lock()
 	defer m.logMu.Unlock()
@@ -791,11 +902,6 @@ func (tr *tracker) setVersions(m *Manager, p Package, before, after string) {
 	tr.versions[p.Label()] = [2]string{before, after}
 }
 
-// newTracker initializes a [tracker] pre-populated with overall and
-// per-provider totals derived from pkgs, capturing the run start time.
-//
-// Parameters:
-//   - pkgs: full set of packages included in the run.
 func newTracker(pkgs []Package) *tracker {
 	tr := &tracker{
 		start:  time.Now(),
@@ -813,20 +919,9 @@ func newTracker(pkgs []Package) *tracker {
 	return tr
 }
 
-// report updates tr's outcome and completion counters and writes one
-// timestamped progress line to [Manager.Progress] (when non-nil).
-//
-// When multiple providers are present in the run, the counter displays both
-// the provider-local count and the overall count (for example "2/15 (4/48)")
-// so parallel provider progress is visually obvious. Detailed error text is
-// omitted here and printed together at the end of the CLI command.
-//
-// Parameters:
-//   - tr: shared tracker for the current run.
-//   - action: action verb ("install", "upgrade", "uninstall").
-//   - p: package that just finished.
-//   - err: nil on success, errNoProvider or errAlreadyInstalled when skipped,
-//     or the failure error.
+// reportStart emits a "start" [ProgressEvent] to [Manager.OnProgress] and,
+// when [Manager.Progress] is non-nil and [Manager.Verbose] is true, writes a
+// timestamped start line, all serialized under logMu.
 func (m *Manager) reportStart(tr *tracker, action string, p Package) {
 	m.logMu.Lock()
 	defer m.logMu.Unlock()
@@ -856,6 +951,12 @@ func (m *Manager) reportStart(tr *tracker, action string, p Package) {
 	}
 }
 
+// report updates tr's outcome and completion counters under logMu, emits a
+// "done" [ProgressEvent] to [Manager.OnProgress], and writes one timestamped
+// progress line to [Manager.Progress] when [Manager.Verbose] is true (showing
+// "providerDone/providerTotal (totalDone/total)" when multiple providers run).
+// Returns immediately without updating tr when both Progress and OnProgress
+// are nil.
 func (m *Manager) report(tr *tracker, action string, p Package, err error) {
 	if m.Progress == nil && m.OnProgress == nil {
 		return
@@ -932,12 +1033,9 @@ func (m *Manager) report(tr *tracker, action string, p Package, err error) {
 		time.Now().Format("2006-01-02 15:04:05"), tag, count, status)
 }
 
-// printSummary writes a final single-line summary to [Manager.Progress]
-// showing total packages, elapsed duration, and counts of installed, already
-// installed, skipped (when > 0), and failed packages.
-//
-// Parameters:
-//   - tr: completed tracker from the finished Install run.
+// printSummary writes a final single-line summary for [Manager.Install] to
+// [Manager.Progress] (when non-nil, regardless of [Manager.Verbose]) under
+// logMu.
 func (m *Manager) printSummary(tr *tracker) {
 	if m.Progress == nil {
 		return
@@ -967,10 +1065,7 @@ func (m *Manager) printSummary(tr *tracker) {
 }
 
 // providerColor returns an ANSI SGR foreground color code for provider so
-// interleaved lines from concurrent providers can be distinguished at a glance.
-//
-// Parameters:
-//   - provider: provider name from [Package.Provider].
+// concurrent progress lines are visually distinct (red is reserved for errors).
 func providerColor(provider string) string {
 	switch provider {
 	case "asdf":
@@ -1008,12 +1103,6 @@ const (
 	colorYellow = "33"
 )
 
-// paint wraps s in ANSI escape sequences for SGR code when [Manager.Color] is
-// enabled; otherwise it returns s unchanged.
-//
-// Parameters:
-//   - code: ANSI SGR parameter string (for example "31" for red).
-//   - s: text to colorize.
 func (m *Manager) paint(code, s string) string {
 	if !m.Color {
 		return s
@@ -1021,11 +1110,6 @@ func (m *Manager) paint(code, s string) string {
 	return "\x1b[" + code + "m" + s + "\x1b[0m"
 }
 
-// pastTense converts an action verb into the past-tense label shown on
-// successful progress lines ("install" -> "installed", etc.).
-//
-// Parameters:
-//   - action: action verb passed to [Manager.report].
 func pastTense(action string) string {
 	switch action {
 	case "install":
@@ -1038,16 +1122,29 @@ func pastTense(action string) string {
 	return action + "ed"
 }
 
-// Exec runs a mutating external command (such as installing or removing a
-// package). It always logs the command via [Manager.Logf]; when [Manager.DryRun]
-// is true, Exec returns ("", nil) without invoking [Manager.Runner].
+// Exec logs and executes a mutating external command through [Manager.Runner],
+// skipping execution when [Manager.DryRun] is true.
 //
-// Parameters:
-//   - ctx: context controlling cancellation of the command.
-//   - name: executable name to run.
-//   - args: arguments passed to name.
+// Purpose: give every [Provider] one dry-run-aware entry point for commands
+// that modify host state (install, upgrade, uninstall).
 //
-// Returns the command's captured stdout and any execution error.
+// Value: guarantees every mutation is logged to [Manager.Log] and suppressed
+// cleanly in `--dry-run` runs without per-provider conditionals.
+//
+// Impact: invokes [Manager.Logf] unconditionally, then calls [Runner.Run]
+// unless [Manager.DryRun] is true (in which case it returns `"", nil`).
+//
+// Arguments:
+//   - ctx: context controlling cancellation and deadlines.
+//   - name: executable name or path.
+//   - args: command-line arguments passed verbatim to name.
+//
+// Returns captured stdout and any error from [Runner.Run] (or `"", nil` on
+// dry run). Safe for concurrent calls when [Manager.Runner] is safe.
+//
+// Examples:
+//
+//	_, err := m.Exec(ctx, "brew", "install", p.PkgName())
 func (m *Manager) Exec(ctx context.Context, name string, args ...string) (string, error) {
 	m.Logf("    $ %s %s", name, strings.Join(args, " "))
 	if m.DryRun {
@@ -1057,7 +1154,24 @@ func (m *Manager) Exec(ctx context.Context, name string, args ...string) (string
 }
 
 // ExecInDir behaves like [Manager.Exec] while running the command in working
-// directory dir when the underlying [Runner] implements [DirRunner].
+// directory dir when [Manager.Runner] implements [DirRunner].
+//
+// Impact: if [Manager.Runner] does not implement [DirRunner], dir is silently
+// ignored and [Runner.Run] is called instead. The logged command line omits
+// dir. Returns `"", nil` without running when [Manager.DryRun] is true.
+//
+// Arguments:
+//   - ctx: context controlling cancellation and deadlines.
+//   - dir: working directory passed to [DirRunner.RunInDir]; empty inherits
+//     the current process directory.
+//   - name: executable name or path.
+//   - args: command-line arguments passed verbatim to name.
+//
+// Returns captured stdout and any execution error.
+//
+// Examples:
+//
+//	_, err := m.ExecInDir(ctx, workDir, "sh", "-c", "./install.sh")
 func (m *Manager) ExecInDir(ctx context.Context, dir, name string, args ...string) (string, error) {
 	m.Logf("    $ %s %s", name, strings.Join(args, " "))
 	if m.DryRun {
@@ -1069,20 +1183,32 @@ func (m *Manager) ExecInDir(ctx context.Context, dir, name string, args ...strin
 	return m.runner().Run(ctx, name, args...)
 }
 
-// Query runs a read-only external command (such as `asdf latest` or
-// `brew list --versions`) even when [Manager.DryRun] is true.
+// Query executes a read-only external command (such as `brew list --versions`
+// or `asdf latest`), running even when [Manager.DryRun] is true.
 //
-// When [Manager.Runner] is an [ExecRunner], Query strips any streaming Stdout
-// or Stderr writers and runs a capture-only [ExecRunner] so internal inspection
-// output never leaks to the user's terminal. Non-ExecRunner implementations
-// (such as test fakes) are invoked directly so tests observe all queries.
+// Purpose: let providers inspect installed state and resolve versions cleanly
+// during status checks, version lookups, and dry-run previews without leaking
+// raw command output to the user's terminal.
 //
-// Parameters:
-//   - ctx: context controlling cancellation of the command.
-//   - name: executable name to run.
-//   - args: arguments passed to name.
+// Value: when [Manager.Runner] is an [ExecRunner] (or nil), Query runs a fresh
+// capture-only `ExecRunner{}` (stripping Stdin, Stdout, Stderr, and Dir) so
+// terminal streaming never shows internal probes, while custom [Runner]
+// implementations (such as test fakes) are invoked directly so tests observe
+// all queries.
 //
-// Returns the command's captured stdout and any execution error.
+// Impact: never skips on [Manager.DryRun] and does not log to [Manager.Log].
+//
+// Arguments:
+//   - ctx: context controlling cancellation and deadlines.
+//   - name: executable name or path.
+//   - args: command-line arguments passed verbatim to name.
+//
+// Returns captured stdout and any error from execution. Safe for concurrent
+// calls.
+//
+// Examples:
+//
+//	out, err := m.Query(ctx, "asdf", "plugin", "list")
 func (m *Manager) Query(ctx context.Context, name string, args ...string) (string, error) {
 	// Queries must not stream to the user's terminal, so use a capture-only runner.
 	if _, ok := m.runner().(ExecRunner); ok {
@@ -1091,8 +1217,6 @@ func (m *Manager) Query(ctx context.Context, name string, args ...string) (strin
 	return m.runner().Run(ctx, name, args...)
 }
 
-// runner returns [Manager.Runner], defaulting to a capture-only [ExecRunner]
-// when Runner is nil.
 func (m *Manager) runner() Runner {
 	if m.Runner == nil {
 		return ExecRunner{}
@@ -1100,12 +1224,9 @@ func (m *Manager) runner() Runner {
 	return m.Runner
 }
 
-// Logf writes a formatted line (with trailing newline) to [Manager.Log] when
-// non-nil, guarded by logMu so concurrent providers do not interleave lines.
-//
-// Parameters:
-//   - format: fmt.Fprintf format string (without trailing newline).
-//   - a: format arguments.
+// Logf writes one formatted line (appending "\n") to [Manager.Log] when
+// non-nil, serialized under logMu so concurrent providers do not interleave
+// lines. Write errors are ignored; nil Log discards the message.
 func (m *Manager) Logf(format string, a ...any) {
 	if m.Log != nil {
 		m.logMu.Lock()
@@ -1114,13 +1235,9 @@ func (m *Manager) Logf(format string, a ...any) {
 	}
 }
 
-// Infof writes an informational message (with trailing newline) to
-// [Manager.Progress] when non-nil, falling back to [Manager.Log]. Writes are
-// guarded by logMu so concurrent providers do not interleave output.
-//
-// Parameters:
-//   - format: fmt.Fprintf format string (without trailing newline).
-//   - a: format arguments.
+// Infof writes one informational line (appending "\n") to [Manager.Progress]
+// when non-nil, falling back to [Manager.Log], serialized under logMu. Write
+// errors are ignored; if both writers are nil the message is discarded.
 func (m *Manager) Infof(format string, a ...any) {
 	w := m.Progress
 	if w == nil {

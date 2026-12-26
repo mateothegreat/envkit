@@ -50,7 +50,11 @@ func TestWizardProviderSpecificSteps(t *testing.T) {
 		wantHas  []string
 		wantNo   []string
 	}{
-		{"brew", []string{"cask", "needs_tap", "tap", "package", "version"}, []string{"url", "interpreter", "save"}},
+		{
+			"brew",
+			[]string{"cask", "needs_tap", "tap", "package", "version"},
+			[]string{"url", "interpreter", "save"},
+		},
 		{"go", []string{"url", "version"}, []string{"tap", "interpreter", "save"}},
 		{"curl", []string{"url", "interpreter", "target", "sudo"}, []string{"tap", "save", "version"}},
 		{"git", []string{"url", "version", "save", "target"}, []string{"tap", "interpreter"}},
@@ -60,7 +64,11 @@ func TestWizardProviderSpecificSteps(t *testing.T) {
 		{"uvx", []string{"package", "url", "version"}, []string{"tap", "interpreter", "save"}},
 		{"pip", []string{"package", "url", "version"}, []string{"tap", "interpreter", "save"}},
 		{"helm", []string{"url", "version"}, []string{"tap", "interpreter", "save"}},
-		{"macports", []string{"package", "version"}, []string{"url", "tap", "cask", "interpreter", "save"}},
+		{
+			"macports",
+			[]string{"package", "version"},
+			[]string{"url", "tap", "cask", "interpreter", "save"},
+		},
 		{"asdf", []string{"url", "version"}, []string{"tap", "interpreter", "save"}},
 	}
 
@@ -146,12 +154,21 @@ func TestWizardAddUvxFlowAndValidation(t *testing.T) {
 	m = sendKeys(m, keyEnter())
 	// Install now? defaults to Yes, so pressing Enter keeps Install=true.
 	if m.currentStep().key != "install" || !m.boolVal {
-		t.Fatalf("expected install step defaulting to Yes, got step=%q boolVal=%v", m.currentStep().key, m.boolVal)
+		t.Fatalf(
+			"expected install step defaulting to Yes, got step=%q boolVal=%v",
+			m.currentStep().key,
+			m.boolVal,
+		)
 	}
 	m = sendKeys(m, keyEnter())
 
 	if m.stage != stageConfirm {
-		t.Fatalf("expected stageConfirm, got %v (step=%q err=%q)", m.stage, m.currentStep().key, m.errMsg)
+		t.Fatalf(
+			"expected stageConfirm, got %v (step=%q err=%q)",
+			m.stage,
+			m.currentStep().key,
+			m.errMsg,
+		)
 	}
 	if !strings.Contains(m.View(), "httptap[completion]") {
 		t.Fatalf("confirm view should render YAML preview:\n%s", m.View())
@@ -199,7 +216,11 @@ func TestWizardInstallExistingPackagesFlow(t *testing.T) {
 	// Select ripgrep with Space and continue.
 	m = sendKeys(m, keySpace(), keyEnter())
 	if m.stage != stageForm || !reflect.DeepEqual(m.res.SelectedNames, []string{"ripgrep"}) {
-		t.Fatalf("expected form with SelectedNames=[ripgrep], got stage=%v names=%v", m.stage, m.res.SelectedNames)
+		t.Fatalf(
+			"expected form with SelectedNames=[ripgrep], got stage=%v names=%v",
+			m.stage,
+			m.res.SelectedNames,
+		)
 	}
 	// Enter tags on existing install flow.
 	if m.currentStep().key != "extra_tags" {
@@ -240,7 +261,11 @@ func TestWizardInstallEmptyProviderGoesDirectlyToNewFormAndCancel(t *testing.T) 
 	// Pick first provider (asdf) with 0 existing entries -> straight to stageForm.
 	m = sendKeys(m, keyEnter())
 	if m.stage != stageForm || !m.res.IsNewPackage || !m.res.Install {
-		t.Fatalf("expected direct new-package form with Install=true, got stage=%v res=%+v", m.stage, m.res)
+		t.Fatalf(
+			"expected direct new-package form with Install=true, got stage=%v res=%+v",
+			m.stage,
+			m.res,
+		)
 	}
 	// Ctrl+C cancels cleanly.
 	m = sendKeys(m, keyCtrlC())
@@ -318,7 +343,8 @@ plugins:
 		cmd.SetOut(&strings.Builder{})
 		cmd.SetErr(&strings.Builder{})
 		cmd.SetArgs([]string{sub, "--wizard"})
-		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "unknown flag: --wizard") {
+		if err := cmd.Execute(); err == nil ||
+			!strings.Contains(err.Error(), "unknown flag: --wizard") {
 			t.Fatalf("%s --wizard: want unknown flag error, got %v", sub, err)
 		}
 	}
@@ -328,7 +354,8 @@ plugins:
 	cmd.SetOut(&strings.Builder{})
 	cmd.SetErr(&strings.Builder{})
 	cmd.SetArgs([]string{"install", "--all", "sh"})
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--all cannot be combined") {
+	if err := cmd.Execute(); err == nil ||
+		!strings.Contains(err.Error(), "--all cannot be combined") {
 		t.Fatalf("want --all conflict error, got %v", err)
 	}
 
@@ -372,7 +399,11 @@ func TestWizardAllProvidersAskOptionalTagsAndIgnorePastedEnter(t *testing.T) {
 	// existing-install mode.
 	allProvs := providers.All()
 	if len(wizardProviders) != len(allProvs) {
-		t.Fatalf("wizardProviders count = %d, providers.All() = %d", len(wizardProviders), len(allProvs))
+		t.Fatalf(
+			"wizardProviders count = %d, providers.All() = %d",
+			len(wizardProviders),
+			len(allProvs),
+		)
 	}
 	for name := range allProvs {
 		newSteps := m.buildNewPackageSteps(name)
@@ -443,7 +474,10 @@ func TestWizardAllProvidersAskOptionalTagsAndIgnorePastedEnter(t *testing.T) {
 		tea.KeyMsg{Type: tea.KeyEnter, Paste: true},
 	)
 	if gm.currentStep().key != "description" {
-		t.Fatalf("pasted newline/Enter should not auto-submit description, landed on %q", gm.currentStep().key)
+		t.Fatalf(
+			"pasted newline/Enter should not auto-submit description, landed on %q",
+			gm.currentStep().key,
+		)
 	}
 	// Real Enter advances to tags.
 	gm = sendKeys(gm, keyEnter())
@@ -510,12 +544,20 @@ func TestWizardAllProvidersAskOptionalTagsAndIgnorePastedEnter(t *testing.T) {
 	}
 	rm = sendKeys(rm, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
 	if rm.stage != stageForm || rm.currentStep().key != "tags" {
-		t.Fatalf("expected 't' on confirm screen to jump to tags, got stage=%v step=%q", rm.stage, rm.currentStep().key)
+		t.Fatalf(
+			"expected 't' on confirm screen to jump to tags, got stage=%v step=%q",
+			rm.stage,
+			rm.currentStep().key,
+		)
 	}
 	rm = typeString(rm, "sed,replace")
 	now = now.Add(120 * time.Millisecond)
 	rm = sendKeys(rm, keyEnter(), keyEnter(), keyEnter(), keyEnter(), keyEnter())
 	if !rm.done || !reflect.DeepEqual(rm.res.Package.Tags, []string{"sed", "replace"}) {
-		t.Fatalf("expected tags=[sed replace] after 't' edit, got done=%v tags=%v", rm.done, rm.res.Package.Tags)
+		t.Fatalf(
+			"expected tags=[sed replace] after 't' edit, got done=%v tags=%v",
+			rm.done,
+			rm.res.Package.Tags,
+		)
 	}
 }

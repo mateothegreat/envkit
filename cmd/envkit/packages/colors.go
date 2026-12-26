@@ -7,11 +7,34 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// providerColor maps a provider name to an ANSI SGR foreground color code so
-// rows from each package manager stand out visually in `packages list` and browse.
+// providerColor maps a provider name to an ANSI SGR foreground color parameter
+// used across `list`, `search`, `status`, `browse`, and `import`.
 //
-// Parameters:
+// Purpose: gives each built-in package manager a distinct visual color so rows
+// and headers are scannable at a glance.
+//
+// Value: acts as the single color palette consumed by both raw ANSI writers
+// ([colorizeText]) and lipgloss components ([browseProviderStyle]).
+//
+// Impact: must never return any red SGR code ("31", "91", "38;5;1", "38;5;9",
+// "38;5;196"), enforced by TestProviderColorsAreNeverRed, because red is
+// reserved for errors and "not installed" markers. Only basic foreground codes
+// (30-37, 90-97) and 256-color `"38;5;N"` codes are parsed by
+// [browseProviderStyle].
+//
+// Why it exists: storing SGR codes in one table avoids palette drift between
+// plain ANSI output and lipgloss-styled tables/TUIs.
+//
+// Arguments:
 //   - provider: provider name from [envkit.Package.Provider].
+//
+// Returns an ANSI SGR parameter string (for example `"33"` or `"38;5;43"`),
+// defaulting to `"37"` (white) for unknown providers.
+//
+// Examples:
+//
+//	code := providerColor("brew") // "33"
+//	code = providerColor("git")   // "38;5;43"
 func providerColor(provider string) string {
 	switch provider {
 	case "asdf":
@@ -42,21 +65,35 @@ func providerColor(provider string) string {
 	return "37" // white
 }
 
-// colorizeText wraps text in the ANSI SGR foreground color assigned to
-// provider by [providerColor].
-//
-// Parameters:
-//   - provider: provider name used to select the color.
-//   - text: line content to wrap in ANSI color escapes.
+// colorizeText wraps text in the ANSI SGR foreground escape from
+// [providerColor] followed by a reset (`\x1b[0m`).
 func colorizeText(provider, text string) string {
 	code := providerColor(provider)
 	return "\x1b[" + code + "m" + text + "\x1b[0m"
 }
 
-// browseProviderStyle returns the lipgloss style matching the provider color
-// used by `packages list`. providerColor yields ANSI SGR parameters: basic
-// codes (30-37 and 90-97), which map to lipgloss ANSI color indexes 0-7 and
-// 8-15, or "38;5;N" for 256-color index N.
+// browseProviderStyle returns a foreground-colored [lipgloss.Style] matching
+// [providerColor] for use in [writeStyledTable], `browse`, and `import`.
+//
+// Purpose: bridges raw ANSI SGR codes from [providerColor] to lipgloss ANSI
+// color indices so TUI views and styled tables render the same provider colors.
+//
+// Value: keeps a single source of truth for provider colors without requiring
+// lipgloss callers to maintain a duplicate palette.
+//
+// Impact: translates SGR basic codes 30-37 to palette indices 0-7, bright codes
+// 90-97 to 8-15, and `"38;5;N"` to index N; unrecognized formats fall back to
+// index 7 (white). Adding a 24-bit RGB SGR code to [providerColor] would need
+// matching parsing here.
+//
+// Arguments:
+//   - provider: provider name from [envkit.Package.Provider].
+//
+// Returns a [lipgloss.Style] with only Foreground set.
+//
+// Examples:
+//
+//	styled := browseProviderStyle("go").Render("go")
 func browseProviderStyle(provider string) lipgloss.Style {
 	sgr := providerColor(provider)
 	idx := 7

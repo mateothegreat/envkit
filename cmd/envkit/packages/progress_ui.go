@@ -18,6 +18,20 @@ import (
 type batchProgressMsg envkit.ProgressEvent
 type batchDoneMsg struct{ err error }
 
+// batchProgressModel is the Bubbletea [tea.Model] that renders live progress,
+// active package names, version-upgrade lines, and a completion summary for
+// multi-package CLI actions.
+//
+// Purpose: replaces noisy scrolling logs during multi-package TTY runs with a
+// compact, updating progress bar and structured summary.
+//
+// Value: tracks per-package completion buckets (succeeded, already, skipped,
+// failed), records version transitions (`FromVersion → ToVersion`), and
+// implements two-stage Ctrl+C cancellation in raw terminal mode.
+//
+// Impact: zero value is not usable because active is nil and spinner/bar are
+// uninitialized; always construct via [newBatchProgressModel] and assign cancel
+// before starting the Bubbletea program.
 type batchProgressModel struct {
 	action    string
 	start     time.Time
@@ -40,12 +54,19 @@ type batchProgressModel struct {
 	err      error
 }
 
+// newBatchProgressModel returns a [batchProgressModel] initialized with a dot
+// spinner, a 22-column solid-fill progress bar, start set to time.Now(), and
+// an empty active map. Callers attach cancel before passing it to tea.NewProgram.
 func newBatchProgressModel(action string, pkgs []envkit.Package) batchProgressModel {
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
 	sp.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("63"))
 
-	bar := progress.New(progress.WithSolidFill("#7D56F4"), progress.WithWidth(22), progress.WithoutPercentage())
+	bar := progress.New(
+		progress.WithSolidFill("#7D56F4"),
+		progress.WithWidth(22),
+		progress.WithoutPercentage(),
+	)
 
 	return batchProgressModel{
 		action: action,
@@ -61,6 +82,25 @@ func (m batchProgressModel) Init() tea.Cmd {
 	return m.spin.Tick
 }
 
+// Update advances spinner ticks, applies [batchProgressMsg] lifecycle events,
+// handles two-stage Ctrl+C cancellation, and exits on [batchDoneMsg].
+//
+// Purpose: drives state transitions for [batchProgressModel] inside Bubbletea's
+// event loop without sharing mutable state with worker goroutines.
+//
+// Value: lets the first Ctrl+C cancel the action context gracefully while
+// displaying an interrupting notice, and lets a second Ctrl+C return [tea.Quit]
+// immediately if a child process is slow to exit.
+//
+// Impact: invokes m.cancel() on the first Ctrl+C (when non-nil), records
+// version changes only on non-failure/non-skipped completions with differing
+// non-empty FromVersion and ToVersion, and quits on [batchDoneMsg].
+//
+// Arguments:
+//   - msg: Bubbletea message ([spinner.TickMsg], [tea.KeyMsg],
+//     [batchProgressMsg], or [batchDoneMsg]).
+//
+// Returns the updated model and optional follow-up [tea.Cmd].
 func (m batchProgressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case spinner.TickMsg:
@@ -115,8 +155,8 @@ func (m batchProgressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// activeLabel names a running package in the progress line as
-// "<name>:<provider>".
+// activeLabel formats p as `"<label>:<provider>"` (or `"<label>"` when
+// p.Provider is empty) for display and map keying in [batchProgressModel].
 func activeLabel(p envkit.Package) string {
 	if p.Provider == "" {
 		return p.Label()
@@ -124,6 +164,9 @@ func activeLabel(p envkit.Package) string {
 	return p.Label() + ":" + p.Provider
 }
 
+// View renders the spinner or completion icon, progress bar, up to three
+// sorted active package labels (with "+N" overflow), cancel hint, and—once
+// finished—sorted version upgrades and the elapsed summary line.
 func (m batchProgressModel) View() string {
 	var b strings.Builder
 	elapsed := time.Since(m.start).Round(100 * time.Millisecond)
@@ -154,16 +197,31 @@ func (m batchProgressModel) View() string {
 		}
 		slices.Sort(names)
 		if len(names) > 3 {
-			activeNote = " " + wizHelpStyle.Render(strings.Join(names[:3], ", ")+fmt.Sprintf(" +%d", len(names)-3))
+			activeNote = " " + wizHelpStyle.Render(
+				strings.Join(names[:3], ", ")+fmt.Sprintf(" +%d", len(names)-3),
+			)
 		} else {
 			activeNote = " " + wizHelpStyle.Render(strings.Join(names, ", "))
 		}
 	}
 
-	b.WriteString(fmt.Sprintf("  %s Progress: %s %d/%d%s\n", icon, m.bar.ViewAs(pct), m.done, m.total, activeNote))
+	b.WriteString(
+		fmt.Sprintf(
+			"  %s Progress: %s %d/%d%s\n",
+			icon,
+			m.bar.ViewAs(pct),
+			m.done,
+			m.total,
+			activeNote,
+		),
+	)
 	switch {
 	case m.cancelling && !m.finished:
-		b.WriteString("  " + warnStyle.Render("interrupting, waiting for the running command to stop (Ctrl+C again to force quit)") + "\n")
+		b.WriteString(
+			"  " + warnStyle.Render(
+				"interrupting, waiting for the running command to stop (Ctrl+C again to force quit)",
+			) + "\n",
+		)
 	case !m.finished:
 		b.WriteString("  " + wizHelpStyle.Render("Ctrl+C: cancel") + "\n")
 	}
@@ -204,11 +262,42 @@ func (m batchProgressModel) View() string {
 				b.WriteString("  " + okStyle.Render("↑ "+c) + "\n")
 			}
 		}
-		b.WriteString(fmt.Sprintf("\nsummary (%d total, %s): %s\n", m.total, elapsed, strings.Join(parts, ", ")))
+		b.WriteString(
+			fmt.Sprintf("\nsummary (%d total, %s): %s\n", m.total, elapsed, strings.Join(parts, ", ")),
+		)
 	}
 	return b.String()
 }
 
+// runBatchWithProgressUI executes action in a background goroutine while
+// driving a live Bubbletea progress bar on cmd's interactive terminal streams.
+//
+// Purpose: coordinates concurrent package execution with raw-mode terminal
+// rendering and graceful/forced Ctrl+C cancellation.
+//
+// Value: converts [envkit.Manager.OnProgress] callbacks into Bubbletea messages
+// and ensures raw-mode Ctrl+C cancels the action context instead of being lost.
+//
+// Impact: mutates m by clearing m.Progress and overwriting m.OnProgress to send
+// [batchProgressMsg] into the Bubbletea program. Spawns a goroutine whose error
+// is buffered in a size-1 channel; when ctx is cancelled (Ctrl+C), returns
+// `(true, nil)` immediately without waiting on the goroutine so a second Ctrl+C
+// force quit exits promptly even if a child command is still stopping.
+//
+// Arguments:
+//   - cmd: non-nil Cobra command providing Context() and TTY stdio streams.
+//   - m: non-nil [envkit.Manager] whose Progress/OnProgress fields are rewired.
+//   - actionName: display verb used in the completion summary (e.g. "install").
+//   - pkgs: non-empty package slice to process.
+//   - action: [envkit.Manager] method to execute on pkgs.
+//
+// Returns `interrupted = true` with nil error when ctx was cancelled,
+// `(false, progErr)` if Bubbletea itself fails, or `(false, actionErr)` when
+// the batch finishes normally.
+//
+// Examples:
+//
+//	interrupted, err := runBatchWithProgressUI(cmd, m, "install", pkgs, (*envkit.Manager).Install)
 func runBatchWithProgressUI(
 	cmd *cobra.Command,
 	m *envkit.Manager,

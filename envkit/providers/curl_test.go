@@ -43,7 +43,8 @@ func TestCurlInstallWithInterpreter(t *testing.T) {
 		t.Fatalf("expected 2 commands (curl + sh), got %d: %v", len(r.calls), r.calls)
 	}
 	curlCall, interpCall := r.calls[0], r.calls[1]
-	if curlCall[0] != "curl" || curlCall[1] != "-fsSL" || curlCall[2] != "-o" || curlCall[4] != pkg.URL {
+	if curlCall[0] != "curl" || curlCall[1] != "-fsSL" || curlCall[2] != "-o" ||
+		curlCall[4] != pkg.URL {
 		t.Fatalf("unexpected curl call: %v", curlCall)
 	}
 	scriptPath := curlCall[3]
@@ -81,7 +82,9 @@ func TestCurlInstallWithInterpreterArgs(t *testing.T) {
 	}
 	interpCall := r.calls[1]
 	scriptPath := r.calls[0][3]
-	if len(interpCall) != 4 || interpCall[0] != "bash" || interpCall[1] != "-e" || interpCall[2] != scriptPath || interpCall[3] != "--yes" {
+	if len(interpCall) != 4 || interpCall[0] != "bash" || interpCall[1] != "-e" ||
+		interpCall[2] != scriptPath ||
+		interpCall[3] != "--yes" {
 		t.Fatalf("unexpected interpreter call: %v", interpCall)
 	}
 }
@@ -89,7 +92,9 @@ func TestCurlInstallWithInterpreterArgs(t *testing.T) {
 func TestCurlInstallWithInterpreterMovesCwdBinaryToTarget(t *testing.T) {
 	targetDir := t.TempDir()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("#!/bin/sh\nprintf '#!/bin/sh\\necho goku-ok\\n' > ./goku\nchmod +x ./goku\n"))
+		_, _ = w.Write(
+			[]byte("#!/bin/sh\nprintf '#!/bin/sh\\necho goku-ok\\n' > ./goku\nchmod +x ./goku\n"),
+		)
 	}))
 	defer srv.Close()
 
@@ -137,7 +142,8 @@ func TestCurlInstallWithSudo(t *testing.T) {
 	if err := m.Install(context.Background(), []envkit.Package{pkg}); err != nil {
 		t.Fatal(err)
 	}
-	if len(r.calls) != 2 || r.calls[0][0] != "curl" || r.calls[1][0] != "sudo" || r.calls[1][1] != "sh" {
+	if len(r.calls) != 2 || r.calls[0][0] != "curl" || r.calls[1][0] != "sudo" ||
+		r.calls[1][1] != "sh" {
 		t.Fatalf("unexpected sudo interpreter calls: %v", r.calls)
 	}
 
@@ -159,7 +165,8 @@ func TestCurlInstallWithSudo(t *testing.T) {
 	if err := m2.Install(context.Background(), []envkit.Package{pkg2}); err != nil {
 		t.Fatal(err)
 	}
-	if len(r2.calls) != 3 || r2.calls[0][0] != "sudo" || r2.calls[1][0] != "sudo" || r2.calls[2][0] != "sudo" {
+	if len(r2.calls) != 3 || r2.calls[0][0] != "sudo" || r2.calls[1][0] != "sudo" ||
+		r2.calls[2][0] != "sudo" {
 		t.Fatalf("unexpected sudo binary curl calls: %v", r2.calls)
 	}
 }

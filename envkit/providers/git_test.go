@@ -20,7 +20,11 @@ func (r *recordRunner) Run(_ context.Context, name string, args ...string) (stri
 	return r.RunInDir(context.Background(), "", name, args...)
 }
 
-func (r *recordRunner) RunInDir(_ context.Context, dir, name string, args ...string) (string, error) {
+func (r *recordRunner) RunInDir(
+	_ context.Context,
+	dir, name string,
+	args ...string,
+) (string, error) {
 	r.calls = append(r.calls, strings.TrimSpace(name+" "+strings.Join(args, " ")))
 	r.dirs = append(r.dirs, dir)
 	return "", nil
@@ -139,11 +143,13 @@ func TestGitTempCheckoutRunsCommandsInRepoAndCleansUp(t *testing.T) {
 		t.Fatalf("expected 2 calls (git clone + ./install once), got %d: %v", len(r.calls), r.calls)
 	}
 	cloneFields := strings.Fields(r.calls[0])
-	if len(cloneFields) != 4 || cloneFields[0] != "git" || cloneFields[1] != "clone" || cloneFields[2] != p.URL {
+	if len(cloneFields) != 4 || cloneFields[0] != "git" || cloneFields[1] != "clone" ||
+		cloneFields[2] != p.URL {
 		t.Fatalf("unexpected clone call: %v", r.calls[0])
 	}
 	clonedDest := cloneFields[3]
-	if clonedDest == "/usr/local/bin" || !strings.HasSuffix(clonedDest, string(filepath.Separator)+"goto") {
+	if clonedDest == "/usr/local/bin" ||
+		!strings.HasSuffix(clonedDest, string(filepath.Separator)+"goto") {
 		t.Fatalf("expected temporary checkout path ending in /goto, got %q", clonedDest)
 	}
 	if r.calls[1] != "sh -c ./install" {

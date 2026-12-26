@@ -20,7 +20,13 @@ func (failRunner) Run(_ context.Context, name string, args ...string) (string, e
 
 func TestProgressReportsFailureAndCollectsErrors(t *testing.T) {
 	var progress bytes.Buffer
-	m := &envkit.Manager{Runner: failRunner{}, Providers: providers.All(), Log: io.Discard, Progress: &progress, Color: true}
+	m := &envkit.Manager{
+		Runner:    failRunner{},
+		Providers: providers.All(),
+		Log:       io.Discard,
+		Progress:  &progress,
+		Color:     true,
+	}
 	pkgs := []envkit.Package{{Name: "opencode", Provider: "npm"}, {Name: "kubens", Provider: "brew"}}
 	err := m.Uninstall(context.Background(), pkgs)
 	if err == nil {
@@ -66,7 +72,8 @@ func TestInstallReportsAlreadyInstalledVsInstalled(t *testing.T) {
 	if !strings.Contains(out, "[fresh:brew] 2/2 installed") {
 		t.Fatalf("want installed for fresh:\n%s", out)
 	}
-	if !strings.Contains(out, "summary (2 total,") || !strings.Contains(out, "1 installed, 1 already installed, 0 failed") {
+	if !strings.Contains(out, "summary (2 total,") ||
+		!strings.Contains(out, "1 installed, 1 already installed, 0 failed") {
 		t.Fatalf("missing summary stats:\n%s", out)
 	}
 	for _, call := range r.calls {

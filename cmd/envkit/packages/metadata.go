@@ -14,8 +14,9 @@ import (
 	"github.com/mateothegreat/envkit/envkit"
 )
 
-// packageMetadata holds optional auto-fetched metadata used by the interactive
-// wizard to pre-fill description, docs, and Homebrew formula/cask detection.
+// packageMetadata holds auto-fetched package description, documentation URL,
+// Homebrew formula/cask detection flags, and the originating Source label used
+// by `add` (wizard), `edit`, and `import`.
 type packageMetadata struct {
 	Description string
 	Docs        string
@@ -30,9 +31,39 @@ type metadataFetchedMsg struct {
 	meta     packageMetadata
 }
 
-// metadataFetcher allows tests to stub out GitHub HTTP and `brew info` calls.
+// metadataFetcher is the package-level seam for fetching package metadata
+// (defaulting to [defaultFetchMetadata]). Overridden in tests to stub HTTP
+// registry/GitHub requests and `brew info`/`port info` subprocess calls; not
+// safe for concurrent mutation across parallel tests.
 var metadataFetcher = defaultFetchMetadata
 
+// defaultFetchMetadata fetches description, documentation URL, and Homebrew
+// cask metadata for a package within a 4-second timeout.
+//
+// Purpose: automatically pre-fills package descriptions and docs during the
+// interactive `add` wizard, `edit`, and `import` without blocking the UI.
+//
+// Value: abstracts provider-specific registries and CLIs behind one function
+// and falls back to GitHub API metadata whenever key points to a GitHub URL.
+//
+// Impact: performs outbound HTTP requests via [http.DefaultClient] (GitHub,
+// npm, PyPI) or executes local `brew`/`port` subprocesses, each bounded by a
+// derived 4-second [context.WithTimeout].
+//
+// Arguments:
+//   - ctx: parent context; derived with a 4-second timeout.
+//   - provider: provider name (e.g. "github", "brew", "npm", "pnpm",
+//     "macports", "pip", "uvx", "go", "git", "curl", "helm", "asdf").
+//   - key: provider-specific lookup identifier from [metadataLookupKey].
+//   - tap: optional Homebrew tap (`owner/tap`) used only when provider is "brew".
+//
+// Returns populated [packageMetadata], or an error if the provider has no
+// metadata source or the upstream lookup fails.
+//
+// Examples:
+//
+//	meta, err := defaultFetchMetadata(ctx, "brew", "jq", "")
+//	meta, err = defaultFetchMetadata(ctx, "go", "golang.org/x/tools/gopls", "")
 func defaultFetchMetadata(ctx context.Context, provider, key, tap string) (packageMetadata, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -61,9 +92,29 @@ func defaultFetchMetadata(ctx context.Context, provider, key, tap string) (packa
 	return packageMetadata{}, fmt.Errorf("no metadata source for %s %q", provider, key)
 }
 
-// metadataLookupKey returns the identifier (and Homebrew tap) used to look up
-// description and documentation metadata for p. The key is empty when p does
-// not yet hold enough information for a lookup.
+// metadataLookupKey returns the provider-specific lookup identifier and
+// optional Homebrew tap used to fetch metadata for p.
+//
+// Purpose: maps heterogeneous [envkit.Package] fields (`Name`, `Package`,
+// `URL`, `Tap`) into the uniform `(key, tap)` inputs expected by
+// [metadataFetcher].
+//
+// Value: lets the add wizard, edit TUI, and import enrichment share identical
+// lookup rules across all 12 providers.
+//
+// Impact: returns an empty key when p does not yet hold the required field for
+// its provider, signaling callers to skip fetching.
+//
+// Arguments:
+//   - p: package entry whose Provider and identifier fields are inspected.
+//
+// Returns `(key, tap)` where tap is non-empty only for `"brew"` packages with
+// p.Tap set.
+//
+// Examples:
+//
+//	key, tap := metadataLookupKey(envkit.Package{Name: "jq", Provider: "brew"})
+//	key, _ = metadataLookupKey(envkit.Package{Name: "ts", Provider: "npm", Package: "typescript"})
 func metadataLookupKey(p envkit.Package) (key, tap string) {
 	switch p.Provider {
 	case "brew":
@@ -87,10 +138,29 @@ func metadataLookupKey(p envkit.Package) (key, tap string) {
 	}
 }
 
-// gitHubRepoFromURL extracts "owner/repo" from any URL or module path that
-// points at GitHub, such as "git@github.com:o/r.git", "git+https://github.com/o/r",
-// "github.com/o/r/cmd/tool" or a raw.githubusercontent.com download link.
-// It returns "" for anything else.
+// gitHubRepoFromURL extracts `"owner/repo"` from any URL, SSH remote, or Go
+// module path pointing at GitHub, returning `""` for non-GitHub inputs.
+//
+// Purpose: identifies GitHub repositories embedded inside `curl`, `git`, `go`,
+// `helm`, `pip`, `uvx`, and npm `repository` URLs so [defaultFetchMetadata]
+// and `import` can fetch repository descriptions and docs.
+//
+// Value: handles HTTPS, `git+https`, SSH (`git@github.com:o/r.git`),
+// `www.github.com`, `raw.githubusercontent.com`, and subpath/versioned forms
+// while rejecting look-alike domains such as `notgithub.com`.
+//
+// Impact: strips trailing `.git` suffixes and `@`/`?`/`#` fragments from the
+// repo segment; never makes network calls.
+//
+// Arguments:
+//   - raw: URL, SSH spec, or module path string (leading/trailing whitespace trimmed).
+//
+// Returns `"owner/repo"` when matched, or `""` otherwise.
+//
+// Examples:
+//
+//	gitHubRepoFromURL("git@github.com:junegunn/fzf.git") // "junegunn/fzf"
+//	gitHubRepoFromURL("https://notgithub.com/o/r")       // ""
 func gitHubRepoFromURL(raw string) string {
 	s := strings.TrimSpace(raw)
 	for _, host := range []string{"raw.githubusercontent.com/", "github.com/", "github.com:"} {
@@ -122,7 +192,9 @@ func gitHubRepoFromURL(raw string) string {
 	return ""
 }
 
-// getJSON decodes the JSON document at rawURL into out.
+// getJSON performs an HTTP GET to rawURL with `Accept: application/json` and
+// `User-Agent: envkit` via [http.DefaultClient], requiring HTTP 200 and
+// JSON-decoding the body into out.
 func getJSON(ctx context.Context, rawURL string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -141,12 +213,34 @@ func getJSON(ctx context.Context, rawURL string, out any) error {
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-// isHTTPURL reports whether s is an absolute http(s) URL.
 func isHTTPURL(s string) bool {
 	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
 }
 
-// fetchNpmMetadata reads description and homepage from the npm registry.
+// fetchNpmMetadata queries the npm registry for a package's description and
+// documentation URL, falling back to GitHub when the registry description is
+// empty.
+//
+// Purpose: auto-fills metadata for `npm` and `pnpm` packages.
+//
+// Value: normalizes versioned specs (`pkg@1.2.3`) without mangling scoped
+// names (`@scope/pkg`), falls back non-HTTP homepages to the npmjs.com page,
+// and enriches missing descriptions from the declared GitHub repository.
+//
+// Impact: issues an HTTP GET to `registry.npmjs.org/<pkg>/latest` and, when
+// description is empty and `repository` resolves to GitHub, a second HTTP GET
+// via [fetchGitHubMetadata].
+//
+// Arguments:
+//   - ctx: context governing HTTP request cancellation and timeouts.
+//   - name: npm package spec (scoped or unscoped, optionally with `@version`).
+//
+// Returns [packageMetadata] with Source `"npm"` or `"npm and github"`, or an
+// error if name is empty or the registry request/decode fails.
+//
+// Examples:
+//
+//	meta, err := fetchNpmMetadata(ctx, "@scope/cli@1.2.3")
 func fetchNpmMetadata(ctx context.Context, name string) (packageMetadata, error) {
 	name = strings.TrimSpace(name)
 	// Drop a trailing version such as "pkg@1.2.3" while keeping "@scope/pkg".
@@ -161,14 +255,22 @@ func fetchNpmMetadata(ctx context.Context, name string) (packageMetadata, error)
 		Homepage    string `json:"homepage"`
 		Repository  any    `json:"repository"`
 	}
-	if err := getJSON(ctx, "https://registry.npmjs.org/"+url.PathEscape(name)+"/latest", &payload); err != nil {
+	if err := getJSON(
+		ctx,
+		"https://registry.npmjs.org/"+url.PathEscape(name)+"/latest",
+		&payload,
+	); err != nil {
 		return packageMetadata{}, err
 	}
 	docs := strings.TrimSpace(payload.Homepage)
 	if !isHTTPURL(docs) {
 		docs = "https://www.npmjs.com/package/" + name
 	}
-	meta := packageMetadata{Description: strings.TrimSpace(payload.Description), Docs: docs, Source: "npm"}
+	meta := packageMetadata{
+		Description: strings.TrimSpace(payload.Description),
+		Docs:        docs,
+		Source:      "npm",
+	}
 	// Some packages publish no description. Their GitHub repository, when
 	// declared, usually has one.
 	if meta.Description == "" {
@@ -182,8 +284,9 @@ func fetchNpmMetadata(ctx context.Context, name string) (packageMetadata, error)
 	return meta, nil
 }
 
-// npmRepositoryURL extracts the URL from an npm `repository` field, which is
-// either a string or an object with a `url` key.
+// npmRepositoryURL extracts a repository URL from an npm `repository` JSON
+// value (either a string or a `{"url": "..."}` object), expanding `"github:o/r"`
+// and `"o/r"` shorthands to `"github.com/o/r"`.
 func npmRepositoryURL(repository any) string {
 	switch v := repository.(type) {
 	case string:
@@ -203,7 +306,29 @@ func npmRepositoryURL(repository any) string {
 	return ""
 }
 
-// fetchPyPIMetadata reads summary and documentation links from PyPI.
+// fetchPyPIMetadata queries PyPI's JSON API for a package's summary and best
+// documentation URL.
+//
+// Purpose: auto-fills metadata for `pip` and `uvx` packages installed by PyPI
+// distribution name.
+//
+// Value: strips PEP 508 extras and version specifiers (such as
+// `pkg[extra]>=1.0`) and picks the best HTTP(S) docs link from `project_urls`
+// (`documentation`, `docs`, `homepage`, `home`) before falling back to
+// `home_page` and `package_url`.
+//
+// Impact: issues an HTTP GET to `pypi.org/pypi/<name>/json` via [getJSON].
+//
+// Arguments:
+//   - ctx: context governing HTTP request cancellation and timeouts.
+//   - name: PyPI package spec; inputs containing `/` or `:` are rejected.
+//
+// Returns [packageMetadata] with Source `"pypi"`, or an error if name is
+// invalid or the PyPI request fails.
+//
+// Examples:
+//
+//	meta, err := fetchPyPIMetadata(ctx, "httptap[completion]>=0.1")
 func fetchPyPIMetadata(ctx context.Context, name string) (packageMetadata, error) {
 	name = strings.TrimSpace(name)
 	// Drop extras and version specifiers such as "pkg[extra]>=1.0".
@@ -221,7 +346,11 @@ func fetchPyPIMetadata(ctx context.Context, name string) (packageMetadata, error
 			ProjectURLs map[string]string `json:"project_urls"`
 		} `json:"info"`
 	}
-	if err := getJSON(ctx, "https://pypi.org/pypi/"+url.PathEscape(name)+"/json", &payload); err != nil {
+	if err := getJSON(
+		ctx,
+		"https://pypi.org/pypi/"+url.PathEscape(name)+"/json",
+		&payload,
+	); err != nil {
 		return packageMetadata{}, err
 	}
 	docs := ""
@@ -237,10 +366,34 @@ func fetchPyPIMetadata(ctx context.Context, name string) (packageMetadata, error
 			docs = strings.TrimSpace(fallback)
 		}
 	}
-	return packageMetadata{Description: strings.TrimSpace(payload.Info.Summary), Docs: docs, Source: "pypi"}, nil
+	return packageMetadata{
+		Description: strings.TrimSpace(payload.Info.Summary),
+		Docs:        docs,
+		Source:      "pypi",
+	}, nil
 }
 
-// fetchMacPortsMetadata reads description and homepage from `port info`.
+// fetchMacPortsMetadata runs `port info --description --homepage` to retrieve
+// metadata for a MacPorts port.
+//
+// Purpose: auto-fills description and homepage for `macports` packages using
+// the local MacPorts index.
+//
+// Value: parses MacPorts' `label: value` output without scraping the web.
+//
+// Impact: executes the local `port` binary via [exec.CommandContext]; fails
+// when `port` is absent or returns neither description nor homepage.
+//
+// Arguments:
+//   - ctx: context controlling subprocess cancellation/timeout.
+//   - name: MacPorts port name (trimmed); empty returns an error.
+//
+// Returns [packageMetadata] with Source `"macports"`, or an error on empty
+// name, command failure, or empty metadata.
+//
+// Examples:
+//
+//	meta, err := fetchMacPortsMetadata(ctx, "htop")
 func fetchMacPortsMetadata(ctx context.Context, name string) (packageMetadata, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -269,12 +422,41 @@ func fetchMacPortsMetadata(ctx context.Context, name string) (packageMetadata, e
 	return meta, nil
 }
 
+// fetchGitHubMetadata queries the GitHub REST API for a repository's
+// description and documentation URL.
+//
+// Purpose: provides descriptions and docs for `github` packages and as a
+// fallback for any provider referencing a GitHub URL.
+//
+// Value: normalizes URLs and slugs via [normalizeGitHubRepoSlug], prefers an
+// HTTP(S) `homepage` over `html_url`, and attaches `GITHUB_TOKEN` when present
+// to avoid anonymous rate limits.
+//
+// Impact: sends an HTTP GET to `https://api.github.com/repos/<owner>/<repo>`
+// via [http.DefaultClient], including `Authorization: Bearer $GITHUB_TOKEN`
+// when `GITHUB_TOKEN` is non-empty in the process environment.
+//
+// Arguments:
+//   - ctx: context governing HTTP request cancellation and timeouts.
+//   - raw: GitHub repo slug (`"owner/repo"`) or `github.com` URL.
+//
+// Returns [packageMetadata] with Source `"github"`, or an error for invalid
+// slugs, non-200 HTTP responses, or network/JSON failures.
+//
+// Examples:
+//
+//	meta, err := fetchGitHubMetadata(ctx, "https://github.com/junegunn/fzf")
 func fetchGitHubMetadata(ctx context.Context, raw string) (packageMetadata, error) {
 	repo := normalizeGitHubRepoSlug(raw)
 	if repo == "" {
 		return packageMetadata{}, fmt.Errorf("invalid github repo %q", raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+repo, nil)
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodGet,
+		"https://api.github.com/repos/"+repo,
+		nil,
+	)
 	if err != nil {
 		return packageMetadata{}, err
 	}
@@ -310,6 +492,9 @@ func fetchGitHubMetadata(ctx context.Context, raw string) (packageMetadata, erro
 	}, nil
 }
 
+// normalizeGitHubRepoSlug normalizes a bare `"owner/repo"` slug or
+// `http(s)://github.com/owner/repo[.git]` URL into `"owner/repo"`, returning
+// `""` when fewer than two non-empty path segments remain.
 func normalizeGitHubRepoSlug(raw string) string {
 	s := strings.TrimSpace(raw)
 	s = strings.TrimPrefix(s, "https://github.com/")
@@ -324,6 +509,31 @@ func normalizeGitHubRepoSlug(raw string) string {
 	return parts[0] + "/" + parts[1]
 }
 
+// fetchBrewMetadata runs `brew info --json=v2` to retrieve description,
+// homepage, and formula-vs-cask classification for a Homebrew package.
+//
+// Purpose: auto-fills metadata and auto-detects cask-only Homebrew packages
+// during `add` (wizard), `edit`, and `import`.
+//
+// Value: qualifies unqualified names with tap when provided and prefers
+// formulae over casks when Homebrew returns both.
+//
+// Impact: executes the local `brew` binary via [exec.CommandContext]. Sets
+// `HasCask: true` whenever a formula or cask matches (`IsCask: false` for a
+// formula, `IsCask: true` for a cask-only match).
+//
+// Arguments:
+//   - ctx: context controlling subprocess cancellation/timeout.
+//   - name: Homebrew formula or cask name (trimmed); empty returns zero
+//     metadata and a nil error without running `brew`.
+//   - tap: optional Homebrew tap (`owner/tap`) prepended when name has no `/`.
+//
+// Returns [packageMetadata] with Source `"brew"`, or an error if `brew info`
+// fails, returns invalid JSON, or matches neither formulae nor casks.
+//
+// Examples:
+//
+//	meta, err := fetchBrewMetadata(ctx, "ghostty", "")
 func fetchBrewMetadata(ctx context.Context, name, tap string) (packageMetadata, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {

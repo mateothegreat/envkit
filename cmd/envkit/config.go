@@ -21,9 +21,12 @@ func newConfigCmd() *cobra.Command {
 	return cmd
 }
 
-// newConfigPathCmd builds `envkit config path`, which prints the packages file
-// envkit uses and every location it considered, in precedence order, with
-// whether a file exists there.
+// newConfigPathCmd builds `envkit config path`, which prints the resolved
+// packages manifest path and every candidate location checked in precedence
+// order via [envkit.PackagesFileCandidates].
+//
+// Reads the inherited `--config` persistent flag (ignoring lookup errors) and
+// supports `--quiet` / `-q` to emit only the winning path for shell scripts.
 func newConfigPathCmd() *cobra.Command {
 	var quiet bool
 	cmd := &cobra.Command{
@@ -45,8 +48,9 @@ func newConfigPathCmd() *cobra.Command {
 	return cmd
 }
 
-// writeConfigPath renders the detected packages file followed by the ordered
-// list of candidate locations and their status.
+// writeConfigPath writes the resolved path status (via os.Stat) followed by an
+// aligned, numbered table of candidates marking unset overrides as "(not set)"
+// and the winning entry with "<- used".
 func writeConfigPath(w io.Writer, resolved string, candidates []envkit.PathCandidate) {
 	status := "not found"
 	if fi, err := os.Stat(resolved); err == nil && !fi.IsDir() {
@@ -78,7 +82,15 @@ func writeConfigPath(w io.Writer, resolved string, candidates []envkit.PathCandi
 		if c.Selected {
 			state += "  <- used"
 		}
-		line := fmt.Sprintf("  %2d. %-*s  %-*s  %s", i+1, labelWidth, labels[i], pathWidth, paths[i], state)
+		line := fmt.Sprintf(
+			"  %2d. %-*s  %-*s  %s",
+			i+1,
+			labelWidth,
+			labels[i],
+			pathWidth,
+			paths[i],
+			state,
+		)
 		fmt.Fprintln(w, strings.TrimRight(line, " "))
 	}
 }
