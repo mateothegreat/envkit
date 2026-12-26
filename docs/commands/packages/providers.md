@@ -4,6 +4,8 @@
 
 [← Back to `envkit packages` Reference](index.md)
 
+![alt text](../../assets/1798281866534.png)
+
 ## Provider Reference
 
 | Provider   | Purpose                                       | Use When                                                            |
@@ -153,5 +155,6 @@ envkit packages uninstall --provider pip,uvx
 
 ## See Also
 
+- [`envkit packages providers list`](providers/list.md) — Print this provider table from the CLI
 - [`envkit packages add`](add.md) — Add packages with provider-specific options
 - [`envkit packages import`](import.md) — Discover and import installed tools from providers

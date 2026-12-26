@@ -1,6 +1,13 @@
 # Packages
 
-```bash
+<!-- TOC -->
+
+- [Packages](#packages)
+- [envkit packages Commands](#envkit-packages-commands)
+
+<!-- /TOC -->
+
+```yaml
 $ envkit packages --help
 
 Manage packages listed in the packages file (opens TUI when run interactively)
@@ -36,17 +43,18 @@ Use "envkit packages [command] --help" for more information about a command.
 
 # `envkit packages` Commands
 
-| Subcommand                  | Usage                                     | Purpose                                                                                                                                 |
-| --------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| [`add`](add.md)             | `envkit packages add [name]`              | Validate and insert (or with `--force`, overwrite) a package in `packages.yaml`, or run the interactive wizard                          |
-| [`browse`](browse.md)       | `envkit packages browse`                  | Full-screen interactive Bubbletea TUI dashboard with fuzzy filter and single-key actions (default on TTY for `envkit packages`)         |
-| [`doctor`](doctor.md)       | `envkit packages doctor`                  | Validate manifest, check provider CLIs, `install_path`, missing binaries, and untrusted Homebrew taps                                   |
-| [`edit`](edit.md)           | `envkit packages edit [name]`             | Interactively edit an existing package entry in `packages.yaml` via Bubbletea                                                           |
-| [`import`](import.md)       | `envkit packages import [--provider ...]` | Discover locally installed tools across `brew`, `uvx`, `asdf`, `npm`, `pnpm`, `helm`, `macports`, and `go` missing from `packages.yaml` |
-| [`install`](install.md)     | `envkit packages install [package...]`    | Install missing packages (plus transitive dependencies)                                                                                 |
-| [`list`](list.md)           | `envkit packages list [package...]`       | Check installation status and detected versions; print as a table, JSON, or YAML                                                        |
-| [`remove`](remove.md)       | `envkit packages remove <name>`           | Remove a package entry from `packages.yaml` without uninstalling the binary                                                             |
-| [`search`](search.md) w     | `envkit packages search [query...]`       | Search packages across all fields, check `PATH`, and detect installed versions                                                          |
-| [`status`](status.md)       | `envkit packages status [package...]`     | Print compact 3-column status (`NAME`, `PROVIDER`, `STATUS`)                                                                            |
-| [`uninstall`](uninstall.md) | `envkit packages uninstall [package...]`  | Uninstall packages (interactive multi-select picker when bare; `--all` or filters for batch)                                            |
-| [`upgrade`](upgrade.md)     | `envkit packages upgrade [package...]`    | Upgrade selected, filtered, or all packages                                                                                             |
+| Subcommand                        | Usage                                     | Purpose                                                                                                                                 |
+| --------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [`add`](add.md)                   | `envkit packages add [name]`              | Validate and insert (or with `--force`, overwrite) a package in `packages.yaml`, or run the interactive wizard                          |
+| [`browse`](browse.md)             | `envkit packages browse`                  | Full-screen interactive Bubbletea TUI dashboard with fuzzy filter and single-key actions (default on TTY for `envkit packages`)         |
+| [`doctor`](doctor.md)             | `envkit packages doctor`                  | Validate manifest, check provider CLIs, `install_path`, missing binaries, and untrusted Homebrew taps                                   |
+| [`edit`](edit.md)                 | `envkit packages edit [name]`             | Interactively edit an existing package entry in `packages.yaml` via Bubbletea                                                           |
+| [`import`](import.md)             | `envkit packages import [--provider ...]` | Discover locally installed tools across `brew`, `uvx`, `asdf`, `npm`, `pnpm`, `helm`, `macports`, and `go` missing from `packages.yaml` |
+| [`install`](install.md)           | `envkit packages install [package...]`    | Install missing packages (plus transitive dependencies)                                                                                 |
+| [`list`](list.md)                 | `envkit packages list [package...]`       | Check installation status and detected versions; print as a table, JSON, or YAML                                                        |
+| [`providers`](providers/index.md) | `envkit packages providers`               | Inspect the built-in package providers and their purpose and use cases                                                                  |
+| [`remove`](remove.md)             | `envkit packages remove <name>`           | Remove a package entry from `packages.yaml` without uninstalling the binary                                                             |
+| [`search`](search.md)             | `envkit packages search [query...]`       | Search packages across all fields, check `PATH`, and detect installed versions                                                          |
+| [`status`](status.md)             | `envkit packages status [package...]`     | Print compact 3-column status (`NAME`, `PROVIDER`, `STATUS`)                                                                            |
+| [`uninstall`](uninstall.md)       | `envkit packages uninstall [package...]`  | Uninstall packages (interactive multi-select picker when bare; `--all` or filters for batch)                                            |
+| [`upgrade`](upgrade.md)           | `envkit packages upgrade [package...]`    | Upgrade selected, filtered, or all packages                                                                                             |
