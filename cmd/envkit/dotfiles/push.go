@@ -5,6 +5,7 @@ package dotfiles
 
 import (
 	"fmt"
+	"strings"
 
 	dfpkg "github.com/mateothegreat/envkit/envkit/dotfiles"
 	"github.com/spf13/cobra"
@@ -18,12 +19,18 @@ func newPushCmd(opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "push [name...]",
 		Short: "Push dotfiles to remote git repositories",
-		Long: `Push changes to dotfiles with git-based providers.
+		Long: `Commit and push the changes in dotfiles repositories.
 
-Performs git add, commit, and push operations on dotfiles repositories.
+For each dotfile whose source is a git repository, every change is staged
+and committed with --message, and the branch is pushed to the "origin" remote.
+The push also runs when there is nothing to commit, so commits made by hand
+are sent too.
 
-Supported providers: git, github (URL-based providers only)
-Skip providers: local, curl (no git repository)`,
+The provider does not matter: a "provider: local" dotfile that points at a
+git clone is pushed like a git or github one. A dotfile whose source is not a
+git repository is skipped.
+
+With names, only those dotfiles are pushed. Without names, all are.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := newPrinter(cmd.OutOrStderr())
 			if opts.Config == nil {
@@ -44,64 +51,51 @@ Skip providers: local, curl (no git repository)`,
 				out.warn("WARNING: Using --force flag for git push (dangerous!)")
 			}
 
-			// Select dotfiles
-			var selected []*dfpkg.Dotfile
-			if len(args) > 0 {
-				// If names given, push only specified dotfiles
-				nameMap := make(map[string]bool)
-				for _, name := range args {
-					nameMap[name] = true
-				}
-				for _, d := range opts.Config.Dotfiles {
-					if nameMap[d.Name] {
-						selected = append(selected, d)
-					}
-				}
-			} else {
-				// If no names given, push all git-based dotfiles
-				for _, d := range opts.Config.Dotfiles {
-					provider := d.ProviderOrDefault()
-					if provider == "git" || provider == "github" {
-						selected = append(selected, d)
-					}
-				}
+			selected, err := selectForPush(opts.Config.Dotfiles, args)
+			if err != nil {
+				return err
 			}
 
 			// Push each dotfile
 			out.heading("Pushing dotfiles...")
-			var pushed, committed, skipped, failed int
+			if len(selected) == 0 {
+				out.note("no dotfiles are configured")
+			}
+			var pushed, upToDate, skipped, failed int
 			var failures []string
 
 			for _, d := range selected {
-				// Call library function
-				pushOpts := dfpkg.PushOptions{
+				status, err := dfpkg.PushDotfile(d, dfpkg.PushOptions{
 					DryRun:  opts.DryRun,
 					Force:   force,
 					Branch:  branch,
 					Message: message,
-				}
-				status, err := dfpkg.PushDotfile(d, pushOpts)
-				if err != nil {
+				})
+				switch {
+				case err != nil:
 					out.fail("%s: %v", d.Name, err)
 					failures = append(failures, d.Name)
 					failed++
-				} else {
+				case strings.HasPrefix(status, dfpkg.PushSkippedPrefix):
+					out.skip("%s: %s", d.Name, status)
+					skipped++
+				case opts.DryRun:
+					// Nothing was inspected, so the real outcome is unknown.
+					out.dryRun("[dry-run] %s: would commit and push", d.Name)
+					pushed++
+				case status == dfpkg.PushUpToDate:
+					out.note("%s: %s", d.Name, status)
+					upToDate++
+				default:
 					out.ok("%s: %s", d.Name, status)
-					switch status {
-					case "committed and pushed":
-						pushed++
-					case "nothing to commit":
-						committed++
-					default:
-						skipped++
-					}
+					pushed++
 				}
 			}
 
 			// Print summary
 			fmt.Fprintln(cmd.OutOrStderr())
-			out.summary("Summary: %d pushed, %d committed, %d skipped, %d error",
-				pushed, committed, skipped, failed)
+			out.summary("Summary: %d pushed, %d up to date, %d skipped, %d failed",
+				pushed, upToDate, skipped, failed)
 
 			if len(failures) > 0 {
 				return fmt.Errorf("failed to push %d dotfile(s): %v", len(failures), failures)
@@ -116,4 +110,31 @@ Skip providers: local, curl (no git repository)`,
 	cmd.Flags().BoolVar(&force, "force", false, "force push with git push --force (dangerous!)")
 
 	return cmd
+}
+
+// selectForPush returns the dotfiles to push: the named ones, or all of them
+// when no names are given. A name that matches no dotfile is an error.
+func selectForPush(dotfiles []*dfpkg.Dotfile, names []string) ([]*dfpkg.Dotfile, error) {
+	if len(names) == 0 {
+		return dotfiles, nil
+	}
+
+	byName := make(map[string]*dfpkg.Dotfile, len(dotfiles))
+	for _, d := range dotfiles {
+		byName[d.Name] = d
+	}
+	var selected []*dfpkg.Dotfile
+	var unknown []string
+	for _, name := range names {
+		d, ok := byName[name]
+		if !ok {
+			unknown = append(unknown, name)
+			continue
+		}
+		selected = append(selected, d)
+	}
+	if len(unknown) > 0 {
+		return nil, fmt.Errorf("unknown dotfile(s): %s", strings.Join(unknown, ", "))
+	}
+	return selected, nil
 }

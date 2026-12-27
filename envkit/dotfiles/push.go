@@ -5,9 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/config"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
@@ -19,28 +24,47 @@ type PushOptions struct {
 	Message string
 }
 
-// PushDotfile handles push logic for a single dotfile.
-// Returns status string (committed and pushed, nothing to commit, skipped) or error.
+// Statuses returned by PushDotfile.
+const (
+	// PushCommittedAndPushed means changes were committed and sent to the remote.
+	PushCommittedAndPushed = "committed and pushed"
+	// PushPushed means there was nothing to commit, but commits that were
+	// only local were sent to the remote.
+	PushPushed = "pushed"
+	// PushUpToDate means there was nothing to commit and nothing to send.
+	PushUpToDate = "up to date"
+	// PushSkippedPrefix starts the status of a dotfile that was not pushed. The
+	// rest of the status gives the reason.
+	PushSkippedPrefix = "skipped"
+)
+
+// PushDotfile stages and commits every change in the dotfile's repository and
+// pushes the branch to the "origin" remote.
 //
-// This is the library function that handles the actual git operations.
+// Whether a dotfile can be pushed depends on its source being a git
+// repository, not on its provider: a `provider: local` entry that points at a
+// clone the user manages is pushed like a git or github entry. A source that
+// is not a repository is skipped, except for the git and github providers,
+// where a missing repository is an error.
+//
+// The push runs even when there is nothing to commit, so commits made outside
+// envkit reach the remote too. Only one branch is pushed: opts.Branch, or the
+// checked-out branch when opts.Branch is empty.
+//
+// It returns one of the Push* statuses, or a status starting with
+// PushSkippedPrefix.
 func PushDotfile(dotfile *Dotfile, opts PushOptions) (string, error) {
-	provider := dotfile.ProviderOrDefault()
-
-	// Skip non-git providers
-	if provider != "git" && provider != "github" {
-		return "skipped", nil
-	}
-
 	sourcePath := ExpandPath(dotfile.SourceOrTarget())
 
-	// Verify source exists
 	if !PathExists(sourcePath) {
 		return "", fmt.Errorf("source not found: %s", sourcePath)
 	}
 
-	// Verify it's a git repository
-	if err := isGitRepository(sourcePath, opts.DryRun); err != nil {
-		return "", err
+	if !IsDirectory(filepath.Join(sourcePath, ".git")) {
+		if p := dotfile.ProviderOrDefault(); p == "git" || p == "github" {
+			return "", fmt.Errorf("not a git repository: %s (no .git directory)", sourcePath)
+		}
+		return PushSkippedPrefix + ": " + sourcePath + " is not a git repository", nil
 	}
 
 	// Stage changes
@@ -54,21 +78,25 @@ func PushDotfile(dotfile *Dotfile, opts PushOptions) (string, error) {
 		return "", fmt.Errorf("check status failed: %w", err)
 	}
 
-	if !hasChanges {
-		return "nothing to commit", nil
+	if hasChanges {
+		if err := gitCommit(sourcePath, opts.Message, opts.DryRun); err != nil {
+			return "", fmt.Errorf("git commit failed: %w", err)
+		}
 	}
 
-	// Commit changes
-	if err := gitCommit(sourcePath, opts.Message, opts.DryRun); err != nil {
-		return "", fmt.Errorf("git commit failed: %w", err)
-	}
-
-	// Push to remote
-	if err := gitPush(sourcePath, opts.Branch, opts.Force, opts.DryRun); err != nil {
+	// Push even without a new commit: earlier commits may be unpushed.
+	sent, err := gitPush(sourcePath, opts.Branch, opts.Force, opts.DryRun)
+	if err != nil {
 		return "", fmt.Errorf("git push failed: %w", err)
 	}
 
-	return "committed and pushed", nil
+	switch {
+	case hasChanges:
+		return PushCommittedAndPushed, nil
+	case sent:
+		return PushPushed, nil
+	}
+	return PushUpToDate, nil
 }
 
 // isGitRepository checks if a directory is a git repository.
@@ -110,12 +138,56 @@ func gitAdd(sourcePath string, dryRun bool) error {
 		return fmt.Errorf("failed to get worktree: %w", err)
 	}
 
-	_, err = worktree.Add(".")
-	if err != nil {
+	loadUserExcludes(worktree)
+	if err := worktree.AddWithOptions(&git.AddOptions{All: true}); err != nil {
 		return fmt.Errorf("failed to add changes: %w", err)
 	}
 
 	return nil
+}
+
+// loadUserExcludes adds the ignore patterns that git applies from outside the
+// repository to worktree: the system and global core.excludesfile, or, when
+// no global core.excludesfile is set, the default global file
+// $XDG_CONFIG_HOME/git/ignore (~/.config/git/ignore).
+//
+// go-git reads only the repository's own .gitignore files. Without these
+// patterns, files the user ignores globally, such as editor swap files, would
+// be staged, committed, and pushed.
+func loadUserExcludes(worktree *git.Worktree) {
+	root := osfs.New("/")
+	if patterns, err := gitignore.LoadSystemPatterns(root); err == nil {
+		worktree.Excludes = append(worktree.Excludes, patterns...)
+	}
+	if patterns, err := gitignore.LoadGlobalPatterns(root); err == nil {
+		worktree.Excludes = append(worktree.Excludes, patterns...)
+	}
+
+	// git reads the default global file only when core.excludesfile is unset.
+	if cfg, err := config.LoadConfig(config.GlobalScope); err == nil &&
+		cfg.Raw.Section("core").Option("excludesfile") != "" {
+		return
+	}
+
+	configHome := os.Getenv("XDG_CONFIG_HOME")
+	if configHome == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return
+		}
+		configHome = filepath.Join(home, ".config")
+	}
+	data, err := os.ReadFile(filepath.Join(configHome, "git", "ignore"))
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		worktree.Excludes = append(worktree.Excludes, gitignore.ParsePattern(line, nil))
+	}
 }
 
 // hasChangesInIndex checks if there are staged changes to commit.
@@ -134,6 +206,7 @@ func hasChangesInIndex(sourcePath string, dryRun bool) (bool, error) {
 		return false, fmt.Errorf("failed to get worktree: %w", err)
 	}
 
+	loadUserExcludes(worktree)
 	status, err := worktree.Status()
 	if err != nil {
 		return false, fmt.Errorf("failed to get status: %w", err)
@@ -212,8 +285,10 @@ func getGitUserInfo(path string) (name, email string, err error) {
 	return name, email, nil
 }
 
-// gitPush pushes commits to the remote repository.
-func gitPush(sourcePath, branch string, force, dryRun bool) error {
+// gitPush pushes one branch to the "origin" remote: branch, or the checked-out
+// branch when branch is empty. It reports whether the remote received anything;
+// false means the remote was already up to date.
+func gitPush(sourcePath, branch string, force, dryRun bool) (bool, error) {
 	if dryRun {
 		args := []string{"push"}
 		if force {
@@ -223,26 +298,37 @@ func gitPush(sourcePath, branch string, force, dryRun bool) error {
 			args = append(args, "origin", branch)
 		}
 		fmt.Printf("[dry-run] git %v\n", args)
-		return nil
+		return true, nil
 	}
 
 	repo, err := git.PlainOpen(sourcePath)
 	if err != nil {
-		return fmt.Errorf("failed to open repository: %w", err)
+		return false, fmt.Errorf("failed to open repository: %w", err)
 	}
 
-	opts := &git.PushOptions{
-		RemoteName: "origin",
-		Force:      force,
-	}
-
-	err = repo.Push(opts)
-	if err != nil {
-		if err == git.NoErrAlreadyUpToDate {
-			return nil
+	ref := plumbing.NewBranchReferenceName(branch)
+	if branch == "" {
+		head, err := repo.Head()
+		if err != nil {
+			return false, fmt.Errorf("failed to read HEAD: %w", err)
 		}
-		return fmt.Errorf("failed to push changes: %w", err)
+		if !head.Name().IsBranch() {
+			return false, fmt.Errorf("HEAD is not on a branch; check out a branch or pass --branch")
+		}
+		ref = head.Name()
 	}
 
-	return nil
+	err = repo.Push(&git.PushOptions{
+		RemoteName: "origin",
+		RefSpecs:   []config.RefSpec{config.RefSpec(ref + ":" + ref)},
+		Force:      force,
+	})
+	if err == git.NoErrAlreadyUpToDate {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to push changes: %w", err)
+	}
+
+	return true, nil
 }
