@@ -109,7 +109,7 @@ func TestShortVersionAndTier2ResolveVersion(t *testing.T) {
 		"":                                "",
 	}
 	for in, want := range cases {
-		if got := envkit.ShortVersion(in); got != want {
+		if got := packages.ShortVersion(in); got != want {
 			t.Errorf("ShortVersion(%q) = %q, want %q", in, got, want)
 		}
 	}

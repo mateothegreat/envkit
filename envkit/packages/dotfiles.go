@@ -1,6 +1,8 @@
 // Package packages provides Dotfile types for managing symlinked/copied configurations.
 package packages
 
+import "github.com/mateothegreat/envkit/envkit/types"
+
 // Dotfile represents a single configuration file or directory entry under the
 // `dotfiles` list in packages.yaml.
 //
@@ -54,7 +56,7 @@ type Dotfile struct {
 
 	// Dependencies lists [Package.Label] entries that must be installed
 	// before this dotfile is linked. Allows dotfiles to depend on packages.
-	Dependencies []Dependency `yaml:"dependencies,omitempty"`
+	Dependencies []types.Dependency `yaml:"dependencies,omitempty"`
 
 	// Commands lists post-link shell commands executed via `sh -c` after
 	// linking this dotfile (for example validation or reload commands).

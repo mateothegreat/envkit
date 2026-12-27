@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/mateothegreat/envkit/envkit/packages"
+	"github.com/mateothegreat/envkit/envkit/types"
 	"github.com/mateothegreat/envkit/envkit/util"
 	"gopkg.in/yaml.v3"
 )
@@ -40,14 +41,10 @@ type (
 	StatusResult  = packages.StatusResult
 )
 
-// Package is an alias to packages.Package, allowing methods defined on Package
-// in this file to remain while still using the shared type from packages.
-// All Package fields and core methods (Label, VersionOrLatest, PkgName, BinName)
-// are defined in envkit/packages/package.go. Config-specific methods like
-// HasAnyTag and MatchesQuery are defined here.
+// Re-exports and type aliases
 type (
 	Package    = packages.Package
-	Dependency = packages.Dependency
+	Dependency = types.Dependency
 	Dotfile    = packages.Dotfile
 	Runner     = packages.Runner
 	ExecRunner = packages.ExecRunner

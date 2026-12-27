@@ -9,21 +9,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mateothegreat/envkit/envkit/types"
 	"github.com/mateothegreat/envkit/envkit/util"
 	"gopkg.in/yaml.v3"
 )
-
-// Dependency references another package in the same [Config] (by its
-// [Package.Label]) that must be installed before the declaring package.
-//
-// Zero value has an empty Name and fails [Config.Validate].
-//
-// Arguments:
-//   - Name (string): the [Package.Label] of the required package in packages.yaml.
-type Dependency struct {
-	// Name is the [Package.Label] of the required package in packages.yaml.
-	Name string `yaml:"name"`
-}
 
 // Package represents a single tool entry under the `packages` list in
 // packages.yaml.
@@ -134,7 +123,7 @@ type Package struct {
 	// before this package. Circular dependencies are not detected; [Manager.Install]
 	// will deadlock if circular deps are present. Each entry contains a [Dependency]
 	// with a Name field (the target package's [Package.Label]).
-	Dependencies []Dependency `yaml:"dependencies,omitempty"`
+	Dependencies []types.Dependency `yaml:"dependencies,omitempty"`
 	// Commands lists post-install shell commands executed via `sh -c` after
 	// installing this package. Use for initialization, configuration, or registration.
 	// Commands are executed in order, in the directory the package was installed to,
@@ -513,7 +502,7 @@ func AddDependencies(file string, pkgNames, deps []string) error {
 				n.Content = append(n.Content, keyNode, depSeq)
 			}
 			var item yaml.Node
-			if err := item.Encode(Dependency{Name: d}); err != nil {
+			if err := item.Encode(types.Dependency{Name: d}); err != nil {
 				return err
 			}
 			depSeq.Content = append(depSeq.Content, &item)

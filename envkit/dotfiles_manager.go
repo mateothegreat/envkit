@@ -350,7 +350,12 @@ func copyPath(src, dst string) error {
 }
 
 // copyPathWithTemplate copies src to dst, optionally processing as template.
-func copyPathWithTemplate(src, dst string, template bool, vars map[string]any, dm *DotfilesManager) error {
+func copyPathWithTemplate(
+	src, dst string,
+	template bool,
+	vars map[string]any,
+	dm *DotfilesManager,
+) error {
 	srcInfo, err := os.Lstat(src)
 	if err != nil {
 		return err
