@@ -9,9 +9,10 @@ import (
 )
 
 type CloneArgs struct {
-	URL  string
-	Path string
-	Auth *config.Auth
+	URL    string
+	Path   string
+	Branch string // git branch or tag to checkout; empty defaults to remote's default
+	Auth   *config.Auth
 }
 
 type progress struct{}
@@ -35,6 +36,11 @@ func Clone(args CloneArgs) error {
 		URL: args.URL,
 		// Progress:          &progress{},
 		RecurseSubmodules: git.DefaultSubmoduleRecursionDepth,
+	}
+	
+	// If a specific branch/tag is requested, add it to clone options
+	if args.Branch != "" {
+		opts.ReferenceName = "refs/heads/" + args.Branch
 	}
 
 	auth := GetAuth(args.URL, args.Auth)

@@ -65,8 +65,8 @@ func (p *GitProvider) Fetch(ctx context.Context, dotfile *Dotfile) error {
 	// If source already exists, pull latest
 	if PathExists(sourcePath) {
 		cmd := exec.CommandContext(ctx, "git", "-C", sourcePath, "pull", "origin", dotfile.VersionOrLatest())
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("git pull: %w", err)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git pull: %w: %s", err, strings.TrimSpace(string(out)))
 		}
 		return nil
 	}
@@ -76,9 +76,9 @@ func (p *GitProvider) Fetch(ctx context.Context, dotfile *Dotfile) error {
 		return fmt.Errorf("create directory: %w", err)
 	}
 
-	args := []string{"clone", "--branch", dotfile.VersionOrLatest(), dotfile.URL, sourcePath}
-	out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput()
-	if err != nil {
+	cloneArgs := []string{"clone", "--branch", dotfile.VersionOrLatest(), dotfile.URL, sourcePath}
+	cmd := exec.CommandContext(ctx, "git", cloneArgs...)
+	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git clone: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 
