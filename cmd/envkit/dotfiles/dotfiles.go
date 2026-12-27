@@ -35,6 +35,9 @@ type Options struct {
 
 	// Workers controls concurrent dotfile operations.
 	Workers int
+
+	// Debug enables debug/trace logging (`--debug` / `-d`).
+	Debug bool
 }
 
 // Resolve discovers and loads dotfiles.yaml using standard search paths.
@@ -78,10 +81,14 @@ func (o *Options) Resolve() {
 // Returns the configured parent *cobra.Command ready to attach to the root
 // command or execute directly in tests.
 func NewCmd(opts *Options) *cobra.Command {
-	cmd := &cobra.Command{
+	var cmd *cobra.Command
+	cmd = &cobra.Command{
 		Use:   "dotfiles",
 		Short: "Manage dotfiles (configuration files) linked in packages.yaml",
-		PersistentPreRun: func(*cobra.Command, []string) {
+		PersistentPreRun: func(c *cobra.Command, args []string) {
+			if parent := cmd.Parent(); parent != nil && parent.PersistentPreRun != nil {
+				parent.PersistentPreRun(c, args)
+			}
 			opts.Resolve()
 		},
 		// Bare `envkit dotfiles` prints help; use `envkit dotfiles browse` for the TUI.
@@ -91,16 +98,16 @@ func NewCmd(opts *Options) *cobra.Command {
 	}
 
 	cmd.AddCommand(
-		newListCmd(opts),
-		newStatusCmd(opts),
-		newLinkCmd(opts),
-		newUnlinkCmd(opts),
-		newEditCmd(opts),
 		newAddCmd(opts),
 		newBrowseCmd(opts),
 		newDoctorCmd(opts),
-		newPullCmd(opts),
+		newEditCmd(opts),
+		newLinkCmd(opts),
+		newListCmd(opts),
 		newPushCmd(opts),
+		newPullCmd(opts),
+		newStatusCmd(opts),
+		newUnlinkCmd(opts),
 	)
 
 	return cmd

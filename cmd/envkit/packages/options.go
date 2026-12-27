@@ -37,6 +37,8 @@ type Options struct {
 	// Workers sets concurrency for status checks and parallel provider
 	// installs (`--workers` / `-w`). Values <= 0 use [envkit.DefaultWorkers].
 	Workers int
+	// Debug enables verbose debug/trace logging (`--debug` / `-d`).
+	Debug bool
 
 	// installPath caches the top-level `install_path` read from File by
 	// [loadPackagesMode] or [executeAdd] so [newManager] can forward it to

@@ -21,6 +21,8 @@ import (
 	"github.com/mateothegreat/envkit/cmd/envkit/dotfiles"
 	"github.com/mateothegreat/envkit/cmd/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/conf"
+	"github.com/mateothegreat/go-multilog/multilog"
 	"github.com/spf13/cobra"
 )
 
@@ -43,6 +45,26 @@ func main() {
 	stop()
 	if err != nil {
 		os.Exit(1)
+	}
+}
+
+// configureLogger registers the console logger at TRACE level when debug is
+// enabled, or INFO level otherwise.
+func configureLogger(debug bool) {
+	level := multilog.INFO
+	if debug {
+		level = multilog.TRACE
+	}
+	delete(multilog.Loggers, multilog.LoggerConsole)
+	err := multilog.RegisterLogger(
+		multilog.LoggerConsole,
+		multilog.NewConsoleLogger(&multilog.NewConsoleLoggerArgs{
+			Level:  level,
+			Format: multilog.FormatText,
+		}),
+	)
+	if err != nil {
+		panic(err)
 	}
 }
 
@@ -70,6 +92,7 @@ func main() {
 //	_ = cmd.Execute()
 func newRootCmd() *cobra.Command {
 	opts := &packages.Options{}
+	dotfilesOpts := &dotfiles.Options{}
 
 	root := &cobra.Command{
 		Use:          "envkit",
@@ -78,6 +101,17 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage: true,
 		PersistentPreRun: func(*cobra.Command, []string) {
 			opts.Resolve()
+			dotfilesOpts.DryRun = opts.DryRun
+			dotfilesOpts.Workers = opts.Workers
+			dotfilesOpts.Debug = opts.Debug
+			configureLogger(opts.Debug)
+			conf.Init(opts.Debug)
+			if conf.Config != nil && conf.Config.Debug && !opts.Debug {
+				configureLogger(true)
+			}
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
 		},
 	}
 	root.PersistentFlags().
@@ -87,6 +121,8 @@ func newRootCmd() *cobra.Command {
 		"print commands without executing them")
 	root.PersistentFlags().IntVarP(&opts.Workers, "workers", "w", envkit.DefaultWorkers,
 		"concurrent workers for status and parallel installs")
+	root.PersistentFlags().BoolVarP(&opts.Debug, "debug", "d", false,
+		"enable debug logging")
 
 	// Cobra adds --version when Version is set; declare the flag here to also
 	// get the -v shorthand.
@@ -94,11 +130,8 @@ func newRootCmd() *cobra.Command {
 	root.SetVersionTemplate("envkit {{.Version}}\n")
 
 	root.AddCommand(packages.NewCmd(opts))
-	root.AddCommand(dotfiles.NewCmd(&dotfiles.Options{
-		File:    opts.File,
-		DryRun:  opts.DryRun,
-		Workers: opts.Workers,
-	}))
+	root.AddCommand(dotfiles.NewCmd(dotfilesOpts))
 	root.AddCommand(newConfigCmd())
+
 	return root
 }

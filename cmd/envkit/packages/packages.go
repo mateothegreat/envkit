@@ -56,10 +56,14 @@ import (
 //	cmd.SetArgs([]string{"list", "--missing"})
 //	_ = cmd.Execute()
 func NewCmd(opts *Options) *cobra.Command {
-	cmd := &cobra.Command{
+	var cmd *cobra.Command
+	cmd = &cobra.Command{
 		Use:   "packages",
 		Short: "Manage packages listed in the packages file",
-		PersistentPreRun: func(*cobra.Command, []string) {
+		PersistentPreRun: func(c *cobra.Command, args []string) {
+			if parent := cmd.Parent(); parent != nil && parent.PersistentPreRun != nil {
+				parent.PersistentPreRun(c, args)
+			}
 			opts.Resolve()
 		},
 		// Bare `envkit packages` prints help; use `envkit packages browse` for the TUI.

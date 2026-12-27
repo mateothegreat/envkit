@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/mateothegreat/go-config/config"
 	"github.com/mateothegreat/go-config/plugins/sources"
@@ -60,7 +61,11 @@ func LoadBaseConfig(ctx context.Context, baseConfigFile string, packagesFile, do
 
 	// Load from base config first
 	err := config.LoadWithPlugins(
-		config.FromYAML(sources.YAMLOpts{Path: baseConfigFile}),
+		config.FromYAML(sources.YAMLOpts{
+			Paths:    []string{filepath.Dir(baseConfigFile)},
+			Filename: filepath.Base(baseConfigFile),
+		}),
+		config.FromEnv(sources.EnvOpts{}),
 	).Build(cfg)
 	if err != nil {
 		// If base config doesn't exist, start with empty config
@@ -75,7 +80,11 @@ func LoadBaseConfig(ctx context.Context, baseConfigFile string, packagesFile, do
 	if packagesFile != "" {
 		pkgCfg := &Config{}
 		err := config.LoadWithPlugins(
-			config.FromYAML(sources.YAMLOpts{Path: packagesFile}),
+			config.FromYAML(sources.YAMLOpts{
+				Paths:    []string{filepath.Dir(packagesFile)},
+				Filename: filepath.Base(packagesFile),
+			}),
+			config.FromEnv(sources.EnvOpts{}),
 		).Build(pkgCfg)
 		if err != nil && !os.IsNotExist(err) {
 			return nil, fmt.Errorf("load packages config from %s: %w", packagesFile, err)
@@ -95,8 +104,11 @@ func LoadBaseConfig(ctx context.Context, baseConfigFile string, packagesFile, do
 			Dotfiles []Dotfile `yaml:"dotfiles"`
 		}{}
 		err := config.LoadWithPlugins(
-			config.FromYAML(sources.YAMLOpts{Path: dotfilesFile}),
-		).Build(dotCfg)
+			config.FromYAML(sources.YAMLOpts{
+				Paths:    []string{filepath.Dir(dotfilesFile)},
+				Filename: filepath.Base(dotfilesFile),
+			}),
+			config.FromEnv(sources.EnvOpts{})).Build(dotCfg)
 		if err != nil && !os.IsNotExist(err) {
 			return nil, fmt.Errorf("load dotfiles config from %s: %w", dotfilesFile, err)
 		}
@@ -122,7 +134,11 @@ func LoadPackagesConfig(ctx context.Context, packagesFile string, baseAuthConfig
 
 	pkgCfg := &Config{}
 	err := config.LoadWithPlugins(
-		config.FromYAML(sources.YAMLOpts{Path: packagesFile}),
+		config.FromYAML(sources.YAMLOpts{
+			Paths:    []string{".", "..", "../..", "~/", "~/.config"},
+			Filename: "config.yaml",
+		}),
+		config.FromEnv(sources.EnvOpts{}),
 	).Build(pkgCfg)
 	if err != nil {
 		return nil, fmt.Errorf("load packages config from %s: %w", packagesFile, err)
@@ -150,8 +166,11 @@ func LoadDotfilesConfig(ctx context.Context, dotfilesFile string, baseAuthConfig
 		Dotfiles []Dotfile `yaml:"dotfiles"`
 	}{}
 	err := config.LoadWithPlugins(
-		config.FromYAML(sources.YAMLOpts{Path: dotfilesFile}),
-	).Build(dotCfg)
+		config.FromYAML(sources.YAMLOpts{
+			Paths:    []string{".", "..", "../..", "~/", "~/.config"},
+			Filename: "config.yaml",
+		}),
+		config.FromEnv(sources.EnvOpts{})).Build(dotCfg)
 	if err != nil {
 		return nil, fmt.Errorf("load dotfiles config from %s: %w", dotfilesFile, err)
 	}

@@ -63,3 +63,25 @@ func TestShellCompletionsGenerated(t *testing.T) {
 		}
 	}
 }
+
+func TestGlobalDebugFlag(t *testing.T) {
+	cmd := newRootCmd()
+	f := cmd.PersistentFlags().Lookup("debug")
+	if f == nil {
+		t.Fatal("expected global --debug persistent flag on root command")
+	}
+	if f.Shorthand != "d" {
+		t.Fatalf("expected -d shorthand for --debug, got %q", f.Shorthand)
+	}
+
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"--debug", "config", "path", "--quiet"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("execute with --debug failed: %v", err)
+	}
+	if out.Len() == 0 {
+		t.Fatal("expected config path output")
+	}
+}

@@ -197,10 +197,20 @@ func (c *Config) Validate() error {
 			}
 			for j, rule := range profile.Rules {
 				if rule.Source == "" {
-					return fmt.Errorf("dotfile %q profile %q rule[%d]: source is required", d.Name, profileName, j)
+					return fmt.Errorf(
+						"dotfile %q profile %q rule[%d]: source is required",
+						d.Name,
+						profileName,
+						j,
+					)
 				}
 				if rule.Target == "" {
-					return fmt.Errorf("dotfile %q profile %q rule[%d]: target is required", d.Name, profileName, j)
+					return fmt.Errorf(
+						"dotfile %q profile %q rule[%d]: target is required",
+						d.Name,
+						profileName,
+						j,
+					)
 				}
 			}
 		}
