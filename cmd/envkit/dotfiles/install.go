@@ -4,6 +4,7 @@ package dotfiles
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -307,9 +308,12 @@ func installProfileWithWatch(
 			for _, rule := range prof.Rules {
 				// Only watch if rule has watch enabled or config allows it
 				if rule.Watch || d.Watch {
-					source := util.ExpandTilde(rule.Source)
-					if err := watcher.Add(source); err != nil {
-						out.note("warning: could not watch %s: %v", source, err)
+					// Construct full path: <dotfile source>/<rule source>
+					dotfileBase := util.ExpandTilde(d.Source)
+					ruleSource := util.ExpandTilde(rule.Source)
+					fullPath := filepath.Join(dotfileBase, ruleSource)
+					if err := watcher.Add(fullPath); err != nil {
+						out.note("warning: could not watch %s: %v", fullPath, err)
 					}
 				}
 			}
