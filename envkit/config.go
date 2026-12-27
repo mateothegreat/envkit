@@ -24,31 +24,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mateothegreat/envkit/envkit/dotfiles"
 	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/types"
 	"github.com/mateothegreat/envkit/envkit/util"
 	"gopkg.in/yaml.v3"
-)
-
-// Re-exports from packages for backward compatibility and convenience.
-// Manager and core interfaces are defined in envkit/packages but re-exported
-// here so callers can use envkit.Manager instead of packages.Manager throughout
-// the envkit package and its subpackages.
-type (
-	Manager       = packages.Manager
-	Provider      = packages.Provider
-	ProgressEvent = packages.ProgressEvent
-	StatusResult  = packages.StatusResult
-)
-
-// Re-exports and type aliases
-type (
-	Package    = packages.Package
-	Dependency = types.Dependency
-	Dotfile    = packages.Dotfile
-	Runner     = packages.Runner
-	ExecRunner = packages.ExecRunner
-	DirRunner  = packages.DirRunner
 )
 
 // Re-exported constants and variables.
@@ -74,9 +54,9 @@ type Config struct {
 	// providers default to "~/.local/bin".
 	InstallPath string `yaml:"install_path,omitempty"`
 	// Packages is the ordered list of packages managed by envkit.
-	Packages []Package `yaml:"packages"`
+	Packages []packages.Package `yaml:"packages"`
 	// Dotfiles is the ordered list of configuration files managed by envkit.
-	Dotfiles []Dotfile `yaml:"dotfiles"`
+	Dotfiles []dotfiles.Dotfile `yaml:"dotfiles"`
 	// Vars holds global template variables available to all dotfile rules.
 	Vars map[string]any `yaml:"vars,omitempty"`
 }
@@ -142,7 +122,7 @@ func Load(file string) (*Config, error) {
 type URLChecker interface {
 	// CheckURL inspects p and returns a descriptive error if p violates the
 	// provider's URL or source constraints, or nil when valid.
-	CheckURL(p Package) error
+	CheckURL(p packages.Package) error
 }
 
 // Validate checks every entry in c.Packages for manifest errors before any
@@ -178,7 +158,7 @@ type URLChecker interface {
 //	if err := cfg.Validate(providers.All()); err != nil {
 //		return fmt.Errorf("invalid manifest: %w", err)
 //	}
-func (c *Config) Validate(providers map[string]Provider) error {
+func (c *Config) Validate(providers map[string]packages.Provider) error {
 	var errs []error
 	seen := make(map[string]bool, len(c.Packages))
 	for i, p := range c.Packages {
@@ -349,7 +329,7 @@ var ErrPackageExists = errors.New("already exists")
 //	if errors.Is(err, envkit.ErrPackageExists) {
 //		// package already declared
 //	}
-func AddPackage(file string, p Package) error {
+func AddPackage(file string, p packages.Package) error {
 	return writePackage(file, p, false)
 }
 
@@ -378,13 +358,13 @@ func AddPackage(file string, p Package) error {
 //		Provider: "brew",
 //		Version:  "1.7.1",
 //	})
-func UpsertPackage(file string, p Package) error {
+func UpsertPackage(file string, p packages.Package) error {
 	return writePackage(file, p, true)
 }
 
 // writePackage implements [AddPackage] (replace=false) and [UpsertPackage]
 // (replace=true) on the yaml.v3 AST so comments and top-level keys survive.
-func writePackage(file string, p Package, replace bool) error {
+func writePackage(file string, p packages.Package, replace bool) error {
 	cfg, err := Load(file)
 	if err != nil {
 		return err
@@ -547,7 +527,7 @@ func AddDependencies(file string, pkgNames, deps []string) error {
 				n.Content = append(n.Content, keyNode, depSeq)
 			}
 			var item yaml.Node
-			if err := item.Encode(Dependency{Name: d}); err != nil {
+			if err := item.Encode(types.Dependency{Name: d}); err != nil {
 				return err
 			}
 			depSeq.Content = append(depSeq.Content, &item)
@@ -904,15 +884,15 @@ func writeYAML(file string, doc *yaml.Node) error {
 //
 //	pkgs, err := cfg.Select([]string{"jq", "rg"})
 //	all, err := cfg.Select(nil)
-func (c *Config) Select(names []string) ([]Package, error) {
+func (c *Config) Select(names []string) ([]packages.Package, error) {
 	if len(names) == 0 {
 		return c.Packages, nil
 	}
-	byName := make(map[string]Package, len(c.Packages))
+	byName := make(map[string]packages.Package, len(c.Packages))
 	for _, p := range c.Packages {
 		byName[p.Label()] = p
 	}
-	out := make([]Package, 0, len(names))
+	out := make([]packages.Package, 0, len(names))
 	for _, n := range names {
 		p, ok := byName[n]
 		if !ok {
@@ -948,19 +928,19 @@ func (c *Config) Select(names []string) ([]Package, error) {
 //
 //	// If "a" depends on "b" and "b" depends on "c", returns [c, b, a].
 //	pkgs, err := cfg.SelectWithDeps([]string{"a"})
-func (c *Config) SelectWithDeps(names []string) ([]Package, error) {
+func (c *Config) SelectWithDeps(names []string) ([]packages.Package, error) {
 	selected, err := c.Select(names)
 	if err != nil {
 		return nil, err
 	}
-	byName := make(map[string]Package, len(c.Packages))
+	byName := make(map[string]packages.Package, len(c.Packages))
 	for _, p := range c.Packages {
 		byName[p.Label()] = p
 	}
 	included := make(map[string]bool, len(selected))
-	var expanded []Package
-	var collect func(p Package) error
-	collect = func(p Package) error {
+	var expanded []packages.Package
+	var collect func(p packages.Package) error
+	collect = func(p packages.Package) error {
 		label := p.Label()
 		if included[label] {
 			return nil
@@ -990,8 +970,8 @@ func (c *Config) SelectWithDeps(names []string) ([]Package, error) {
 // every dependency also present in pkgs precedes its dependents while keeping
 // input order among independent packages. Dependencies absent from pkgs are
 // ignored; cycles return an error naming a package in the cycle.
-func topoSort(pkgs []Package) ([]Package, error) {
-	byName := make(map[string]Package, len(pkgs))
+func topoSort(pkgs []packages.Package) ([]packages.Package, error) {
+	byName := make(map[string]packages.Package, len(pkgs))
 	for _, p := range pkgs {
 		byName[p.Label()] = p
 	}
@@ -1001,7 +981,7 @@ func topoSort(pkgs []Package) ([]Package, error) {
 		visited   = 2
 	)
 	state := make(map[string]int, len(pkgs))
-	out := make([]Package, 0, len(pkgs))
+	out := make([]packages.Package, 0, len(pkgs))
 	var visit func(label string) error
 	visit = func(label string) error {
 		switch state[label] {
@@ -1034,11 +1014,11 @@ func topoSort(pkgs []Package) ([]Package, error) {
 // FilterByTags returns the subset of pkgs declaring at least one tag in tags
 // (case-insensitive, trimmed), preserving input order. When tags is empty,
 // pkgs is returned directly without copying.
-func FilterByTags(pkgs []Package, tags []string) []Package {
+func FilterByTags(pkgs []packages.Package, tags []string) []packages.Package {
 	if len(tags) == 0 {
 		return pkgs
 	}
-	out := make([]Package, 0, len(pkgs))
+	out := make([]packages.Package, 0, len(pkgs))
 	for _, p := range pkgs {
 		if p.HasAnyTag(tags) {
 			out = append(out, p)
@@ -1050,7 +1030,7 @@ func FilterByTags(pkgs []Package, tags []string) []Package {
 // FilterByProviders returns the subset of pkgs whose Provider matches any
 // trimmed, non-empty entry in providers (case-insensitive), preserving input
 // order. When providers is empty or blank-only, pkgs is returned directly.
-func FilterByProviders(pkgs []Package, providers []string) []Package {
+func FilterByProviders(pkgs []packages.Package, providers []string) []packages.Package {
 	if len(providers) == 0 {
 		return pkgs
 	}
@@ -1064,7 +1044,7 @@ func FilterByProviders(pkgs []Package, providers []string) []Package {
 	if len(want) == 0 {
 		return pkgs
 	}
-	out := make([]Package, 0, len(pkgs))
+	out := make([]packages.Package, 0, len(pkgs))
 	for _, p := range pkgs {
 		if want[strings.ToLower(strings.TrimSpace(p.Provider))] {
 			out = append(out, p)
@@ -1095,7 +1075,7 @@ func FilterByProviders(pkgs []Package, providers []string) []Package {
 //
 //	matched := envkit.SearchPackages(cfg.Packages, []string{"grep"}, []string{"search"})
 //	matched = envkit.SearchPackages(cfg.Packages, []string{"k8s", "helm"}, nil)
-func SearchPackages(pkgs []Package, queries, tags []string) []Package {
+func SearchPackages(pkgs []packages.Package, queries, tags []string) []packages.Package {
 	filtered := FilterByTags(pkgs, tags)
 	var cleanQueries []string
 	for _, q := range queries {
@@ -1107,7 +1087,7 @@ func SearchPackages(pkgs []Package, queries, tags []string) []Package {
 	if len(cleanQueries) == 0 {
 		return filtered
 	}
-	out := make([]Package, 0, len(filtered))
+	out := make([]packages.Package, 0, len(filtered))
 	for _, p := range filtered {
 		for _, q := range cleanQueries {
 			if p.MatchesQuery(q) {

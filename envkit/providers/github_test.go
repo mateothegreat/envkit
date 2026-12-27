@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mateothegreat/envkit/envkit"
 	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
@@ -143,7 +142,7 @@ func TestGitHubInstallStatusUninstall(t *testing.T) {
 		Target:     target,
 	}
 	var progress bytes.Buffer
-	m := &envkit.Manager{Progress: &progress}
+	m := &packages.Manager{Progress: &progress}
 	prov := GitHubProvider{}
 
 	if ok, err := prov.Status(context.Background(), m, p); err != nil || ok {

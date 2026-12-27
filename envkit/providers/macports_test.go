@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mateothegreat/envkit/envkit"
 	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
@@ -50,7 +49,7 @@ func TestMacPortsProviderInstallUpgradeUninstallAndStatus(t *testing.T) {
 			}, "\n"),
 		},
 	}
-	m := &envkit.Manager{Runner: r, Providers: All()}
+	m := &packages.Manager{Runner: r, Providers: All()}
 	ctx := context.Background()
 	mp := MacPortsProvider{}
 

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mateothegreat/envkit/envkit"
 	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 )
@@ -54,7 +53,7 @@ func TestPipInstallUpgradeUninstallStatus(t *testing.T) {
 			"pip3 install httpie": true,
 		},
 	}
-	m := &envkit.Manager{Runner: r}
+	m := &packages.Manager{Runner: r}
 	prov := providers.PipProvider{}
 	ctx := context.Background()
 

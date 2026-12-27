@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mateothegreat/envkit/envkit"
 	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 )
@@ -42,7 +41,7 @@ func TestUvxInstallUpgradeUninstallStatus(t *testing.T) {
 	r := &uvxStubRunner{
 		out: "httpie v3.2.4\n- http\n- https\n- httpie\nmypy v1.13.0\n- mypy\n",
 	}
-	m := &envkit.Manager{Runner: r}
+	m := &packages.Manager{Runner: r}
 	prov := providers.UvxProvider{}
 	ctx := context.Background()
 

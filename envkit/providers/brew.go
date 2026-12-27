@@ -7,8 +7,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/mateothegreat/envkit/envkit"
 	"github.com/mateothegreat/envkit/envkit/packages"
+	"github.com/mateothegreat/envkit/envkit/util"
 )
 
 // BrewProvider manages formulae and casks through Homebrew (`brew`).
@@ -211,7 +211,11 @@ func (BrewProvider) Uninstall(ctx context.Context, m *packages.Manager, p packag
 //		Name:    "kube-capacity",
 //		Package: "robscott/tap/kube-capacity",
 //	})
-func (BrewProvider) Status(ctx context.Context, m *packages.Manager, p packages.Package) (bool, error) {
+func (BrewProvider) Status(
+	ctx context.Context,
+	m *packages.Manager,
+	p packages.Package,
+) (bool, error) {
 	memoKey := "brew list --versions"
 	queryArgs := []string{"list", "--versions"}
 	if p.Cask {
@@ -255,7 +259,12 @@ func (BrewProvider) Status(ctx context.Context, m *packages.Manager, p packages.
 //
 // Returns nil on success, the error from `brew tap`, the original `brew` error
 // if `brew trust` fails, or the retry error.
-func brewTapAndRun(ctx context.Context, m *packages.Manager, p packages.Package, verb string) error {
+func brewTapAndRun(
+	ctx context.Context,
+	m *packages.Manager,
+	p packages.Package,
+	verb string,
+) error {
 	if p.Tap != "" {
 		if _, err := m.Exec(ctx, "brew", "tap", p.Tap); err != nil {
 			return err
@@ -268,9 +277,9 @@ func brewTapAndRun(ctx context.Context, m *packages.Manager, p packages.Package,
 	args = append(args, p.PkgName())
 
 	// For install/upgrade, suppress stderr to hide "already installed" advisories.
-	var oldRunner envkit.Runner
+	var oldRunner util.Runner
 	if verb == "install" || verb == "upgrade" {
-		if er, ok := m.Runner.(envkit.ExecRunner); ok {
+		if er, ok := m.Runner.(util.ExecRunner); ok {
 			oldRunner = m.Runner
 			er.Stderr = nil // Suppress stderr so brew's informational messages don't print
 			m.Runner = er

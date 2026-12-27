@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"text/template"
 
-	"github.com/mateothegreat/envkit/envkit/packages"
+	"github.com/mateothegreat/envkit/envkit/dotfiles"
 	"github.com/mateothegreat/envkit/envkit/util"
 )
 
@@ -45,10 +45,10 @@ func NewDotfilesManager(dryRun bool) *DotfilesManager {
 // Arguments:
 //   - d: dotfile entry to check
 //
-// Returns a [packages.DotfileCheckResult] with status and details (source, target,
+// Returns a [dotfiles.DotfileCheckResult] with status and details (source, target,
 // symlink target when applicable, file hashes when checking for drift).
-func (dm *DotfilesManager) CheckStatus(d packages.Dotfile) packages.DotfileCheckResult {
-	result := packages.DotfileCheckResult{
+func (dm *DotfilesManager) CheckStatus(d dotfiles.Dotfile) dotfiles.DotfileCheckResult {
+	result := dotfiles.DotfileCheckResult{
 		Dotfile: d,
 		Details: make(map[string]any),
 	}
@@ -70,11 +70,11 @@ func (dm *DotfilesManager) CheckStatus(d packages.Dotfile) packages.DotfileCheck
 	sourceInfo, err := os.Lstat(source)
 	if err != nil {
 		if os.IsNotExist(err) {
-			result.Status = packages.DotfileMissing
+			result.Status = dotfiles.DotfileMissing
 			result.Details["reason"] = "source does not exist"
 			return result
 		}
-		result.Status = packages.DotfileError
+		result.Status = dotfiles.DotfileError
 		result.Error = fmt.Errorf("stat source: %w", err)
 		return result
 	}
@@ -84,11 +84,11 @@ func (dm *DotfilesManager) CheckStatus(d packages.Dotfile) packages.DotfileCheck
 	targetInfo, err := os.Lstat(target)
 	if err != nil {
 		if os.IsNotExist(err) {
-			result.Status = packages.DotfileUnlinked
+			result.Status = dotfiles.DotfileUnlinked
 			result.Details["reason"] = "target does not exist"
 			return result
 		}
-		result.Status = packages.DotfileError
+		result.Status = dotfiles.DotfileError
 		result.Error = fmt.Errorf("stat target: %w", err)
 		return result
 	}
@@ -98,7 +98,7 @@ func (dm *DotfilesManager) CheckStatus(d packages.Dotfile) packages.DotfileCheck
 		// Target is a symlink; check if it points to source
 		linkTarget, err := os.Readlink(target)
 		if err != nil {
-			result.Status = packages.DotfileError
+			result.Status = dotfiles.DotfileError
 			result.Error = fmt.Errorf("readlink target: %w", err)
 			return result
 		}
@@ -115,12 +115,12 @@ func (dm *DotfilesManager) CheckStatus(d packages.Dotfile) packages.DotfileCheck
 		absLinkTarget, _ = filepath.Abs(absLinkTarget)
 
 		if absSource == absLinkTarget {
-			result.Status = packages.DotfileLinked
+			result.Status = dotfiles.DotfileLinked
 			return result
 		}
 
 		// Symlink points elsewhere
-		result.Status = packages.DotfileDrift
+		result.Status = dotfiles.DotfileDrift
 		result.Details["reason"] = "symlink points elsewhere"
 		return result
 	}
@@ -128,7 +128,7 @@ func (dm *DotfilesManager) CheckStatus(d packages.Dotfile) packages.DotfileCheck
 	// Target is a regular file or directory (not a symlink)
 	if d.Link {
 		// We expect a symlink but got a regular file
-		result.Status = packages.DotfileDrift
+		result.Status = dotfiles.DotfileDrift
 		result.Details["reason"] = "expected symlink but target is regular file/directory"
 		return result
 	}
@@ -136,7 +136,7 @@ func (dm *DotfilesManager) CheckStatus(d packages.Dotfile) packages.DotfileCheck
 	// We expect a copy (not symlink), and target is regular; check if content matches
 	if targetInfo.IsDir() && sourceInfo.IsDir() {
 		// Both are directories; too complex to compare deeply, assume copied
-		result.Status = packages.DotfileCopied
+		result.Status = dotfiles.DotfileCopied
 		return result
 	}
 
@@ -148,16 +148,16 @@ func (dm *DotfilesManager) CheckStatus(d packages.Dotfile) packages.DotfileCheck
 		result.Details["target_hash"] = targetHash
 
 		if sourceHash != "" && targetHash != "" && sourceHash == targetHash {
-			result.Status = packages.DotfileCopied
+			result.Status = dotfiles.DotfileCopied
 			return result
 		}
 
-		result.Status = packages.DotfileDrift
+		result.Status = dotfiles.DotfileDrift
 		result.Details["reason"] = "copied file content differs"
 		return result
 	}
 
-	result.Status = packages.DotfileDrift
+	result.Status = dotfiles.DotfileDrift
 	result.Details["reason"] = "source and target type mismatch (file vs directory)"
 	return result
 }
@@ -172,7 +172,7 @@ func (dm *DotfilesManager) CheckStatus(d packages.Dotfile) packages.DotfileCheck
 //
 // Returns an error if the operation fails (file I/O, permission issues, etc.).
 // If DryRun is true, prints the planned action but does not modify disk.
-func (dm *DotfilesManager) Link(d Dotfile, backup bool) error {
+func (dm *DotfilesManager) Link(d dotfiles.Dotfile, backup bool) error {
 	source := util.ExpandTilde(d.Source)
 	if s, err := filepath.Abs(source); err == nil {
 		source = s
@@ -240,7 +240,7 @@ func (dm *DotfilesManager) Link(d Dotfile, backup bool) error {
 //
 // Returns an error if the operation fails.
 // If DryRun is true, prints the planned action but does not modify disk.
-func (dm *DotfilesManager) Unlink(d Dotfile, restoreBackup bool) error {
+func (dm *DotfilesManager) Unlink(d dotfiles.Dotfile, restoreBackup bool) error {
 	target := util.ExpandTilde(d.Target)
 	if t, err := filepath.Abs(target); err == nil {
 		target = t

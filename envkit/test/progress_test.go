@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mateothegreat/envkit/envkit"
 	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 )
@@ -21,7 +20,7 @@ func (failRunner) Run(_ context.Context, name string, args ...string) (string, e
 
 func TestProgressReportsFailureAndCollectsErrors(t *testing.T) {
 	var progress bytes.Buffer
-	m := &envkit.Manager{
+	m := &packages.Manager{
 		Runner:    failRunner{},
 		Providers: providers.All(),
 		Log:       io.Discard,
@@ -51,7 +50,7 @@ func TestProgressReportsFailureAndCollectsErrors(t *testing.T) {
 func TestInstallReportsAlreadyInstalledVsInstalled(t *testing.T) {
 	r := &FakeRunner{}
 	var progress bytes.Buffer
-	m := &envkit.Manager{
+	m := &packages.Manager{
 		Runner:    r,
 		Providers: providers.All(),
 		Progress:  &progress,

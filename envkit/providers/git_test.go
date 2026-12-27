@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mateothegreat/envkit/envkit"
 	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
@@ -54,7 +53,7 @@ func TestGitCheckURL(t *testing.T) {
 func TestGitInstallUpgradeStatusUninstallSaved(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "fzf-tab")
 	r := &recordRunner{}
-	m := &envkit.Manager{Runner: r}
+	m := &packages.Manager{Runner: r}
 	p := packages.Package{
 		Name:     "fzf-tab",
 		Provider: "git",
@@ -123,7 +122,7 @@ func TestGitInstallUpgradeStatusUninstallSaved(t *testing.T) {
 
 func TestGitTempCheckoutRunsCommandsInRepoAndCleansUp(t *testing.T) {
 	r := &recordRunner{}
-	m := &envkit.Manager{
+	m := &packages.Manager{
 		Runner:    r,
 		Providers: All(),
 		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },
@@ -167,7 +166,7 @@ func TestGitTempCheckoutRunsCommandsInRepoAndCleansUp(t *testing.T) {
 
 func TestGitTempCheckoutSudoRunsSudoCommands(t *testing.T) {
 	r := &recordRunner{}
-	m := &envkit.Manager{
+	m := &packages.Manager{
 		Runner:    r,
 		Providers: All(),
 		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },

@@ -8,7 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mateothegreat/envkit/envkit"
 	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 )
@@ -47,7 +46,7 @@ func TestTier1ProviderInstalledVersions(t *testing.T) {
 	tmpGit := t.TempDir()
 	runner.outputs["git -C "+tmpGit+" describe --tags --always --abbrev=0"] = "v1.2.3\n"
 
-	mgr := &envkit.Manager{
+	mgr := &packages.Manager{
 		Runner:    runner,
 		Providers: providers.All(),
 		Workers:   4,
@@ -124,7 +123,7 @@ func TestShortVersionAndTier2ResolveVersion(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	mgr := &envkit.Manager{
+	mgr := &packages.Manager{
 		Providers: providers.All(),
 		LookPath: func(name string) (string, error) {
 			if name == "mygh" {

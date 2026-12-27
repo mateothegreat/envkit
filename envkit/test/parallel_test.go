@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mateothegreat/envkit/envkit"
 	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 )
@@ -37,7 +36,7 @@ func (s *sleepRunner) Run(_ context.Context, name string, args ...string) (strin
 
 func TestInstallRunsProvidersInParallel(t *testing.T) {
 	r := &sleepRunner{d: 200 * time.Millisecond}
-	m := &envkit.Manager{Runner: r, Providers: providers.All(), LookPath: NoLookPath}
+	m := &packages.Manager{Runner: r, Providers: providers.All(), LookPath: NoLookPath}
 	pkgs := []packages.Package{
 		{Name: "a", Provider: "brew", Executable: "a"},
 		{Name: "b", Provider: "npm", Executable: "b"},
@@ -59,7 +58,7 @@ func TestInstallRunsProvidersInParallel(t *testing.T) {
 func TestInstallParallelizesNonSerialProvider(t *testing.T) {
 	r := &sleepRunner{d: 200 * time.Millisecond}
 	var progress bytes.Buffer
-	m := &envkit.Manager{
+	m := &packages.Manager{
 		Runner:    r,
 		Providers: providers.All(),
 		Workers:   4,
@@ -87,7 +86,7 @@ func TestInstallParallelizesNonSerialProvider(t *testing.T) {
 func TestInstallSerializesBrewAndShowsPerProviderCounts(t *testing.T) {
 	r := &sleepRunner{d: 80 * time.Millisecond}
 	var progress bytes.Buffer
-	m := &envkit.Manager{
+	m := &packages.Manager{
 		Runner:    r,
 		Providers: providers.All(),
 		Workers:   4,

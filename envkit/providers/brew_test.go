@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mateothegreat/envkit/envkit"
 	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
@@ -44,7 +43,7 @@ func TestBrewProviderFormulaAndCask(t *testing.T) {
 			"brew list --cask --versions": "raycast 1.88.0\nfont-hack-nerd-font 3.4.0\n",
 		},
 	}
-	m := &envkit.Manager{Runner: fr, Providers: All()}
+	m := &packages.Manager{Runner: fr, Providers: All()}
 	ctx := context.Background()
 	bp := BrewProvider{}
 
@@ -132,7 +131,7 @@ func TestBrewProviderUntrustedTapAutoTrustsAndRetries(t *testing.T) {
 			),
 		},
 	}
-	m := &envkit.Manager{Runner: fr, Providers: All()}
+	m := &packages.Manager{Runner: fr, Providers: All()}
 	ctx := context.Background()
 	bp := BrewProvider{}
 

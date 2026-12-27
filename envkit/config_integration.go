@@ -6,6 +6,9 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/mateothegreat/envkit/envkit/conf"
+	"github.com/mateothegreat/envkit/envkit/dotfiles"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/go-config/config"
 	"github.com/mateothegreat/go-config/plugins/sources"
 )
@@ -35,10 +38,10 @@ type BaseConfig struct {
 	InstallPath string `yaml:"install_path,omitempty"`
 
 	// Packages is the list of package entries (from packages.yaml).
-	Packages []Package `yaml:"packages,omitempty"`
+	Packages []packages.Package `yaml:"packages,omitempty"`
 
 	// Dotfiles is the list of dotfile entries (from dotfiles.yaml).
-	Dotfiles []Dotfile `yaml:"dotfiles,omitempty"`
+	Dotfiles []dotfiles.Dotfile `yaml:"dotfiles,omitempty"`
 }
 
 // LoadBaseConfig loads the base configuration with optional auth settings from
@@ -105,7 +108,7 @@ func LoadBaseConfig(
 	// Merge dotfiles from optional secondary file
 	if dotfilesFile != "" {
 		dotCfg := &struct {
-			Dotfiles []Dotfile `yaml:"dotfiles"`
+			Dotfiles []dotfiles.Dotfile `yaml:"dotfiles"`
 		}{}
 		err := config.LoadWithPlugins(
 			config.FromYAML(sources.YAMLOpts{
@@ -126,9 +129,9 @@ func LoadBaseConfig(
 
 // mergePackages combines two package slices, with later entries overriding
 // earlier ones by label (name or executable).
-func mergePackages(base, overlay []Package) []Package {
+func mergePackages(base, overlay []packages.Package) []packages.Package {
 	// Build lookup by label for efficient merging
-	lookup := make(map[string]Package)
+	lookup := make(map[string]packages.Package)
 	for _, p := range base {
 		lookup[p.Label()] = p
 	}
@@ -139,7 +142,7 @@ func mergePackages(base, overlay []Package) []Package {
 	}
 
 	// Reconstruct merged slice, preserving base order then appending new
-	result := make([]Package, 0, len(lookup))
+	result := make([]packages.Package, 0, len(lookup))
 	seen := make(map[string]bool)
 
 	// First pass: keep base order
@@ -165,9 +168,9 @@ func mergePackages(base, overlay []Package) []Package {
 
 // mergeDotfiles combines two dotfile slices, with later entries overriding
 // earlier ones by name.
-func mergeDotfiles(base, overlay []Dotfile) []Dotfile {
+func mergeDotfiles(base, overlay []dotfiles.Dotfile) []dotfiles.Dotfile {
 	// Build lookup by name for efficient merging
-	lookup := make(map[string]Dotfile)
+	lookup := make(map[string]dotfiles.Dotfile)
 	for _, d := range base {
 		lookup[d.Name] = d
 	}
@@ -178,7 +181,7 @@ func mergeDotfiles(base, overlay []Dotfile) []Dotfile {
 	}
 
 	// Reconstruct merged slice, preserving base order then appending new
-	result := make([]Dotfile, 0, len(lookup))
+	result := make([]dotfiles.Dotfile, 0, len(lookup))
 	seen := make(map[string]bool)
 
 	// First pass: keep base order
@@ -202,23 +205,23 @@ func mergeDotfiles(base, overlay []Dotfile) []Dotfile {
 
 // ToConfig converts BaseConfig into a Config for compatibility with existing
 // code that expects the packages manifest structure.
-func (bc *BaseConfig) ToConfig() *Config {
-	return &Config{
-		InstallPath: bc.InstallPath,
-		Packages:    bc.Packages,
-		Dotfiles:    bc.Dotfiles,
+func (bc *BaseConfig) ToConfig() *conf.Config {
+	return &conf.Config{
+		Debug:        false,
+		Verbose:      false,
+		LogLevel:     "info",
+		PackagesPath: "~/.config/envkit/packages.yaml",
+		DotfilesPath: "~/.config/envkit/dotfiles.yaml",
+		Packages:     &packages.Config{Packages: bc.Packages},
+		Dotfiles:     &dotfiles.Config{Dotfiles: bc.Dotfiles},
 	}
 }
 
 // ToBaseConfig converts a Config into a BaseConfig with optional auth settings.
 func (c *Config) ToBaseConfig(auth *AuthConfig) *BaseConfig {
-	bc := &BaseConfig{
+	return &BaseConfig{
 		InstallPath: c.InstallPath,
 		Packages:    c.Packages,
 		Dotfiles:    c.Dotfiles,
 	}
-	if auth != nil {
-		bc.Auth = *auth
-	}
-	return bc
 }

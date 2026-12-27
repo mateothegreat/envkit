@@ -1,4 +1,4 @@
-package packages_test
+package packages
 
 import (
 	"context"
@@ -8,12 +8,13 @@ import (
 	"testing"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 )
 
 func TestValidateRejectsEmptyTag(t *testing.T) {
-	cfg := &envkit.Config{
-		Packages: []packages.Package{
+	cfg := &Config{
+		Packages: []Package{
 			{Name: "rg", Executable: "rg", Provider: "brew", Tags: []string{"cli", "   "}},
 		},
 	}

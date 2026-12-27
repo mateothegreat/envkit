@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mateothegreat/envkit/envkit"
 	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
@@ -25,7 +24,7 @@ func (r *curlRecRunner) Run(_ context.Context, name string, args ...string) (str
 
 func TestCurlInstallWithInterpreter(t *testing.T) {
 	r := &curlRecRunner{}
-	m := &envkit.Manager{
+	m := &packages.Manager{
 		Runner:    r,
 		Providers: All(),
 		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },
@@ -62,7 +61,7 @@ func TestCurlInstallWithInterpreter(t *testing.T) {
 
 func TestCurlInstallWithInterpreterArgs(t *testing.T) {
 	r := &curlRecRunner{}
-	m := &envkit.Manager{
+	m := &packages.Manager{
 		Runner:    r,
 		Providers: All(),
 		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },
@@ -99,7 +98,7 @@ func TestCurlInstallWithInterpreterMovesCwdBinaryToTarget(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	m := &envkit.Manager{
+	m := &packages.Manager{
 		Providers: All(),
 		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },
 	}
@@ -127,7 +126,7 @@ func TestCurlInstallWithInterpreterMovesCwdBinaryToTarget(t *testing.T) {
 func TestCurlInstallWithSudo(t *testing.T) {
 	// With interpreter: curl as user, interpreter under sudo.
 	r := &curlRecRunner{}
-	m := &envkit.Manager{
+	m := &packages.Manager{
 		Runner:    r,
 		Providers: All(),
 		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },
@@ -150,7 +149,7 @@ func TestCurlInstallWithSudo(t *testing.T) {
 
 	// Without interpreter: sudo mkdir, sudo curl, sudo chmod.
 	r2 := &curlRecRunner{}
-	m2 := &envkit.Manager{
+	m2 := &packages.Manager{
 		Runner:    r2,
 		Providers: All(),
 		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },

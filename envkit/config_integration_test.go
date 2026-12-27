@@ -4,6 +4,9 @@ import (
 	"context"
 	"os"
 	"testing"
+
+	"github.com/mateothegreat/envkit/envkit/dotfiles"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // TestLoadBaseConfig tests loading a consolidated base configuration.
@@ -78,14 +81,14 @@ dotfiles:
 
 // TestMergePackages tests merging two package lists.
 func TestMergePackages(t *testing.T) {
-	base := []Package{
+	base := []packages.Package{
 		{Name: "jq", Provider: "brew", Version: "1.7.0"},
 		{Name: "ripgrep", Provider: "brew"},
 	}
 
-	overlay := []Package{
+	overlay := []packages.Package{
 		{Name: "jq", Provider: "brew", Version: "1.7.1"}, // Override
-		{Name: "fzf", Provider: "brew"},                   // New entry
+		{Name: "fzf", Provider: "brew"},                  // New entry
 	}
 
 	merged := mergePackages(base, overlay)
@@ -95,7 +98,7 @@ func TestMergePackages(t *testing.T) {
 	}
 
 	// Check that jq was updated
-	var jq *Package
+	var jq *packages.Package
 	for i := range merged {
 		if merged[i].Name == "jq" {
 			jq = &merged[i]
@@ -110,7 +113,7 @@ func TestMergePackages(t *testing.T) {
 	}
 
 	// Check that ripgrep is preserved
-	var rg *Package
+	var rg *packages.Package
 	for i := range merged {
 		if merged[i].Name == "ripgrep" {
 			rg = &merged[i]
@@ -122,7 +125,7 @@ func TestMergePackages(t *testing.T) {
 	}
 
 	// Check that fzf is added
-	var fzf *Package
+	var fzf *packages.Package
 	for i := range merged {
 		if merged[i].Name == "fzf" {
 			fzf = &merged[i]
@@ -136,13 +139,13 @@ func TestMergePackages(t *testing.T) {
 
 // TestMergeDotfiles tests merging two dotfile lists.
 func TestMergeDotfiles(t *testing.T) {
-	base := []Dotfile{
+	base := []dotfiles.Dotfile{
 		{Name: "bashrc", Source: "~/dotfiles/bashrc", Target: "~/.bashrc", Link: true},
 		{Name: "vimrc", Source: "~/dotfiles/vimrc", Target: "~/.vimrc", Link: true},
 	}
 
-	overlay := []Dotfile{
-		{Name: "bashrc", Source: "~/new/bashrc", Target: "~/.bashrc", Link: true}, // Override
+	overlay := []dotfiles.Dotfile{
+		{Name: "bashrc", Source: "~/new/bashrc", Target: "~/.bashrc", Link: true},   // Override
 		{Name: "zshrc", Source: "~/dotfiles/zshrc", Target: "~/.zshrc", Link: true}, // New
 	}
 
@@ -153,7 +156,7 @@ func TestMergeDotfiles(t *testing.T) {
 	}
 
 	// Check that bashrc was updated
-	var bashrc *Dotfile
+	var bashrc *dotfiles.Dotfile
 	for i := range merged {
 		if merged[i].Name == "bashrc" {
 			bashrc = &merged[i]
@@ -168,7 +171,7 @@ func TestMergeDotfiles(t *testing.T) {
 	}
 
 	// Check that vimrc is preserved
-	var vimrc *Dotfile
+	var vimrc *dotfiles.Dotfile
 	for i := range merged {
 		if merged[i].Name == "vimrc" {
 			vimrc = &merged[i]
@@ -180,7 +183,7 @@ func TestMergeDotfiles(t *testing.T) {
 	}
 
 	// Check that zshrc is added
-	var zshrc *Dotfile
+	var zshrc *dotfiles.Dotfile
 	for i := range merged {
 		if merged[i].Name == "zshrc" {
 			zshrc = &merged[i]
@@ -196,10 +199,10 @@ func TestMergeDotfiles(t *testing.T) {
 func TestToConfig(t *testing.T) {
 	bc := &BaseConfig{
 		InstallPath: "~/.local/bin",
-		Packages: []Package{
+		Packages: []packages.Package{
 			{Name: "jq", Provider: "brew"},
 		},
-		Dotfiles: []Dotfile{
+		Dotfiles: []dotfiles.Dotfile{
 			{Name: "bashrc", Source: "~/dotfiles/bashrc", Target: "~/.bashrc"},
 		},
 	}
@@ -221,10 +224,10 @@ func TestToConfig(t *testing.T) {
 func TestToBaseConfig(t *testing.T) {
 	cfg := &Config{
 		InstallPath: "~/.local/bin",
-		Packages: []Package{
+		Packages: []packages.Package{
 			{Name: "jq", Provider: "brew"},
 		},
-		Dotfiles: []Dotfile{
+		Dotfiles: []dotfiles.Dotfile{
 			{Name: "bashrc", Source: "~/dotfiles/bashrc", Target: "~/.bashrc"},
 		},
 	}
