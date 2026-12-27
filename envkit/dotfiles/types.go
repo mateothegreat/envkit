@@ -1,4 +1,3 @@
-// Package dotfiles re-exports types from parent envkit package for internal use.
 package dotfiles
 
 import "github.com/mateothegreat/envkit/envkit"

@@ -1,4 +1,3 @@
-// Package dotfiles utility functions for path expansion, file operations, and drift detection.
 package dotfiles
 
 import (

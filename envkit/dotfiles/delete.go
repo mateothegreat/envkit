@@ -1,6 +1,3 @@
-// Package dotfiles profile deletion: permanently removes the target directories
-// of a profile's rules after they were uninstalled, and removes the profile from
-// dotfiles.yaml.
 package dotfiles
 
 import (

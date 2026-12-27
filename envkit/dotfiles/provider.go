@@ -1,4 +1,3 @@
-// Package dotfiles provider interface and implementations.
 package dotfiles
 
 import (

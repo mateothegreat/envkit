@@ -1,4 +1,72 @@
-// Package dotfiles configuration loading and validation for standalone dotfiles.yaml.
+// Package dotfiles links, manages, syncs, and publishes configuration files.
+//
+// A dotfile is a user configuration file (typically in the home directory or
+// XDG directories) tracked in a git repository. This package allows users to
+// version-control their dotfiles, install them on new machines, track local
+// edits, push changes back to the repository, and pull updates.
+//
+// A dotfile entry declares a source repository (local path or remote git URL)
+// and one or more profiles. Each profile defines rules: which files or
+// directories from the source to link (symlink) or copy to their targets
+// (usually in the home directory). Rules can apply templates, set file modes,
+// run post-install commands, and back up existing targets.
+//
+// # Core types and functions
+//
+// [Config] loads the dotfiles manifest from YAML. [Manager] checks the status
+// of dotfiles on the current machine, links them, unlinks them, and syncs
+// changes. [PullDotfile] updates a repository from its remote branch. [PushDotfile]
+// publishes local changes back to the remote. [CommitDotfile] stages and
+// commits local edits.
+//
+// Profile rules are installed with [Manager.InstallRules], synced with
+// [Manager.SyncRule], and uninstalled with [Manager.UninstallRules]. Individual
+// rule status is checked with [Manager.CheckRule]. Repositories are cloned on
+// demand by [EnsureSource] when their source does not exist yet.
+//
+// # Providers
+//
+// A dotfile's source can come from a local path (local provider), a git
+// repository (git or github providers), or an HTTP URL (curl provider). The
+// provider is chosen based on the Provider field or inferred from the Source.
+// The [Provider] interface abstracts fetching the source and discovering its
+// path.
+//
+// # Profiles and rules
+//
+// A [Profile] is a named set of [Rule]s that apply to a dotfile. Each
+// [Rule] specifies a Source path within the dotfile repository, a Target
+// path where it should be linked or copied, and optional mode, template,
+// commands, and backup settings.
+//
+// Rules are applied in profile order. A symlink rule installs a symbolic link
+// pointing to the source (read-only files in the home directory reflect changes
+// in the repository). A copy rule duplicates the source to the target (useful
+// for executable scripts or mutable config files). Template rules expand
+// variables in the source before copying.
+//
+// # Status and drift detection
+//
+// [Manager.Check] reports a dotfile's current state: linked (symlink correct),
+// copied (copy matches source), unlinked (target missing), drifted (target
+// exists but is incorrect), missing (source not found), or error. [RuleStatus]
+// constants describe individual rule outcomes during install, uninstall, or
+// sync.
+//
+// # Syncing changes
+//
+// A dotfile entry can be used for two-way syncing: users edit config files
+// in their home directory, and [Manager.SyncRule] copies edited files back to
+// the repository source, optionally [CommitDotfile] with a generated message,
+// and [PushDotfile] them to the remote. The process includes conflict detection,
+// gitignore respect, and template re-application on round-trip.
+//
+// # Watch mode
+//
+// File watchers monitor rules or entire profiles for changes. When a source
+// is modified, rules are re-installed. When a target is modified, the change
+// can be synced back to the source and committed. Watch mode is used by the
+// CLI's watch and sync commands to provide live feedback during development.
 package dotfiles
 
 import (

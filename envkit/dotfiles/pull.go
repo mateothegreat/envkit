@@ -1,4 +1,3 @@
-// Package dotfiles provides Pull operations for dotfiles repositories.
 package dotfiles
 
 import (

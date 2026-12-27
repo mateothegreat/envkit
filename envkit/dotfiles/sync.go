@@ -1,5 +1,3 @@
-// Package dotfiles sync: copy installed targets back into the dotfiles
-// repository and commit the result.
 package dotfiles
 
 import (

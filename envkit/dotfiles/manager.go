@@ -1,4 +1,3 @@
-// Package dotfiles manager for linking, unlinking, and status checking dotfiles.
 package dotfiles
 
 import (

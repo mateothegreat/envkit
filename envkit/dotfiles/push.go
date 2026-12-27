@@ -1,4 +1,3 @@
-// Package dotfiles provides Push operations for dotfiles repositories.
 package dotfiles
 
 import (

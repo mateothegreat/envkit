@@ -1,5 +1,3 @@
-// Package dotfiles profile reporting: builds a read-only summary of the profiles
-// declared in dotfiles.yaml, including per-rule on-disk state and aggregate stats.
 package dotfiles
 
 import (

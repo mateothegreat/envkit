@@ -1,4 +1,3 @@
-// Package dotfiles profile rule installation and shell command execution.
 package dotfiles
 
 import (
