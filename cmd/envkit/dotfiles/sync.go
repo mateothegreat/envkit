@@ -52,7 +52,7 @@ With names, only those dotfiles are watched. The command runs until Ctrl+C.`,
 				return fmt.Errorf("--push requires --commit")
 			}
 
-			selected, err := selectForPush(opts.Config.Dotfiles, args)
+			selected, err := selectDotfiles(opts.Config.Dotfiles, args, "")
 			if err != nil {
 				return err
 			}

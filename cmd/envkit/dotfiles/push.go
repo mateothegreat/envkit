@@ -15,6 +15,7 @@ func newPushCmd(opts *Options) *cobra.Command {
 	var message string
 	var branch string
 	var force bool
+	var profile string
 
 	cmd := &cobra.Command{
 		Use:   "push [name...]",
@@ -51,7 +52,7 @@ With names, only those dotfiles are pushed. Without names, all are.`,
 				out.warn("WARNING: Using --force flag for git push (dangerous!)")
 			}
 
-			selected, err := selectForPush(opts.Config.Dotfiles, args)
+			selected, err := selectDotfiles(opts.Config.Dotfiles, args, profile)
 			if err != nil {
 				return err
 			}
@@ -106,35 +107,50 @@ With names, only those dotfiles are pushed. Without names, all are.`,
 	}
 
 	cmd.Flags().StringVarP(&message, "message", "m", "", "commit message (required)")
+	cmd.Flags().StringVar(&profile, "profile", "", "push only dotfiles that define this profile")
 	cmd.Flags().StringVar(&branch, "branch", "", "push to specific branch (optional, defaults to current branch)")
 	cmd.Flags().BoolVar(&force, "force", false, "force push with git push --force (dangerous!)")
 
 	return cmd
 }
 
-// selectForPush returns the dotfiles to push: the named ones, or all of them
-// when no names are given. A name that matches no dotfile is an error.
-func selectForPush(dotfiles []*dfpkg.Dotfile, names []string) ([]*dfpkg.Dotfile, error) {
-	if len(names) == 0 {
-		return dotfiles, nil
+// selectDotfiles returns the dotfiles to push. Names select dotfiles by name;
+// without names all dotfiles are considered. With profile set, only dotfiles
+// that define that profile are kept. A name that matches no dotfile is an
+// error, and so is a profile that no selected dotfile defines.
+func selectDotfiles(dotfiles []*dfpkg.Dotfile, names []string, profile string) ([]*dfpkg.Dotfile, error) {
+	selected := dotfiles
+	if len(names) > 0 {
+		byName := make(map[string]*dfpkg.Dotfile, len(dotfiles))
+		for _, d := range dotfiles {
+			byName[d.Name] = d
+		}
+		selected = nil
+		var unknown []string
+		for _, name := range names {
+			d, ok := byName[name]
+			if !ok {
+				unknown = append(unknown, name)
+				continue
+			}
+			selected = append(selected, d)
+		}
+		if len(unknown) > 0 {
+			return nil, fmt.Errorf("unknown dotfile(s): %s", strings.Join(unknown, ", "))
+		}
 	}
 
-	byName := make(map[string]*dfpkg.Dotfile, len(dotfiles))
-	for _, d := range dotfiles {
-		byName[d.Name] = d
+	if profile == "" {
+		return selected, nil
 	}
-	var selected []*dfpkg.Dotfile
-	var unknown []string
-	for _, name := range names {
-		d, ok := byName[name]
-		if !ok {
-			unknown = append(unknown, name)
-			continue
+	var withProfile []*dfpkg.Dotfile
+	for _, d := range selected {
+		if d.Profiles[profile] != nil {
+			withProfile = append(withProfile, d)
 		}
-		selected = append(selected, d)
 	}
-	if len(unknown) > 0 {
-		return nil, fmt.Errorf("unknown dotfile(s): %s", strings.Join(unknown, ", "))
+	if len(withProfile) == 0 {
+		return nil, fmt.Errorf("no dotfile defines profile %q", profile)
 	}
-	return selected, nil
+	return withProfile, nil
 }

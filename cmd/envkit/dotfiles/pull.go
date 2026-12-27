@@ -12,6 +12,7 @@ import (
 
 func newPullCmd(opts *Options) *cobra.Command {
 	var branch string
+	var profile string
 
 	cmd := &cobra.Command{
 		Use:   "pull [name...]",
@@ -32,27 +33,9 @@ Skip providers: local, curl (no git repository)`,
 				return fmt.Errorf("invalid configuration: %w", err)
 			}
 
-			// Select dotfiles
-			var selected []*dfpkg.Dotfile
-			if len(args) > 0 {
-				// If names given, pull only specified dotfiles
-				nameMap := make(map[string]bool)
-				for _, name := range args {
-					nameMap[name] = true
-				}
-				for _, d := range opts.Config.Dotfiles {
-					if nameMap[d.Name] {
-						selected = append(selected, d)
-					}
-				}
-			} else {
-				// If no names given, pull all git-based dotfiles
-				for _, d := range opts.Config.Dotfiles {
-					provider := d.ProviderOrDefault()
-					if provider == "git" || provider == "github" {
-						selected = append(selected, d)
-					}
-				}
+			selected, err := selectDotfiles(opts.Config.Dotfiles, args, profile)
+			if err != nil {
+				return err
 			}
 
 			// Pull each dotfile
@@ -95,6 +78,7 @@ Skip providers: local, curl (no git repository)`,
 		},
 	}
 
+	cmd.Flags().StringVar(&profile, "profile", "", "pull only dotfiles that define this profile")
 	cmd.Flags().StringVar(&branch, "branch", "", "pull from specific branch (optional, defaults to current branch)")
 
 	return cmd
