@@ -6,7 +6,7 @@ import "runtime/debug"
 // Rewritten in place by scripts/update-version.sh during `make release`. When
 // empty, buildVersion derives the version from the Go build info instead.
 // Changing its format affects the `envkit {{.Version}}` output template.
-var version string
+var version = "0.20.0"
 
 // buildVersion returns the release version when one is set, otherwise the
 // version recorded in the binary's build info.
