@@ -171,7 +171,7 @@ type wizardModel struct {
 	stage     wizardStage
 	cfg       *envkit.Config
 	existing  map[string]bool
-	provProvs map[string]envkit.Provider
+	provProvs map[string]packages.Provider
 	provCount map[string]int
 
 	// Provider selector state.
