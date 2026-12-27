@@ -229,6 +229,8 @@ func installWithWatch(ctx context.Context, cmd *cobra.Command, out printer, mgr 
 			if err := doInstall(ctx, out, mgr, selected); err != nil {
 				out.fail("re-install failed: %v", err)
 			}
+			// Ignore filesystem events for 2s after install to avoid self-triggering
+			watcher.IgnoreFor(2 * time.Second)
 		}
 	}
 }
@@ -289,6 +291,8 @@ func installProfileWithWatch(ctx context.Context, cmd *cobra.Command, out printe
 			if err := installProfile(cmd, out, mgr, dotfiles, profile, names); err != nil {
 				out.fail("re-install failed: %v", err)
 			}
+			// Ignore filesystem events for 2s after install to avoid self-triggering
+			watcher.IgnoreFor(2 * time.Second)
 		}
 	}
 }

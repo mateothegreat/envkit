@@ -13,11 +13,13 @@ import (
 
 // FileWatcher watches directories for file changes with debouncing.
 type FileWatcher struct {
-	watcher   *fsnotify.Watcher
-	debounce  time.Duration
-	onChange  chan struct{}
-	done      chan struct{}
-	lastEvent time.Time
+	watcher          *fsnotify.Watcher
+	debounce         time.Duration
+	onChange         chan struct{}
+	done             chan struct{}
+	lastEvent        time.Time
+	ignoreUntil      time.Time
+	ignoreLock       chan struct{} // signal to hold off events
 }
 
 // NewFileWatcher creates a watcher for the given paths with debounce delay.
@@ -33,6 +35,7 @@ func NewFileWatcher(debounce time.Duration) (*FileWatcher, error) {
 		debounce: debounce,
 		onChange: make(chan struct{}, 1),
 		done:     make(chan struct{}),
+		ignoreLock: make(chan struct{}, 1),
 	}, nil
 }
 
@@ -70,6 +73,7 @@ func (fw *FileWatcher) Watch(ctx context.Context) <-chan struct{} {
 	go func() {
 		debounceTimer := time.NewTimer(0)
 		debounceTimer.Stop() // Don't fire immediately
+		fw.ignoreLock <- struct{}{} // Initial permit
 
 		for {
 			select {
@@ -83,16 +87,23 @@ func (fw *FileWatcher) Watch(ctx context.Context) <-chan struct{} {
 				if !ok {
 					return
 				}
-				// Ignore events on the watched path itself; we care about its contents
-				// Trigger debounce timer
-				debounceTimer.Stop()
-				debounceTimer = time.AfterFunc(fw.debounce, func() {
-					select {
-					case fw.onChange <- struct{}{}:
-					default:
-						// Channel full; skip
-					}
-				})
+
+				// Check if we're in ignore window (after install completed)
+				select {
+				case <-fw.ignoreLock:
+					// Permit available; process event
+					fw.ignoreLock <- struct{}{} // Return permit
+					debounceTimer.Stop()
+					debounceTimer = time.AfterFunc(fw.debounce, func() {
+						select {
+						case fw.onChange <- struct{}{}:
+						default:
+							// Channel full; skip
+						}
+					})
+				default:
+					// No permit; event ignored (we're in grace period)
+				}
 			case err, ok := <-fw.watcher.Errors:
 				if !ok {
 					return
@@ -104,4 +115,22 @@ func (fw *FileWatcher) Watch(ctx context.Context) <-chan struct{} {
 	}()
 
 	return fw.onChange
+}
+
+// IgnoreFor pauses event notifications for the specified duration.
+// Used after install completes to avoid retriggering on the files we just changed.
+func (fw *FileWatcher) IgnoreFor(d time.Duration) {
+	go func() {
+		// Drain the permit
+		select {
+		case <-fw.ignoreLock:
+		default:
+		}
+		// Wait, then restore permit
+		time.Sleep(d)
+		select {
+		case fw.ignoreLock <- struct{}{}:
+		default:
+		}
+	}()
 }
