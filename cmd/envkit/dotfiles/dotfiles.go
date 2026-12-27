@@ -111,6 +111,7 @@ func NewCmd(opts *Options) *cobra.Command {
 		newInstallCmd(opts),
 		newListCmd(opts),
 		newPushCmd(opts),
+		newSyncCmd(opts),
 		newPullCmd(opts),
 		newProfilesCmd(opts),
 		newStatusCmd(opts),
