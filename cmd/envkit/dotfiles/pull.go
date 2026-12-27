@@ -74,7 +74,7 @@ Skip providers: local, curl (no git repository)`,
 				} else {
 					out.ok("%s: %s", d.Name, status)
 					switch status {
-					case "pulled":
+					case "pulled", "cloned":
 						pulled++
 					default:
 						skipped++

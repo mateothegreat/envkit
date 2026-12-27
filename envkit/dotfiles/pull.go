@@ -2,6 +2,7 @@
 package dotfiles
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/go-git/go-git/v5"
@@ -27,6 +28,15 @@ func PullDotfile(dotfile *Dotfile, opts PullOptions) (string, error) {
 
 	// Get source path - defaults to Target if Source is empty
 	sourcePath := ExpandPath(dotfile.SourceOrTarget())
+
+	// First pull on this machine: clone instead of pulling
+	cloned, err := EnsureSource(context.Background(), dotfile, opts.DryRun)
+	if err != nil {
+		return "", err
+	}
+	if cloned {
+		return "cloned", nil
+	}
 
 	// Verify source exists
 	if !PathExists(sourcePath) {

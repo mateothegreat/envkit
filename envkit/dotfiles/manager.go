@@ -122,6 +122,10 @@ func (m *Manager) Check(ctx context.Context, dotfile *Dotfile) *CheckResult {
 
 // Link creates a symlink or copy of the dotfile at target.
 func (m *Manager) Link(ctx context.Context, dotfile *Dotfile) error {
+	if _, err := EnsureSource(ctx, dotfile, m.DryRun); err != nil {
+		return fmt.Errorf("fetch %s: %w", dotfile.Name, err)
+	}
+
 	sourcePath := ExpandPath(dotfile.SourceOrTarget())
 	targetPath := ExpandPath(dotfile.Target)
 

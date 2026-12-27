@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // Provider defines the interface for dotfile source providers.
@@ -71,37 +72,19 @@ func (p *GitProvider) Fetch(ctx context.Context, dotfile *Dotfile) error {
 	}
 
 	// Clone the repository
-	sourceDir := filepath.Dir(sourcePath)
-	if err := EnsureDir(sourceDir); err != nil {
+	if err := EnsureDir(filepath.Dir(sourcePath)); err != nil {
 		return fmt.Errorf("create directory: %w", err)
 	}
 
-	url := dotfile.URL
-	version := dotfile.VersionOrLatest()
-	
-	// Try cloning with the specific branch/tag first
-	cmd := exec.CommandContext(ctx, "git", "clone", "--branch", version, url, sourcePath)
-	if err := cmd.Run(); err != nil {
-		// If cloning with --branch fails, try without it (lets git pick default branch)
-		cmd = exec.CommandContext(ctx, "git", "clone", url, sourcePath)
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("git clone: %w", err)
-		}
-		
-		// After successful clone, checkout the requested version if it differs
-		if version != "" {
-			checkoutCmd := exec.CommandContext(ctx, "git", "-C", sourcePath, "checkout", version)
-			if err := checkoutCmd.Run(); err != nil {
-				// If checkout fails, it's not critical—branch/tag may not exist
-				// but the repository is cloned and functional
-			}
-		}
+	args := []string{"clone", "--branch", dotfile.VersionOrLatest(), dotfile.URL, sourcePath}
+	out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git clone: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 
-	// Verify .git directory exists after clone
-	gitDir := filepath.Join(sourcePath, ".git")
-	if _, err := os.Stat(gitDir); err != nil {
-		return fmt.Errorf("git repository not fully initialized; .git directory missing at %s", sourcePath)
+	// A clone must keep its .git directory; without it the source is not a repo.
+	if _, err := os.Stat(filepath.Join(sourcePath, ".git")); err != nil {
+		return fmt.Errorf("git clone left no .git directory at %s: %w", sourcePath, err)
 	}
 
 	return nil
@@ -114,6 +97,31 @@ func (p *GitProvider) GetSourcePath(dotfile *Dotfile) (string, error) {
 		return "", fmt.Errorf("repository not found: %s", sourcePath)
 	}
 	return sourcePath, nil
+}
+
+// EnsureSource clones the repository of a git-based dotfile when its source
+// path does not exist yet. Local and other non-git providers, and sources that
+// already exist, are left alone. It reports whether a clone ran. In dry-run
+// mode it prints the clone command instead of running it.
+func EnsureSource(ctx context.Context, dotfile *Dotfile, dryRun bool) (bool, error) {
+	if p := dotfile.ProviderOrDefault(); p != "git" && p != "github" {
+		return false, nil
+	}
+
+	sourcePath := ExpandPath(dotfile.SourceOrTarget())
+	if PathExists(sourcePath) {
+		return false, nil
+	}
+
+	if dryRun {
+		fmt.Printf("[dry-run] git clone --branch %s %s %s\n", dotfile.VersionOrLatest(), dotfile.URL, sourcePath)
+		return false, nil
+	}
+
+	if err := (&GitProvider{}).Fetch(ctx, dotfile); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // NewProvider creates a provider for the given dotfile.

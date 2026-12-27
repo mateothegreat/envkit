@@ -49,6 +49,10 @@ func (m *Manager) InstallRules(ctx context.Context, dotfile *Dotfile, profile st
 		return nil, fmt.Errorf("dotfile %q has no profile %q", dotfile.Name, profile)
 	}
 
+	if _, err := EnsureSource(ctx, dotfile, m.DryRun); err != nil {
+		return nil, fmt.Errorf("fetch %s: %w", dotfile.Name, err)
+	}
+
 	repo := ExpandPath(dotfile.SourceOrTarget())
 	var results []RuleResult
 	var errs []error
