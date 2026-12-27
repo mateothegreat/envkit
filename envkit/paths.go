@@ -19,9 +19,9 @@ const (
 )
 
 var (
-	DefaultPathOptions       = util.DefaultPathOptions
-	SearchDirs              = util.SearchDirs
-	ResolvePackagesFile     = util.ResolvePackagesFile
-	ResolveConfigDir        = util.ResolveConfigDir
-	PackagesFileCandidates  = util.PackagesFileCandidates
+	DefaultPathOptions     = util.DefaultPathOptions
+	SearchDirs             = util.SearchDirs
+	ResolvePackagesFile    = util.ResolvePackagesFile
+	ResolveConfigDir       = util.ResolveConfigDir
+	PackagesFileCandidates = util.PackagesFileCandidates
 )

@@ -45,10 +45,14 @@ type (
 // All Package fields and core methods (Label, VersionOrLatest, PkgName, BinName)
 // are defined in envkit/packages/package.go. Config-specific methods like
 // HasAnyTag and MatchesQuery are defined here.
-type Package = packages.Package
-
-// Dependency is an alias to packages.Dependency.
-type Dependency = packages.Dependency
+type (
+	Package    = packages.Package
+	Dependency = packages.Dependency
+	Dotfile    = packages.Dotfile
+	Runner     = packages.Runner
+	ExecRunner = packages.ExecRunner
+	DirRunner  = packages.DirRunner
+)
 
 // Re-exported constants and variables.
 const (
