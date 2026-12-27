@@ -81,8 +81,9 @@ type Dotfile struct {
 	// Example: "dev" profile with dev-specific rules, "prod" for production.
 	Profiles map[string]*Profile `yaml:"profiles,omitempty"`
 
-	// Watch, when true, monitors the target directory for changes and retriggers
-	// the install when a modification is detected. Can be overridden at rule level.
+	// Watch, when true, makes `install --profile` keep running and monitor the
+	// source of every rule of this dotfile, re-applying a rule when its source
+	// changes. A single rule can opt in with its own Watch field instead.
 	Watch bool `yaml:"watch,omitempty"`
 }
 
@@ -119,8 +120,9 @@ type Rule struct {
 	// Backup, when true, saves the original target to `<target>.bak`.
 	Backup bool `yaml:"backup,omitempty"`
 
-	// Watch, when true, monitors the rule's target for changes and retriggers
-	// the install. Overrides the dotfile-level Watch setting when explicitly set.
+	// Watch, when true, makes `install --profile` keep running and monitor
+	// this rule's source, re-applying the rule when the source changes. It is
+	// implied by the dotfile-level and top-level watch settings.
 	Watch bool `yaml:"watch,omitempty"`
 
 	// Template, when true, processes the source file as a Go template using vars

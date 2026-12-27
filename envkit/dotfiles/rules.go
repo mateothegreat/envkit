@@ -62,13 +62,33 @@ func (m *Manager) InstallRules(ctx context.Context, dotfile *Dotfile, profile st
 	var results []RuleResult
 	var errs []error
 	for _, rule := range p.Rules {
-		res, err := m.installRule(ctx, repo, rule)
+		res, err := m.installRule(ctx, repo, rule, false)
 		results = append(results, res)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("rule %q: %w", rule.Source, err))
 		}
 	}
 	return results, errors.Join(errs...)
+}
+
+// SyncRule re-applies one rule after its source changed, so the target matches
+// the source again. It is what watch mode runs for a changed source.
+//
+// Unlike InstallRules, an existing target does not cause a skip:
+//   - A copy rule overwrites the target with the current source (rendered
+//     when the rule is a template) and applies the rule's mode.
+//   - A link rule whose target already points at the source writes nothing,
+//     because the symlink already shows the new content.
+//
+// In both cases the rule's commands run afterwards. A missing target is
+// installed as InstallRules would. No backup is taken, so the backup from the
+// first install is not replaced by every later change.
+//
+// Targets that SyncRule could not have created are left alone and reported as
+// skipped: a symlink at a copy rule's target, and anything other than the
+// expected symlink at a link rule's target.
+func (m *Manager) SyncRule(ctx context.Context, dotfile *Dotfile, rule *Rule) (RuleResult, error) {
+	return m.installRule(ctx, ExpandPath(dotfile.SourceOrTarget()), rule, true)
 }
 
 // RuleSourcePath returns the path a rule's source refers to: relative sources
@@ -89,18 +109,20 @@ func resolveRuleSource(repo string, rule *Rule) string {
 	return src
 }
 
-func (m *Manager) installRule(ctx context.Context, repo string, rule *Rule) (RuleResult, error) {
-	// Only "~" and absolute sources escape the repo; ExpandPath would make a
-	// relative path absolute against the working directory, so check first.
-	src := ExpandPath(rule.Source)
-	if !filepath.IsAbs(rule.Source) && !strings.HasPrefix(rule.Source, "~") {
-		src = filepath.Join(repo, rule.Source)
-	}
+// installRule installs one rule. With sync set it re-applies the rule over an
+// existing target instead of skipping it; see SyncRule.
+func (m *Manager) installRule(ctx context.Context, repo string, rule *Rule, sync bool) (RuleResult, error) {
+	src := resolveRuleSource(repo, rule)
 	dst := ExpandPath(rule.Target)
 	// A target that is an existing directory receives the source inside it,
 	// like `cp src dir/`.
 	if IsDirectory(dst) {
-		dst = filepath.Join(dst, filepath.Base(src))
+		inner := filepath.Join(dst, filepath.Base(src))
+		// On sync, a directory source that was first copied to dst itself
+		// (dst did not exist then) must go to dst again, not be nested in it.
+		if !sync || !IsDirectory(src) || PathExists(inner) {
+			dst = inner
+		}
 	}
 	res := RuleResult{Source: src, Target: dst}
 
@@ -108,6 +130,10 @@ func (m *Manager) installRule(ctx context.Context, repo string, rule *Rule) (Rul
 		res.Status = RuleSkipped
 		res.Reason = "source not found"
 		return res, fmt.Errorf("source not found: %s", src)
+	}
+
+	if sync && PathExists(dst) {
+		return m.syncExisting(ctx, rule, src, dst, res)
 	}
 
 	if PathExists(dst) && !rule.Backup {
@@ -147,27 +173,64 @@ func (m *Manager) installRule(ctx context.Context, repo string, rule *Rule) (Rul
 		if err := os.Symlink(src, dst); err != nil {
 			return res, fmt.Errorf("symlink: %w", err)
 		}
-	} else {
-		// Handle template processing for copy rules
-		if rule.Template {
-			vars := m.mergeVars(rule.Vars)
-			content, err := m.processTemplate(src, vars)
-			if err != nil {
-				return res, fmt.Errorf("process template: %w", err)
-			}
-			// Write template result to destination
-			if err := os.WriteFile(dst, []byte(content), 0644); err != nil {
-				return res, fmt.Errorf("write template: %w", err)
-			}
-		} else {
-			if err := CopyPath(src, dst); err != nil {
-				return res, fmt.Errorf("copy: %w", err)
-			}
+	} else if err := m.writeCopy(rule, src, dst); err != nil {
+		return res, err
+	}
+
+	res.Status = RuleInstalled
+	if err := m.runCommands(ctx, rule.Commands); err != nil {
+		res.Reason = "installed, command failed"
+		return res, err
+	}
+	return res, nil
+}
+
+// writeCopy writes a copy rule's source to dst, rendering it first when the
+// rule is a template, and applies the rule's mode. An existing dst is
+// overwritten.
+func (m *Manager) writeCopy(rule *Rule, src, dst string) error {
+	if rule.Template {
+		content, err := m.processTemplate(src, m.mergeVars(rule.Vars))
+		if err != nil {
+			return fmt.Errorf("process template: %w", err)
 		}
-		if rule.Mode != 0 {
-			if err := os.Chmod(dst, rule.Mode.Perm()); err != nil {
-				return res, fmt.Errorf("chmod: %w", err)
-			}
+		if err := os.WriteFile(dst, []byte(content), 0644); err != nil {
+			return fmt.Errorf("write template: %w", err)
+		}
+	} else if err := CopyPath(src, dst); err != nil {
+		return fmt.Errorf("copy: %w", err)
+	}
+	if rule.Mode != 0 {
+		if err := os.Chmod(dst, rule.Mode.Perm()); err != nil {
+			return fmt.Errorf("chmod: %w", err)
+		}
+	}
+	return nil
+}
+
+// syncExisting brings an existing target up to date with a changed source.
+// See SyncRule for the behavior.
+func (m *Manager) syncExisting(ctx context.Context, rule *Rule, src, dst string, res RuleResult) (RuleResult, error) {
+	switch {
+	case rule.IsLink() && !(IsSymlink(dst) && PathsMatch(dst, src)):
+		res.Status = RuleSkipped
+		res.Reason = "target exists and is not a link to the source, left alone"
+		return res, nil
+	case !rule.IsLink() && IsSymlink(dst):
+		// Writing through the symlink would change whatever it points to.
+		res.Status = RuleSkipped
+		res.Reason = "target is a symlink, left alone"
+		return res, nil
+	}
+
+	if m.DryRun {
+		res.Status = RuleDryRun
+		return res, nil
+	}
+
+	if !rule.IsLink() {
+		if err := m.writeCopy(rule, src, dst); err != nil {
+			return res, err
 		}
 	}
 
