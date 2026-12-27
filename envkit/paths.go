@@ -117,35 +117,49 @@ func DefaultPathOptions(configFlag string) PathOptions {
 	}
 }
 
-// SearchDirs returns the ordered, deduplicated list of default config
-// directories searched when neither `--config` nor ENVKIT_PATH is set.
+// SearchDirs builds the ordered list of config directories envkit searches
+// when neither `--config` nor ENVKIT_PATH points at a manifest.
 //
-// Purpose: defines the canonical project-local to user-global fallback order
-// for automatic `.envkit` and XDG config discovery.
+// The list answers one question: where should discovery look first? It starts
+// with the project you are standing in and widens to your user-level config,
+// so the closest manifest wins.
 //
-// Value: callers get a cleaned, duplicate-free directory list where closer
-// `.envkit` directories always take priority over ancestor and user defaults.
+// # Walking outward from the working directory
 //
-// Impact: drives directory discovery in [ResolvePackagesFile],
-// [ResolveConfigDir], and [PackagesFileCandidates]. Reordering steps changes
-// which manifest wins in nested workspaces.
+// The search starts at the current directory and moves outward, one level at a
+// time, until it reaches the user-level locations:
 //
-// Why it exists: separating search-order construction from filesystem probing
-// lets resolution and `envkit config path` diagnostics stay strictly in sync.
+//  1. `<CWD>/.envkit` is checked first, so a project-local manifest always wins.
+//  2. Each ancestor of CWD contributes its own `.envkit`, nearest first. The walk
+//     stops before the filesystem root, so `/.envkit` is never searched.
+//  3. `<HomeDir>/.envkit` is the first user-level directory.
+//  4. The XDG location follows: `<XDGConfigHome>/envkit` (with a leading `~`
+//     expanded), then `<HomeDir>/.config/envkit`.
+//
+// # Handling gaps and duplicates
+//
+// Empty inputs are skipped rather than treated as errors. An empty CWD or
+// HomeDir is filled from the OS first, and an unset XDGConfigHome drops that
+// step. Any directory that appears twice, such as HomeDir reached again by the
+// ancestor walk, is kept only at its first (highest-priority) position.
+//
+// # What this function does not do
+//
+// It never touches the filesystem, so it is safe for concurrent use and can run
+// without a manifest present. ConfigFlag and EnvPath are ignored here because
+// those overrides are applied before this list is consulted.
+//
+// # Where the list is used
+//
+// [ResolvePackagesFile], [ResolveConfigDir], and [PackagesFileCandidates] probe
+// these directories in order. `envkit config path` reports the same list, so
+// diagnostics match what resolution actually does. Reordering the steps above
+// changes which manifest wins in nested workspaces.
 //
 // Arguments:
-//   - opts: path inputs; empty CWD and HomeDir are filled from the OS
-//     environment, while ConfigFlag and EnvPath are ignored.
+//   - opts: path inputs. See [PathOptions] for field meanings.
 //
-// Returns a slice of cleaned directory paths in priority order:
-//  1. `<CWD>/.envkit` (when CWD is non-empty).
-//  2. `<ancestor>/.envkit` walking up from the parent of CWD and stopping
-//     before the filesystem root (root's `/.envkit` is not included).
-//  3. `<HomeDir>/.envkit` (when HomeDir is non-empty and not already listed).
-//  4. `<XDGConfigHome>/envkit` (tilde-expanded when XDGConfigHome is set),
-//     followed by `<HomeDir>/.config/envkit`.
-//
-// Performs no filesystem stat checks; safe for concurrent use.
+// Returns cleaned directory paths in priority order, without duplicates.
 //
 // Examples:
 //
