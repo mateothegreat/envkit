@@ -1,4 +1,4 @@
-package envkit
+package util
 
 import (
 	"os"

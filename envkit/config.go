@@ -34,10 +34,10 @@ import (
 // here so callers can use envkit.Manager instead of packages.Manager throughout
 // the envkit package and its subpackages.
 type (
-	Manager               = packages.Manager
-	Provider              = packages.Provider
-	ProgressEvent         = packages.ProgressEvent
-	StatusResult          = packages.StatusResult
+	Manager       = packages.Manager
+	Provider      = packages.Provider
+	ProgressEvent = packages.ProgressEvent
+	StatusResult  = packages.StatusResult
 )
 
 // Package is an alias to packages.Package, allowing methods defined on Package
@@ -56,15 +56,14 @@ type (
 
 // Re-exported constants and variables.
 const (
-	DefaultWorkers       = packages.DefaultWorkers
-	StatusAlreadyLatest  = packages.StatusAlreadyLatest
+	DefaultWorkers      = packages.DefaultWorkers
+	StatusAlreadyLatest = packages.StatusAlreadyLatest
 )
 
 // Re-exported functions from packages.
 var (
 	IsNoProvider = packages.IsNoProvider
 )
-
 
 // Config is the top-level YAML structure of a packages.yaml manifest.
 //
@@ -127,7 +126,11 @@ func Load(file string) (*Config, error) {
 		return nil, fmt.Errorf("parse %s: %w", file, err)
 	}
 	if migrated {
-		fmt.Fprintf(os.Stderr, "warning: %s: key \"plugins\" is deprecated; rename it to \"packages\"\n", file)
+		fmt.Fprintf(
+			os.Stderr,
+			"warning: %s: key \"plugins\" is deprecated; rename it to \"packages\"\n",
+			file,
+		)
 	}
 	var cfg Config
 	if err := doc.Decode(&cfg); err != nil {
@@ -248,7 +251,10 @@ func (c *Config) Validate(providers map[string]Provider) error {
 			if dep.Name == "" {
 				errs = append(errs, fmt.Errorf("packages[%d] %q: dependency needs a name", i, label))
 			} else if !seen[dep.Name] {
-				errs = append(errs, fmt.Errorf("packages[%d] %q: unknown dependency %q", i, label, dep.Name))
+				errs = append(
+					errs,
+					fmt.Errorf("packages[%d] %q: unknown dependency %q", i, label, dep.Name),
+				)
 			}
 		}
 	}
@@ -296,7 +302,10 @@ func (c *Config) Validate(providers map[string]Provider) error {
 			if dep.Name == "" {
 				errs = append(errs, fmt.Errorf("dotfiles[%d] %q: dependency needs a name", i, d.Name))
 			} else if !seen[dep.Name] {
-				errs = append(errs, fmt.Errorf("dotfiles[%d] %q: unknown dependency %q", i, d.Name, dep.Name))
+				errs = append(
+					errs,
+					fmt.Errorf("dotfiles[%d] %q: unknown dependency %q", i, d.Name, dep.Name),
+				)
 			}
 		}
 	}

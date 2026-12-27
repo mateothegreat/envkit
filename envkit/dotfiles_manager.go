@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"text/template"
 
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/util"
 )
 
@@ -44,10 +45,10 @@ func NewDotfilesManager(dryRun bool) *DotfilesManager {
 // Arguments:
 //   - d: dotfile entry to check
 //
-// Returns a [DotfileCheckResult] with status and details (source, target,
+// Returns a [packages.DotfileCheckResult] with status and details (source, target,
 // symlink target when applicable, file hashes when checking for drift).
-func (dm *DotfilesManager) CheckStatus(d Dotfile) DotfileCheckResult {
-	result := DotfileCheckResult{
+func (dm *DotfilesManager) CheckStatus(d packages.Dotfile) packages.DotfileCheckResult {
+	result := packages.DotfileCheckResult{
 		Dotfile: d,
 		Details: make(map[string]any),
 	}
@@ -69,11 +70,11 @@ func (dm *DotfilesManager) CheckStatus(d Dotfile) DotfileCheckResult {
 	sourceInfo, err := os.Lstat(source)
 	if err != nil {
 		if os.IsNotExist(err) {
-			result.Status = DotfileMissing
+			result.Status = packages.DotfileMissing
 			result.Details["reason"] = "source does not exist"
 			return result
 		}
-		result.Status = DotfileError
+		result.Status = packages.DotfileError
 		result.Error = fmt.Errorf("stat source: %w", err)
 		return result
 	}
@@ -83,11 +84,11 @@ func (dm *DotfilesManager) CheckStatus(d Dotfile) DotfileCheckResult {
 	targetInfo, err := os.Lstat(target)
 	if err != nil {
 		if os.IsNotExist(err) {
-			result.Status = DotfileUnlinked
+			result.Status = packages.DotfileUnlinked
 			result.Details["reason"] = "target does not exist"
 			return result
 		}
-		result.Status = DotfileError
+		result.Status = packages.DotfileError
 		result.Error = fmt.Errorf("stat target: %w", err)
 		return result
 	}
@@ -97,7 +98,7 @@ func (dm *DotfilesManager) CheckStatus(d Dotfile) DotfileCheckResult {
 		// Target is a symlink; check if it points to source
 		linkTarget, err := os.Readlink(target)
 		if err != nil {
-			result.Status = DotfileError
+			result.Status = packages.DotfileError
 			result.Error = fmt.Errorf("readlink target: %w", err)
 			return result
 		}
@@ -114,12 +115,12 @@ func (dm *DotfilesManager) CheckStatus(d Dotfile) DotfileCheckResult {
 		absLinkTarget, _ = filepath.Abs(absLinkTarget)
 
 		if absSource == absLinkTarget {
-			result.Status = DotfileLinked
+			result.Status = packages.DotfileLinked
 			return result
 		}
 
 		// Symlink points elsewhere
-		result.Status = DotfileDrift
+		result.Status = packages.DotfileDrift
 		result.Details["reason"] = "symlink points elsewhere"
 		return result
 	}
@@ -127,7 +128,7 @@ func (dm *DotfilesManager) CheckStatus(d Dotfile) DotfileCheckResult {
 	// Target is a regular file or directory (not a symlink)
 	if d.Link {
 		// We expect a symlink but got a regular file
-		result.Status = DotfileDrift
+		result.Status = packages.DotfileDrift
 		result.Details["reason"] = "expected symlink but target is regular file/directory"
 		return result
 	}
@@ -135,7 +136,7 @@ func (dm *DotfilesManager) CheckStatus(d Dotfile) DotfileCheckResult {
 	// We expect a copy (not symlink), and target is regular; check if content matches
 	if targetInfo.IsDir() && sourceInfo.IsDir() {
 		// Both are directories; too complex to compare deeply, assume copied
-		result.Status = DotfileCopied
+		result.Status = packages.DotfileCopied
 		return result
 	}
 
@@ -147,16 +148,16 @@ func (dm *DotfilesManager) CheckStatus(d Dotfile) DotfileCheckResult {
 		result.Details["target_hash"] = targetHash
 
 		if sourceHash != "" && targetHash != "" && sourceHash == targetHash {
-			result.Status = DotfileCopied
+			result.Status = packages.DotfileCopied
 			return result
 		}
 
-		result.Status = DotfileDrift
+		result.Status = packages.DotfileDrift
 		result.Details["reason"] = "copied file content differs"
 		return result
 	}
 
-	result.Status = DotfileDrift
+	result.Status = packages.DotfileDrift
 	result.Details["reason"] = "source and target type mismatch (file vs directory)"
 	return result
 }
@@ -285,90 +286,6 @@ func (dm *DotfilesManager) Unlink(d Dotfile, restoreBackup bool) error {
 		if _, err := os.Lstat(backupPath); err == nil {
 			if err := os.Rename(backupPath, target); err != nil {
 				return fmt.Errorf("restore backup: %w", err)
-			}
-		}
-	}
-
-	return nil
-}
-
-// LinkRule creates a symlink or copy of a rule at Target, with optional template processing.
-//
-// Purpose: handles individual rules from profiles, supporting templating.
-//
-// Arguments:
-//   - rule: rule to link
-//   - sourceBase: base path of the dotfiles repository (for resolving rule.Source)
-//   - backup: if true, save the original target to <target>.bak
-//
-// Returns an error if the operation fails.
-// If DryRun is true, prints the planned action but does not modify disk.
-func (dm *DotfilesManager) LinkRule(rule *Rule, sourceBase string, backup bool) error {
-	source := filepath.Join(sourceBase, rule.Source)
-	if s, err := filepath.Abs(source); err == nil {
-		source = s
-	}
-
-	target := util.ExpandTilde(rule.Target)
-	if t, err := filepath.Abs(target); err == nil {
-		target = t
-	}
-
-	// Ensure target directory exists
-	targetDir := filepath.Dir(target)
-	if dm.DryRun {
-		fmt.Printf("[dry-run] mkdir -p %s\n", targetDir)
-	} else {
-		if err := os.MkdirAll(targetDir, 0755); err != nil {
-			return fmt.Errorf("create target dir: %w", err)
-		}
-	}
-
-	// If target exists, back it up or fail
-	if _, err := os.Lstat(target); err == nil {
-		if backup {
-			backupPath := target + ".bak"
-			if dm.DryRun {
-				fmt.Printf("[dry-run] mv %s %s\n", target, backupPath)
-			} else {
-				if err := os.Rename(target, backupPath); err != nil {
-					return fmt.Errorf("backup target: %w", err)
-				}
-			}
-		} else {
-			return fmt.Errorf("target already exists: %s (use --backup to preserve)", target)
-		}
-	}
-
-	if rule.IsLink() {
-		// Create symlink
-		if dm.DryRun {
-			fmt.Printf("[dry-run] ln -s %s %s\n", source, target)
-			return nil
-		}
-		if err := os.Symlink(source, target); err != nil {
-			return fmt.Errorf("symlink: %w", err)
-		}
-	} else {
-		// Copy file or directory, optionally processing as template
-		if dm.DryRun {
-			if rule.Template {
-				fmt.Printf("[dry-run] cp -r %s %s (template)\n", source, target)
-			} else {
-				fmt.Printf("[dry-run] cp -r %s %s\n", source, target)
-			}
-			return nil
-		}
-
-		if rule.Template {
-			// Merge vars and process template
-			vars := dm.mergeVars(rule.Vars)
-			if err := copyPathWithTemplate(source, target, true, vars, dm); err != nil {
-				return fmt.Errorf("copy template: %w", err)
-			}
-		} else {
-			if err := copyPath(source, target); err != nil {
-				return fmt.Errorf("copy: %w", err)
 			}
 		}
 	}
