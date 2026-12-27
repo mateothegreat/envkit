@@ -7,6 +7,8 @@ import (
 	"fmt"
 
 	dfpkg "github.com/mateothegreat/envkit/envkit/dotfiles"
+	"strings"
+
 	"github.com/spf13/cobra"
 )
 
@@ -40,35 +42,38 @@ Skip providers: local, curl (no git repository)`,
 
 			// Pull each dotfile
 			out.heading("Pulling dotfiles...")
-			var pulled, skipped, failed int
-			var failures []string
+					var failures []string
 
+			var up, pulled, cloned, skipped, failed int
 			for _, d := range selected {
-				// Call library function
-				pullOpts := dfpkg.PullOptions{
-					DryRun: opts.DryRun,
-					Branch: branch,
-				}
-				status, err := dfpkg.PullDotfile(d, pullOpts)
-				if err != nil {
+				res, err := dfpkg.PullDotfile(d, dfpkg.PullOptions{DryRun: opts.DryRun, Branch: branch})
+				switch {
+				case err != nil:
 					out.fail("%s: %v", d.Name, err)
 					failures = append(failures, d.Name)
 					failed++
-				} else {
-					out.ok("%s: %s", d.Name, status)
-					switch status {
-					case "pulled", "cloned":
-						pulled++
-					default:
-						skipped++
+				case strings.HasPrefix(res.Status, dfpkg.PullSkippedPrefix):
+					out.skip("%s: %s", d.Name, res.Status)
+					skipped++
+				case res.Status == dfpkg.PullUpToDate:
+					out.note("%s: up to date at %s", d.Name, res.Head)
+					up++
+				case res.Status == dfpkg.PullCloned:
+					out.ok("%s: cloned", d.Name)
+					cloned++
+				default:
+					out.ok("%s: %s %d commit(s), HEAD now %s", d.Name, res.Status, len(res.Commits), res.Head)
+					for _, c := range res.Commits {
+						out.note("    %s", c)
 					}
+					pulled++
 				}
 			}
 
 			// Print summary
 			fmt.Fprintln(cmd.OutOrStderr())
-			out.summary("Summary: %d pulled, %d skipped, %d error",
-				pulled, skipped, failed)
+			out.summary("Summary: %d pulled, %d cloned, %d up to date, %d skipped, %d failed",
+				pulled, cloned, up, skipped, failed)
 
 			if len(failures) > 0 {
 				return fmt.Errorf("failed to pull %d dotfile(s): %v", len(failures), failures)
