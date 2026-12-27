@@ -10,15 +10,17 @@ import (
 
 // Manager handles dotfile operations using providers.
 type Manager struct {
-	DryRun  bool
-	Verbose bool
+	DryRun     bool
+	Verbose    bool
+	GlobalVars map[string]any
 }
 
 // NewManager creates a new dotfiles manager.
 func NewManager(dryRun, verbose bool) *Manager {
 	return &Manager{
-		DryRun:  dryRun,
-		Verbose: verbose,
+		DryRun:     dryRun,
+		Verbose:    verbose,
+		GlobalVars: make(map[string]any),
 	}
 }
 

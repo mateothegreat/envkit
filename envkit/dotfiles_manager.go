@@ -2,9 +2,11 @@
 package envkit
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
+	"text/template"
 
 	"github.com/mateothegreat/envkit/envkit/util"
 )
@@ -21,11 +23,17 @@ import (
 type DotfilesManager struct {
 	// DryRun prevents actual filesystem writes when true.
 	DryRun bool
+
+	// GlobalVars are template variables available to all rules.
+	GlobalVars map[string]any
 }
 
 // NewDotfilesManager creates a new DotfilesManager.
 func NewDotfilesManager(dryRun bool) *DotfilesManager {
-	return &DotfilesManager{DryRun: dryRun}
+	return &DotfilesManager{
+		DryRun:     dryRun,
+		GlobalVars: make(map[string]any),
+	}
 }
 
 // CheckStatus inspects a dotfile and returns its current state.
@@ -284,6 +292,90 @@ func (dm *DotfilesManager) Unlink(d Dotfile, restoreBackup bool) error {
 	return nil
 }
 
+// LinkRule creates a symlink or copy of a rule at Target, with optional template processing.
+//
+// Purpose: handles individual rules from profiles, supporting templating.
+//
+// Arguments:
+//   - rule: rule to link
+//   - sourceBase: base path of the dotfiles repository (for resolving rule.Source)
+//   - backup: if true, save the original target to <target>.bak
+//
+// Returns an error if the operation fails.
+// If DryRun is true, prints the planned action but does not modify disk.
+func (dm *DotfilesManager) LinkRule(rule *Rule, sourceBase string, backup bool) error {
+	source := filepath.Join(sourceBase, rule.Source)
+	if s, err := filepath.Abs(source); err == nil {
+		source = s
+	}
+
+	target := util.ExpandTilde(rule.Target)
+	if t, err := filepath.Abs(target); err == nil {
+		target = t
+	}
+
+	// Ensure target directory exists
+	targetDir := filepath.Dir(target)
+	if dm.DryRun {
+		fmt.Printf("[dry-run] mkdir -p %s\n", targetDir)
+	} else {
+		if err := os.MkdirAll(targetDir, 0755); err != nil {
+			return fmt.Errorf("create target dir: %w", err)
+		}
+	}
+
+	// If target exists, back it up or fail
+	if _, err := os.Lstat(target); err == nil {
+		if backup {
+			backupPath := target + ".bak"
+			if dm.DryRun {
+				fmt.Printf("[dry-run] mv %s %s\n", target, backupPath)
+			} else {
+				if err := os.Rename(target, backupPath); err != nil {
+					return fmt.Errorf("backup target: %w", err)
+				}
+			}
+		} else {
+			return fmt.Errorf("target already exists: %s (use --backup to preserve)", target)
+		}
+	}
+
+	if rule.IsLink() {
+		// Create symlink
+		if dm.DryRun {
+			fmt.Printf("[dry-run] ln -s %s %s\n", source, target)
+			return nil
+		}
+		if err := os.Symlink(source, target); err != nil {
+			return fmt.Errorf("symlink: %w", err)
+		}
+	} else {
+		// Copy file or directory, optionally processing as template
+		if dm.DryRun {
+			if rule.Template {
+				fmt.Printf("[dry-run] cp -r %s %s (template)\n", source, target)
+			} else {
+				fmt.Printf("[dry-run] cp -r %s %s\n", source, target)
+			}
+			return nil
+		}
+
+		if rule.Template {
+			// Merge vars and process template
+			vars := dm.mergeVars(rule.Vars)
+			if err := copyPathWithTemplate(source, target, true, vars, dm); err != nil {
+				return fmt.Errorf("copy template: %w", err)
+			}
+		} else {
+			if err := copyPath(source, target); err != nil {
+				return fmt.Errorf("copy: %w", err)
+			}
+		}
+	}
+
+	return nil
+}
+
 // hashFile computes a simple hash of a file's content for drift detection.
 func hashFile(path string) (string, error) {
 	data, err := os.ReadFile(path)
@@ -293,11 +385,76 @@ func hashFile(path string) (string, error) {
 	return fmt.Sprintf("%d", len(data)), nil // Simplified: just use file size
 }
 
+// mergeVars combines global and rule-level template variables,
+// with rule vars taking precedence.
+func (dm *DotfilesManager) mergeVars(ruleVars map[string]any) map[string]any {
+	merged := make(map[string]any)
+
+	// Copy global vars
+	for k, v := range dm.GlobalVars {
+		merged[k] = v
+	}
+
+	// Override with rule-specific vars
+	for k, v := range ruleVars {
+		merged[k] = v
+	}
+
+	return merged
+}
+
+// processTemplate renders a source file as a Go template using provided vars,
+// returning the rendered content.
+func (dm *DotfilesManager) processTemplate(srcPath string, vars map[string]any) (string, error) {
+	// Read template file
+	content, err := os.ReadFile(srcPath)
+	if err != nil {
+		return "", fmt.Errorf("read template: %w", err)
+	}
+
+	// Parse and execute template
+	tmpl, err := template.New(filepath.Base(srcPath)).Parse(string(content))
+	if err != nil {
+		return "", fmt.Errorf("parse template: %w", err)
+	}
+
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, vars); err != nil {
+		return "", fmt.Errorf("execute template: %w", err)
+	}
+
+	return buf.String(), nil
+}
+
 // copyPath recursively copies src to dst (file or directory).
+// If template is true, processes src as a Go template using vars.
 func copyPath(src, dst string) error {
+	return copyPathWithTemplate(src, dst, false, nil, nil)
+}
+
+// copyPathWithTemplate copies src to dst, optionally processing as template.
+func copyPathWithTemplate(src, dst string, template bool, vars map[string]any, dm *DotfilesManager) error {
 	srcInfo, err := os.Lstat(src)
 	if err != nil {
 		return err
+	}
+
+	// Handle template processing for files
+	if template && !srcInfo.IsDir() {
+		if dm == nil {
+			return fmt.Errorf("template processing requires DotfilesManager")
+		}
+
+		content, err := dm.processTemplate(src, vars)
+		if err != nil {
+			return err
+		}
+
+		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+			return err
+		}
+
+		return os.WriteFile(dst, []byte(content), srcInfo.Mode())
 	}
 
 	if srcInfo.IsDir() {
@@ -309,9 +466,12 @@ func copyPath(src, dst string) error {
 			return err
 		}
 		for _, entry := range entries {
-			if err := copyPath(
+			if err := copyPathWithTemplate(
 				filepath.Join(src, entry.Name()),
 				filepath.Join(dst, entry.Name()),
+				template,
+				vars,
+				dm,
 			); err != nil {
 				return err
 			}

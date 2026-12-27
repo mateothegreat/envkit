@@ -2,6 +2,7 @@
 package dotfiles
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"text/template"
 )
 
 // RuleStatus describes what InstallRules did for one rule.
@@ -40,6 +42,9 @@ type RuleResult struct {
 //
 // A target that already exists is skipped unless the rule sets Backup, in which
 // case the existing target is renamed to "<target>.bak" first.
+//
+// If a rule has Template set to true, the source file is processed as a Go
+// template using vars from the rule and global manager vars (rule vars override).
 //
 // Errors from individual rules are collected and returned together; the
 // remaining rules still run.
@@ -143,8 +148,21 @@ func (m *Manager) installRule(ctx context.Context, repo string, rule *Rule) (Rul
 			return res, fmt.Errorf("symlink: %w", err)
 		}
 	} else {
-		if err := CopyPath(src, dst); err != nil {
-			return res, fmt.Errorf("copy: %w", err)
+		// Handle template processing for copy rules
+		if rule.Template {
+			vars := m.mergeVars(rule.Vars)
+			content, err := m.processTemplate(src, vars)
+			if err != nil {
+				return res, fmt.Errorf("process template: %w", err)
+			}
+			// Write template result to destination
+			if err := os.WriteFile(dst, []byte(content), 0644); err != nil {
+				return res, fmt.Errorf("write template: %w", err)
+			}
+		} else {
+			if err := CopyPath(src, dst); err != nil {
+				return res, fmt.Errorf("copy: %w", err)
+			}
 		}
 		if rule.Mode != 0 {
 			if err := os.Chmod(dst, rule.Mode.Perm()); err != nil {
@@ -159,6 +177,47 @@ func (m *Manager) installRule(ctx context.Context, repo string, rule *Rule) (Rul
 		return res, err
 	}
 	return res, nil
+}
+
+// mergeVars combines global and rule-level template variables,
+// with rule vars taking precedence.
+func (m *Manager) mergeVars(ruleVars map[string]any) map[string]any {
+	merged := make(map[string]any)
+
+	// Copy global vars
+	for k, v := range m.GlobalVars {
+		merged[k] = v
+	}
+
+	// Override with rule-specific vars
+	for k, v := range ruleVars {
+		merged[k] = v
+	}
+
+	return merged
+}
+
+// processTemplate renders a source file as a Go template using provided vars,
+// returning the rendered content.
+func (m *Manager) processTemplate(srcPath string, vars map[string]any) (string, error) {
+	// Read template file
+	content, err := os.ReadFile(srcPath)
+	if err != nil {
+		return "", fmt.Errorf("read template: %w", err)
+	}
+
+	// Parse and execute template
+	tmpl, err := template.New(filepath.Base(srcPath)).Parse(string(content))
+	if err != nil {
+		return "", fmt.Errorf("parse template: %w", err)
+	}
+
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, vars); err != nil {
+		return "", fmt.Errorf("execute template: %w", err)
+	}
+
+	return buf.String(), nil
 }
 
 // UninstallRules removes the targets that InstallRules created for dotfile's

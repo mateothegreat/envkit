@@ -43,6 +43,7 @@ unless they are named explicitly.`,
 			}
 
 			mgr := dfpkg.NewManager(opts.DryRun, false)
+			mgr.GlobalVars = opts.Config.Vars
 			out := newPrinter(cmd.OutOrStderr())
 
 			// Check if watch mode is enabled globally or per-rule
@@ -246,7 +247,7 @@ func installProfileWithWatch(ctx context.Context, cmd *cobra.Command, out printe
 	}
 	defer watcher.Close()
 
-	// Collect all rules and add their targets to watcher
+	// Collect all rules and add their sources to watcher
 	nameMap := make(map[string]bool)
 	for _, name := range names {
 		nameMap[name] = true
@@ -265,9 +266,9 @@ func installProfileWithWatch(ctx context.Context, cmd *cobra.Command, out printe
 			for _, rule := range prof.Rules {
 				// Only watch if rule has watch enabled or config allows it
 				if rule.Watch || d.Watch {
-					target := util.ExpandTilde(rule.Target)
-					if err := watcher.Add(target); err != nil {
-						out.note("warning: could not watch %s: %v", target, err)
+					source := util.ExpandTilde(rule.Source)
+					if err := watcher.Add(source); err != nil {
+						out.note("warning: could not watch %s: %v", source, err)
 					}
 				}
 			}

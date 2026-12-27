@@ -147,6 +147,8 @@ type Config struct {
 	Packages []Package `yaml:"packages"`
 	// Dotfiles is the ordered list of configuration files managed by envkit.
 	Dotfiles []Dotfile `yaml:"dotfiles"`
+	// Vars holds global template variables available to all dotfile rules.
+	Vars map[string]any `yaml:"vars,omitempty"`
 }
 
 // Label returns the canonical identifier for p: p.Name when non-empty,

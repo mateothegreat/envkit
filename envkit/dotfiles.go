@@ -122,6 +122,14 @@ type Rule struct {
 	// Watch, when true, monitors the rule's target for changes and retriggers
 	// the install. Overrides the dotfile-level Watch setting when explicitly set.
 	Watch bool `yaml:"watch,omitempty"`
+
+	// Template, when true, processes the source file as a Go template using vars
+	// from this rule and global vars. Source must be a file, not a directory.
+	Template bool `yaml:"template,omitempty"`
+
+	// Vars holds template variables specific to this rule, merged with global vars.
+	// Local vars override globals with same keys.
+	Vars map[string]any `yaml:"vars,omitempty"`
 }
 
 // IsLink reports whether the rule installs a symlink. Type takes precedence
