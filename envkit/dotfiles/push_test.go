@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mateothegreat/envkit/envkit"
 )
 
 // gitOut runs git in dir and returns its trimmed output.
@@ -35,12 +33,6 @@ func makeCloneWithRemote(t *testing.T) (string, string) {
 	return clone, remote
 }
 
-// localDotfile describes a repository the way a `provider: local` entry does:
-// the user manages the clone, envkit only knows its path.
-func localDotfile(path string) *envkit.Dotfile {
-	return &envkit.Dotfile{Name: "my-dotfiles", Provider: "local", Source: path, Target: path}
-}
-
 // Regression: a `provider: local` dotfile whose source is a git repository
 // was never pushed, because only the git and github providers were accepted.
 func TestPushDotfileLocalProviderGitRepoCommitsAndPushes(t *testing.T) {
@@ -49,7 +41,10 @@ func TestPushDotfileLocalProviderGitRepoCommitsAndPushes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	status, err := PushDotfile(localDotfile(clone), PushOptions{Message: "add new"})
+	status, err := PushDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		PushOptions{Message: "add new"},
+	)
 	if err != nil {
 		t.Fatalf("PushDotfile: %v", err)
 	}
@@ -77,7 +72,10 @@ func TestPushDotfilePushesExistingCommits(t *testing.T) {
 	runGit(t, clone, "add", ".")
 	runGit(t, clone, "commit", "-m", "by hand")
 
-	status, err := PushDotfile(localDotfile(clone), PushOptions{Message: "unused"})
+	status, err := PushDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		PushOptions{Message: "unused"},
+	)
 	if err != nil {
 		t.Fatalf("PushDotfile: %v", err)
 	}
@@ -93,7 +91,10 @@ func TestPushDotfileUpToDate(t *testing.T) {
 	clone, remote := makeCloneWithRemote(t)
 	before := gitOut(t, remote, "rev-parse", "main")
 
-	status, err := PushDotfile(localDotfile(clone), PushOptions{Message: "unused"})
+	status, err := PushDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		PushOptions{Message: "unused"},
+	)
 	if err != nil {
 		t.Fatalf("PushDotfile: %v", err)
 	}
@@ -113,7 +114,7 @@ func TestPushDotfileGitProvider(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(clone, "new.txt"), []byte("new\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	d := &envkit.Dotfile{Name: "repo", Provider: "git", URL: remote, Target: clone}
+	d := &Dotfile{Name: "repo", Provider: "git", URL: remote, Target: clone}
 
 	status, err := PushDotfile(d, PushOptions{Message: "add new"})
 	if err != nil {
@@ -132,7 +133,10 @@ func TestPushDotfilePushesOnlyCurrentBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := PushDotfile(localDotfile(clone), PushOptions{Message: "add new"}); err != nil {
+	if _, err := PushDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		PushOptions{Message: "add new"},
+	); err != nil {
 		t.Fatalf("PushDotfile: %v", err)
 	}
 	if got := gitOut(t, remote, "branch", "--format=%(refname:short)"); got != "main" {
@@ -150,7 +154,10 @@ func TestPushDotfileBranchOption(t *testing.T) {
 	runGit(t, clone, "commit", "-m", "feature work")
 	runGit(t, clone, "checkout", "main")
 
-	status, err := PushDotfile(localDotfile(clone), PushOptions{Message: "unused", Branch: "feature"})
+	status, err := PushDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		PushOptions{Message: "unused", Branch: "feature"},
+	)
 	if err != nil {
 		t.Fatalf("PushDotfile: %v", err)
 	}
@@ -181,7 +188,10 @@ func TestPushDotfileRejectedWhenBehind(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(clone, "mine.txt"), []byte("y\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := PushDotfile(localDotfile(clone), PushOptions{Message: "mine"})
+	_, err := PushDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		PushOptions{Message: "mine"},
+	)
 	if err == nil {
 		t.Fatal("push to a remote that is ahead returned no error")
 	}
@@ -194,7 +204,10 @@ func TestPushDotfileRejectedWhenBehind(t *testing.T) {
 // to push.
 func TestPushDotfileLocalDirectoryIsSkipped(t *testing.T) {
 	dir := t.TempDir()
-	status, err := PushDotfile(localDotfile(dir), PushOptions{Message: "x"})
+	status, err := PushDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: dir, Target: dir},
+		PushOptions{Message: "x"},
+	)
 	if err != nil {
 		t.Fatalf("PushDotfile: %v", err)
 	}
@@ -205,14 +218,19 @@ func TestPushDotfileLocalDirectoryIsSkipped(t *testing.T) {
 
 // A git provider whose source is not a repository is broken, not skippable.
 func TestPushDotfileGitProviderWithoutRepoFails(t *testing.T) {
-	d := &envkit.Dotfile{Name: "repo", Provider: "git", URL: "unused", Target: t.TempDir()}
+	d := &Dotfile{Name: "repo", Provider: "git", URL: "unused", Target: t.TempDir()}
 	if _, err := PushDotfile(d, PushOptions{Message: "x"}); err == nil {
 		t.Fatal("expected an error for a git provider without a repository")
 	}
 }
 
 func TestPushDotfileMissingSourceFails(t *testing.T) {
-	d := localDotfile(filepath.Join(t.TempDir(), "missing"))
+	d := &Dotfile{
+		Name:     "my-dotfiles",
+		Provider: "local",
+		Source:   filepath.Join(t.TempDir(), "missing"),
+		Target:   filepath.Join(t.TempDir(), "missing"),
+	}
 	if _, err := PushDotfile(d, PushOptions{Message: "x"}); err == nil {
 		t.Fatal("expected an error for a missing source")
 	}
@@ -225,7 +243,10 @@ func TestPushDotfileDryRunChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := PushDotfile(localDotfile(clone), PushOptions{Message: "x", DryRun: true}); err != nil {
+	if _, err := PushDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		PushOptions{Message: "x", DryRun: true},
+	); err != nil {
 		t.Fatalf("PushDotfile: %v", err)
 	}
 	if after := gitOut(t, remote, "rev-parse", "main"); after != before {
@@ -260,14 +281,27 @@ func TestPushDotfileHonorsGlobalExcludes(t *testing.T) {
 		t.Fatalf("fixture broken: git does not ignore the swap file:\n%s", got)
 	}
 
-	status, err := PushDotfile(localDotfile(clone), PushOptions{Message: "junk"})
+	status, err := PushDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		PushOptions{Message: "junk"},
+	)
 	if err != nil {
 		t.Fatalf("PushDotfile: %v", err)
 	}
 	if status != PushUpToDate {
 		t.Fatalf("status = %q, want up to date", status)
 	}
-	if got := gitOut(t, remote, "ls-tree", "-r", "--name-only", "main"); strings.Contains(got, ".swp") {
+	if got := gitOut(
+		t,
+		remote,
+		"ls-tree",
+		"-r",
+		"--name-only",
+		"main",
+	); strings.Contains(
+		got,
+		".swp",
+	) {
 		t.Fatalf("globally ignored file was pushed:\n%s", got)
 	}
 }
@@ -294,14 +328,27 @@ func TestPushDotfileHonorsDefaultGlobalIgnoreFile(t *testing.T) {
 		t.Fatalf("fixture broken: git does not ignore the file:\n%s", got)
 	}
 
-	status, err := PushDotfile(localDotfile(clone), PushOptions{Message: "junk"})
+	status, err := PushDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		PushOptions{Message: "junk"},
+	)
 	if err != nil {
 		t.Fatalf("PushDotfile: %v", err)
 	}
 	if status != PushUpToDate {
 		t.Fatalf("status = %q, want up to date", status)
 	}
-	if got := gitOut(t, remote, "ls-tree", "-r", "--name-only", "main"); strings.Contains(got, ".DS_Store") {
+	if got := gitOut(
+		t,
+		remote,
+		"ls-tree",
+		"-r",
+		"--name-only",
+		"main",
+	); strings.Contains(
+		got,
+		".DS_Store",
+	) {
 		t.Fatalf("globally ignored file was pushed:\n%s", got)
 	}
 }
@@ -319,7 +366,10 @@ func TestPushDotfileStagesDeletionsAndHonorsGitignore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	status, err := PushDotfile(localDotfile(clone), PushOptions{Message: "cleanup"})
+	status, err := PushDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		PushOptions{Message: "cleanup"},
+	)
 	if err != nil {
 		t.Fatalf("PushDotfile: %v", err)
 	}

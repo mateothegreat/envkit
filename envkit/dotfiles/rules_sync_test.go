@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/mateothegreat/envkit/envkit"
 )
 
 func readFile(t *testing.T, path string) string {
@@ -30,7 +28,7 @@ func mustWrite(t *testing.T, path, content string) {
 func TestInstallRulesDoesNotPropagateSourceChange(t *testing.T) {
 	repo := setupRepo(t)
 	dst := filepath.Join(t.TempDir(), "test.sh")
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/test.sh", Target: dst, Type: "copy"})
+	d := dotfileWith(repo, &Rule{Source: "dev/scripts/test.sh", Target: dst, Type: "copy"})
 	mgr := NewManager(false, false)
 
 	if _, err := mgr.InstallRules(context.Background(), d, "dev"); err != nil {
@@ -54,7 +52,7 @@ func TestSyncRuleOverwritesCopyTarget(t *testing.T) {
 	repo := setupRepo(t)
 	dst := filepath.Join(t.TempDir(), "test.sh")
 	marker := filepath.Join(t.TempDir(), "marker")
-	rule := &envkit.Rule{
+	rule := &Rule{
 		Source:   "dev/scripts/test.sh",
 		Target:   dst,
 		Type:     "copy",
@@ -94,7 +92,7 @@ func TestSyncRuleOverwritesCopyTarget(t *testing.T) {
 func TestSyncRuleInstallsMissingTarget(t *testing.T) {
 	repo := setupRepo(t)
 	dst := filepath.Join(t.TempDir(), "new", "test.sh")
-	rule := &envkit.Rule{Source: "dev/scripts/test.sh", Target: dst, Type: "copy"}
+	rule := &Rule{Source: "dev/scripts/test.sh", Target: dst, Type: "copy"}
 	d := dotfileWith(repo, rule)
 
 	res, err := NewManager(false, false).SyncRule(context.Background(), d, rule)
@@ -114,7 +112,7 @@ func TestSyncRuleRendersTemplate(t *testing.T) {
 	src := filepath.Join(repo, "dev", "scripts", "hello.tmpl")
 	mustWrite(t, src, "hello {{.name}}\n")
 	dst := filepath.Join(t.TempDir(), "hello.out")
-	rule := &envkit.Rule{
+	rule := &Rule{
 		Source:   "dev/scripts/hello.tmpl",
 		Target:   dst,
 		Type:     "copy",
@@ -145,7 +143,7 @@ func TestSyncRuleLinkRunsCommandsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(t.TempDir(), "marker")
-	rule := &envkit.Rule{
+	rule := &Rule{
 		Source:   "dev/scripts/hello",
 		Target:   dir, // existing directory: the link is created inside it
 		Type:     "link",
@@ -185,7 +183,7 @@ func TestSyncRuleLinkLeavesForeignFileAlone(t *testing.T) {
 	dst := filepath.Join(t.TempDir(), "hello")
 	mustWrite(t, dst, "mine")
 	marker := filepath.Join(t.TempDir(), "marker")
-	rule := &envkit.Rule{
+	rule := &Rule{
 		Source:   "dev/scripts/hello",
 		Target:   dst,
 		Type:     "link",
@@ -218,7 +216,7 @@ func TestSyncRuleCopyLeavesSymlinkTargetAlone(t *testing.T) {
 	if err := os.Symlink(other, dst); err != nil {
 		t.Fatal(err)
 	}
-	rule := &envkit.Rule{Source: "dev/scripts/test.sh", Target: dst, Type: "copy", Mode: 0755}
+	rule := &Rule{Source: "dev/scripts/test.sh", Target: dst, Type: "copy", Mode: 0755}
 	d := dotfileWith(repo, rule)
 
 	res, err := NewManager(false, false).SyncRule(context.Background(), d, rule)
@@ -237,7 +235,7 @@ func TestSyncRuleDoesNotReplaceBackup(t *testing.T) {
 	repo := setupRepo(t)
 	dst := filepath.Join(t.TempDir(), "test.sh")
 	mustWrite(t, dst, "mine")
-	rule := &envkit.Rule{Source: "dev/scripts/test.sh", Target: dst, Type: "copy", Backup: true}
+	rule := &Rule{Source: "dev/scripts/test.sh", Target: dst, Type: "copy", Backup: true}
 	d := dotfileWith(repo, rule)
 	mgr := NewManager(false, false)
 
@@ -260,7 +258,7 @@ func TestSyncRuleDoesNotReplaceBackup(t *testing.T) {
 func TestSyncRuleDirectorySourceIsNotNested(t *testing.T) {
 	repo := setupRepo(t)
 	dst := filepath.Join(t.TempDir(), "scripts")
-	rule := &envkit.Rule{Source: "dev/scripts", Target: dst, Type: "copy"}
+	rule := &Rule{Source: "dev/scripts", Target: dst, Type: "copy"}
 	d := dotfileWith(repo, rule)
 	mgr := NewManager(false, false)
 
@@ -288,7 +286,7 @@ func TestSyncRuleDryRunWritesNothing(t *testing.T) {
 	repo := setupRepo(t)
 	dst := filepath.Join(t.TempDir(), "test.sh")
 	mustWrite(t, dst, "old")
-	rule := &envkit.Rule{Source: "dev/scripts/test.sh", Target: dst, Type: "copy"}
+	rule := &Rule{Source: "dev/scripts/test.sh", Target: dst, Type: "copy"}
 	d := dotfileWith(repo, rule)
 
 	res, err := NewManager(true, false).SyncRule(context.Background(), d, rule)
@@ -305,7 +303,7 @@ func TestSyncRuleDryRunWritesNothing(t *testing.T) {
 
 func TestSyncRuleMissingSourceReportsError(t *testing.T) {
 	repo := setupRepo(t)
-	rule := &envkit.Rule{Source: "dev/scripts/gone", Target: filepath.Join(t.TempDir(), "x")}
+	rule := &Rule{Source: "dev/scripts/gone", Target: filepath.Join(t.TempDir(), "x")}
 	d := dotfileWith(repo, rule)
 
 	res, err := NewManager(false, false).SyncRule(context.Background(), d, rule)

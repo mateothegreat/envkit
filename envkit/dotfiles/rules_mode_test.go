@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/mateothegreat/envkit/envkit"
 )
 
 func modeOf(t *testing.T, path string) os.FileMode {
@@ -24,7 +22,7 @@ func TestInstallRulesAppliesModeToExistingCopyTarget(t *testing.T) {
 	if err := os.WriteFile(dst, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/test.sh", Target: dst, Mode: 0o755})
+	d := dotfileWith(repo, &Rule{Source: "dev/scripts/test.sh", Target: dst, Mode: 0o755})
 
 	results, err := NewManager(false, false).InstallRules(context.Background(), d, "dev")
 	if err != nil {
@@ -47,7 +45,7 @@ func TestInstallRulesModeDryRunLeavesExistingTarget(t *testing.T) {
 	if err := os.WriteFile(dst, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/test.sh", Target: dst, Mode: 0o755})
+	d := dotfileWith(repo, &Rule{Source: "dev/scripts/test.sh", Target: dst, Mode: 0o755})
 
 	if _, err := NewManager(true, false).InstallRules(context.Background(), d, "dev"); err != nil {
 		t.Fatalf("InstallRules: %v", err)
@@ -67,7 +65,7 @@ func TestInstallRulesNeverChmodsExistingSymlink(t *testing.T) {
 	if err := os.Symlink(src, dst); err != nil {
 		t.Fatal(err)
 	}
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/hello", Target: dst, Mode: 0o755})
+	d := dotfileWith(repo, &Rule{Source: "dev/scripts/hello", Target: dst, Mode: 0o755})
 
 	if _, err := NewManager(false, false).InstallRules(context.Background(), d, "dev"); err != nil {
 		t.Fatalf("InstallRules: %v", err)

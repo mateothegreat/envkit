@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mateothegreat/envkit/envkit"
 )
 
 // After uninstall, a directory still holding a user file is kept by uninstall;
@@ -16,7 +14,10 @@ func TestDeleteProfileDirsRemovesTargetDirectory(t *testing.T) {
 	repo := setupRepo(t)
 	home := t.TempDir()
 	dir := filepath.Join(home, "demo", "dev")
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/test.sh", Target: filepath.Join(dir, "test.sh")})
+	d := dotfileWith(
+		repo,
+		&Rule{Source: "dev/scripts/test.sh", Target: filepath.Join(dir, "test.sh")},
+	)
 	mgr := NewManager(false, false)
 	if _, err := mgr.InstallRules(context.Background(), d, "dev"); err != nil {
 		t.Fatalf("InstallRules: %v", err)
@@ -45,7 +46,10 @@ func TestDeleteProfileDirsDryRunDeletesNothing(t *testing.T) {
 	repo := setupRepo(t)
 	home := t.TempDir()
 	dir := filepath.Join(home, "demo")
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/test.sh", Target: filepath.Join(dir, "test.sh")})
+	d := dotfileWith(
+		repo,
+		&Rule{Source: "dev/scripts/test.sh", Target: filepath.Join(dir, "test.sh")},
+	)
 	if _, err := NewManager(false, false).InstallRules(context.Background(), d, "dev"); err != nil {
 		t.Fatalf("InstallRules: %v", err)
 	}
@@ -83,7 +87,7 @@ func TestDeleteProfileDirsKeepsDirectoryOfSkippedRule(t *testing.T) {
 	if err := os.WriteFile(dst, []byte("user file"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/hello", Target: dst, Type: "link"})
+	d := dotfileWith(repo, &Rule{Source: "dev/scripts/hello", Target: dst, Type: "link"})
 
 	mgr := NewManager(false, false)
 	results, err := mgr.UninstallRules(context.Background(), d, "dev")
@@ -109,7 +113,7 @@ func TestDeleteProfileDirsRefusesHome(t *testing.T) {
 	t.Setenv("HOME", home)
 	repo := setupRepo(t)
 	dst := filepath.Join(home, "test.sh")
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/test.sh", Target: dst})
+	d := dotfileWith(repo, &Rule{Source: "dev/scripts/test.sh", Target: dst})
 
 	mgr := NewManager(false, false)
 	if _, err := mgr.InstallRules(context.Background(), d, "dev"); err != nil {
@@ -138,7 +142,11 @@ func TestDeleteProfileDirsRefusesDirectoryContainingProtectedPath(t *testing.T) 
 	if err := os.MkdirAll(filepath.Join(repo, "dev", "scripts"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, "dev", "scripts", "test.sh"), []byte("echo\n"), 0644); err != nil {
+	if err := os.WriteFile(
+		filepath.Join(repo, "dev", "scripts", "test.sh"),
+		[]byte("echo\n"),
+		0644,
+	); err != nil {
 		t.Fatal(err)
 	}
 	// A removed rule whose target directory is outer, which contains repo.
@@ -151,7 +159,8 @@ func TestDeleteProfileDirsRefusesDirectoryContainingProtectedPath(t *testing.T) 
 	if err != nil {
 		t.Fatalf("DeleteProfileDirs: %v", err)
 	}
-	if len(dirs) != 1 || dirs[0].Status != RuleSkipped || !strings.Contains(dirs[0].Reason, "protected") {
+	if len(dirs) != 1 || dirs[0].Status != RuleSkipped ||
+		!strings.Contains(dirs[0].Reason, "protected") {
 		t.Fatalf("dirs = %+v, want protected skip", dirs)
 	}
 	if !PathExists(repo) {
@@ -170,7 +179,7 @@ func TestDeleteProfileDirsKeepsDirectoryOfRestoredBackup(t *testing.T) {
 	if err := os.WriteFile(dst, []byte("original"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/test.sh", Target: dst, Backup: true})
+	d := dotfileWith(repo, &Rule{Source: "dev/scripts/test.sh", Target: dst, Backup: true})
 
 	mgr := NewManager(false, false)
 	if _, err := mgr.InstallRules(context.Background(), d, "dev"); err != nil {

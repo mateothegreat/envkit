@@ -52,7 +52,11 @@ type BaseConfig struct {
 //
 // When secondary files are provided, their entries are merged into the base
 // config, with duplicates (by label) replaced by the later source.
-func LoadBaseConfig(ctx context.Context, baseConfigFile string, packagesFile, dotfilesFile string) (*BaseConfig, error) {
+func LoadBaseConfig(
+	ctx context.Context,
+	baseConfigFile string,
+	packagesFile, dotfilesFile string,
+) (*BaseConfig, error) {
 	if baseConfigFile == "" {
 		return nil, fmt.Errorf("base config file path required")
 	}
@@ -116,66 +120,6 @@ func LoadBaseConfig(ctx context.Context, baseConfigFile string, packagesFile, do
 			cfg.Dotfiles = mergeDotfiles(cfg.Dotfiles, dotCfg.Dotfiles)
 		}
 	}
-
-	return cfg, nil
-}
-
-// LoadPackagesConfig loads packages.yaml and merges it with a base auth config.
-// This is a convenience method for loading packages while preserving auth settings.
-func LoadPackagesConfig(ctx context.Context, packagesFile string, baseAuthConfig *AuthConfig) (*BaseConfig, error) {
-	if packagesFile == "" {
-		return nil, fmt.Errorf("packages config file path required")
-	}
-
-	cfg := &BaseConfig{}
-	if baseAuthConfig != nil {
-		cfg.Auth = *baseAuthConfig
-	}
-
-	pkgCfg := &Config{}
-	err := config.LoadWithPlugins(
-		config.FromYAML(sources.YAMLOpts{
-			Paths:    []string{filepath.Dir(packagesFile)},
-			Filename: filepath.Base(packagesFile),
-		}),
-		config.FromEnv(sources.EnvOpts{}),
-	).Build(pkgCfg)
-	if err != nil {
-		return nil, fmt.Errorf("load packages config from %s: %w", packagesFile, err)
-	}
-
-	cfg.Packages = pkgCfg.Packages
-	cfg.InstallPath = pkgCfg.InstallPath
-
-	return cfg, nil
-}
-
-// LoadDotfilesConfig loads dotfiles.yaml and merges it with a base auth config.
-// This is a convenience method for loading dotfiles while preserving auth settings.
-func LoadDotfilesConfig(ctx context.Context, dotfilesFile string, baseAuthConfig *AuthConfig) (*BaseConfig, error) {
-	if dotfilesFile == "" {
-		return nil, fmt.Errorf("dotfiles config file path required")
-	}
-
-	cfg := &BaseConfig{}
-	if baseAuthConfig != nil {
-		cfg.Auth = *baseAuthConfig
-	}
-
-	dotCfg := &struct {
-		Dotfiles []Dotfile `yaml:"dotfiles"`
-	}{}
-	err := config.LoadWithPlugins(
-		config.FromYAML(sources.YAMLOpts{
-			Paths:    []string{filepath.Dir(dotfilesFile)},
-			Filename: filepath.Base(dotfilesFile),
-		}),
-		config.FromEnv(sources.EnvOpts{})).Build(dotCfg)
-	if err != nil {
-		return nil, fmt.Errorf("load dotfiles config from %s: %w", dotfilesFile, err)
-	}
-
-	cfg.Dotfiles = dotCfg.Dotfiles
 
 	return cfg, nil
 }
@@ -261,7 +205,7 @@ func mergeDotfiles(base, overlay []Dotfile) []Dotfile {
 func (bc *BaseConfig) ToConfig() *Config {
 	return &Config{
 		InstallPath: bc.InstallPath,
-		Packages:     bc.Packages,
+		Packages:    bc.Packages,
 		Dotfiles:    bc.Dotfiles,
 	}
 }
@@ -270,7 +214,7 @@ func (bc *BaseConfig) ToConfig() *Config {
 func (c *Config) ToBaseConfig(auth *AuthConfig) *BaseConfig {
 	bc := &BaseConfig{
 		InstallPath: c.InstallPath,
-		Packages:     c.Packages,
+		Packages:    c.Packages,
 		Dotfiles:    c.Dotfiles,
 	}
 	if auth != nil {

@@ -1,4 +1,4 @@
-package envkit_test
+package test
 
 import (
 	"bytes"
@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 )
 
@@ -27,7 +28,10 @@ func TestProgressReportsFailureAndCollectsErrors(t *testing.T) {
 		Progress:  &progress,
 		Color:     true,
 	}
-	pkgs := []packages.Package{{Name: "opencode", Provider: "npm"}, {Name: "kubens", Provider: "brew"}}
+	pkgs := []packages.Package{
+		{Name: "opencode", Provider: "npm"},
+		{Name: "kubens", Provider: "brew"},
+	}
 	err := m.Uninstall(context.Background(), pkgs)
 	if err == nil {
 		t.Fatal("want joined errors")
@@ -45,7 +49,7 @@ func TestProgressReportsFailureAndCollectsErrors(t *testing.T) {
 }
 
 func TestInstallReportsAlreadyInstalledVsInstalled(t *testing.T) {
-	r := &fakeRunner{}
+	r := &FakeRunner{}
 	var progress bytes.Buffer
 	m := &envkit.Manager{
 		Runner:    r,
@@ -76,9 +80,9 @@ func TestInstallReportsAlreadyInstalledVsInstalled(t *testing.T) {
 		!strings.Contains(out, "1 installed, 1 already installed, 0 failed") {
 		t.Fatalf("missing summary stats:\n%s", out)
 	}
-	for _, call := range r.calls {
+	for _, call := range r.Calls {
 		if strings.Contains(call, "existing") {
-			t.Fatalf("should not install already-installed package, got calls %v", r.calls)
+			t.Fatalf("should not install already-installed package, got calls %v", r.Calls)
 		}
 	}
 }

@@ -28,14 +28,18 @@ func TestPullDotfileLocalProviderPullsNewCommits(t *testing.T) {
 	pushFromOther(t, remote, "a.txt")
 	pushFromOther(t, remote, "b.txt")
 
-	res, err := PullDotfile(localDotfile(clone), PullOptions{})
+	res, err := PullDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		PullOptions{},
+	)
 	if err != nil {
 		t.Fatalf("PullDotfile: %v", err)
 	}
 	if res.Status != PullPulled {
 		t.Fatalf("status = %q, want pulled", res.Status)
 	}
-	if len(res.Commits) != 2 || !strings.HasSuffix(res.Commits[0], "remote: b.txt") || !strings.HasSuffix(res.Commits[1], "remote: a.txt") {
+	if len(res.Commits) != 2 || !strings.HasSuffix(res.Commits[0], "remote: b.txt") ||
+		!strings.HasSuffix(res.Commits[1], "remote: a.txt") {
 		t.Fatalf("commits = %q, want two remote commits, newest first", res.Commits)
 	}
 	if res.Head != gitOut(t, clone, "rev-parse", "--short=7", "HEAD") {
@@ -48,7 +52,10 @@ func TestPullDotfileLocalProviderPullsNewCommits(t *testing.T) {
 
 func TestPullDotfileUpToDate(t *testing.T) {
 	clone, _ := makeCloneWithRemote(t)
-	res, err := PullDotfile(localDotfile(clone), PullOptions{})
+	res, err := PullDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		PullOptions{},
+	)
 	if err != nil {
 		t.Fatalf("PullDotfile: %v", err)
 	}
@@ -58,11 +65,15 @@ func TestPullDotfileUpToDate(t *testing.T) {
 }
 
 func TestPullDotfileNonRepoSkipped(t *testing.T) {
-	res, err := PullDotfile(localDotfile(t.TempDir()), PullOptions{})
+	res, err := PullDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: t.TempDir(), Target: t.TempDir()},
+		PullOptions{},
+	)
 	if err != nil {
 		t.Fatalf("PullDotfile: %v", err)
 	}
-	if !strings.HasPrefix(res.Status, PullSkippedPrefix) || !strings.Contains(res.Status, "not a git repository") {
+	if !strings.HasPrefix(res.Status, PullSkippedPrefix) ||
+		!strings.Contains(res.Status, "not a git repository") {
 		t.Fatalf("status = %q, want skipped with reason", res.Status)
 	}
 }
@@ -77,7 +88,10 @@ func TestPullDotfileDivergedFailsWithoutOverwriting(t *testing.T) {
 	runGit(t, clone, "commit", "-m", "local")
 	before := gitOut(t, clone, "rev-parse", "HEAD")
 
-	if _, err := PullDotfile(localDotfile(clone), PullOptions{}); err == nil {
+	if _, err := PullDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		PullOptions{},
+	); err == nil {
 		t.Fatal("diverged pull returned no error")
 	}
 	if after := gitOut(t, clone, "rev-parse", "HEAD"); after != before {
@@ -93,7 +107,10 @@ func TestPullDotfileDryRunChangesNothing(t *testing.T) {
 	pushFromOther(t, remote, "a.txt")
 	before := gitOut(t, clone, "rev-parse", "HEAD")
 
-	if _, err := PullDotfile(localDotfile(clone), PullOptions{DryRun: true}); err != nil {
+	if _, err := PullDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		PullOptions{DryRun: true},
+	); err != nil {
 		t.Fatalf("PullDotfile dry-run: %v", err)
 	}
 	if after := gitOut(t, clone, "rev-parse", "HEAD"); after != before {

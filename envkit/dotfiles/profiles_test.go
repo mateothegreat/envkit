@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mateothegreat/envkit/envkit"
 )
 
 func writeYAML(t *testing.T, content string) string {
@@ -39,10 +37,20 @@ func TestBuildProfileReportStatesAndStats(t *testing.T) {
 		Target: repo,
 		Profiles: map[string]*Profile{
 			"prod": {Rules: []*Rule{
-				{Source: "b.conf", Target: filepath.Join(home, "b.conf"), Link: true, Commands: []string{"echo b"}},
+				{
+					Source:   "b.conf",
+					Target:   filepath.Join(home, "b.conf"),
+					Link:     true,
+					Commands: []string{"echo b"},
+				},
 			}},
 			"dev": {Rules: []*Rule{
-				{Source: "a.conf", Target: filepath.Join(home, "a.conf"), Backup: true, Commands: []string{"echo a", "echo a2"}},
+				{
+					Source:   "a.conf",
+					Target:   filepath.Join(home, "a.conf"),
+					Backup:   true,
+					Commands: []string{"echo a", "echo a2"},
+				},
 				{Source: "missing.conf", Target: filepath.Join(home, "missing.conf")},
 			}},
 		},
@@ -59,7 +67,8 @@ func TestBuildProfileReportStatesAndStats(t *testing.T) {
 	if got := strings.Join(report.Names, ","); got != "dev,prod" {
 		t.Fatalf("names = %q, want dev,prod", got)
 	}
-	if len(report.Entries) != 2 || report.Entries[0].Name != "dev" || report.Entries[1].Name != "prod" {
+	if len(report.Entries) != 2 || report.Entries[0].Name != "dev" ||
+		report.Entries[1].Name != "prod" {
 		t.Fatalf("entries not in sorted profile order: %+v", report.Entries)
 	}
 
@@ -114,7 +123,8 @@ func TestBuildProfileReportFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Stats.Dotfiles != 1 || len(report.Entries) != 1 || report.Entries[0].Dotfile.Name != "two" {
+	if report.Stats.Dotfiles != 1 || len(report.Entries) != 1 ||
+		report.Entries[0].Dotfile.Name != "two" {
 		t.Fatalf("dotfile filter report = %+v", report.Stats)
 	}
 }
@@ -177,7 +187,7 @@ func TestFindUnknownKeysProfileLevel(t *testing.T) {
 func TestRuleModeYAMLForms(t *testing.T) {
 	for _, tc := range []struct {
 		value string
-		want  envkit.Mode
+		want  Mode
 	}{
 		{"0755", 0o755},
 		{`"0755"`, 0o755},
@@ -186,7 +196,10 @@ func TestRuleModeYAMLForms(t *testing.T) {
 		{"0", 0},
 		{"0777", 0o777},
 	} {
-		path := writeYAML(t, "dotfiles:\n  - name: repo\n    source: /tmp\n    target: /tmp\n    profiles:\n      dev:\n        rules:\n          - source: a\n            target: b\n            mode: "+tc.value+"\n")
+		path := writeYAML(
+			t,
+			"dotfiles:\n  - name: repo\n    source: /tmp\n    target: /tmp\n    profiles:\n      dev:\n        rules:\n          - source: a\n            target: b\n            mode: "+tc.value+"\n",
+		)
 		cfg, err := LoadConfig(path)
 		if err != nil {
 			t.Fatalf("mode %s: %v", tc.value, err)
@@ -199,7 +212,10 @@ func TestRuleModeYAMLForms(t *testing.T) {
 
 func TestRuleModeRejectedInvalid(t *testing.T) {
 	for _, value := range []string{"0800", `"abc"`, "01000", "[1]"} {
-		path := writeYAML(t, "dotfiles:\n  - name: repo\n    source: /tmp\n    target: /tmp\n    profiles:\n      dev:\n        rules:\n          - source: a\n            target: b\n            mode: "+value+"\n")
+		path := writeYAML(
+			t,
+			"dotfiles:\n  - name: repo\n    source: /tmp\n    target: /tmp\n    profiles:\n      dev:\n        rules:\n          - source: a\n            target: b\n            mode: "+value+"\n",
+		)
 		if _, err := LoadConfig(path); err == nil {
 			t.Errorf("mode %s: expected load error", value)
 		}
@@ -207,9 +223,9 @@ func TestRuleModeRejectedInvalid(t *testing.T) {
 }
 
 func TestBuildProfileReportWarnsModeOnLink(t *testing.T) {
-	cfg := &Config{Dotfiles: []*envkit.Dotfile{{
+	cfg := &Config{Dotfiles: []*Dotfile{{
 		Name: "repo", Source: "/tmp", Target: "/tmp",
-		Profiles: map[string]*envkit.Profile{"dev": {Rules: []*envkit.Rule{
+		Profiles: map[string]*Profile{"dev": {Rules: []*Rule{
 			{Source: "a", Target: "/tmp/a", Type: "link", Mode: 0o755},
 		}}},
 	}}}

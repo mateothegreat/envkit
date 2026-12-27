@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/mateothegreat/envkit/envkit"
 )
 
 func TestUninstallRulesRemovesInstalledLinkAndCopy(t *testing.T) {
@@ -15,8 +13,8 @@ func TestUninstallRulesRemovesInstalledLinkAndCopy(t *testing.T) {
 	linkDst := filepath.Join(home, "sub", "hello-link")
 	copyDst := filepath.Join(home, "sub", "test.sh")
 	d := dotfileWith(repo,
-		&envkit.Rule{Source: "dev/scripts/hello", Target: linkDst, Type: "link"},
-		&envkit.Rule{Source: "dev/scripts/test.sh", Target: copyDst},
+		&Rule{Source: "dev/scripts/hello", Target: linkDst, Type: "link"},
+		&Rule{Source: "dev/scripts/test.sh", Target: copyDst},
 	)
 	mgr := NewManager(false, false)
 	if _, err := mgr.InstallRules(context.Background(), d, "dev"); err != nil {
@@ -50,7 +48,7 @@ func TestUninstallRulesLeavesUnrelatedLinkTargetAlone(t *testing.T) {
 	if err := os.WriteFile(dst, []byte("user file"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/hello", Target: dst, Type: "link"})
+	d := dotfileWith(repo, &Rule{Source: "dev/scripts/hello", Target: dst, Type: "link"})
 
 	results, err := NewManager(false, false).UninstallRules(context.Background(), d, "dev")
 	if err != nil {
@@ -71,7 +69,7 @@ func TestUninstallRulesRestoresBackup(t *testing.T) {
 	if err := os.WriteFile(dst, []byte("original"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/test.sh", Target: dst, Backup: true})
+	d := dotfileWith(repo, &Rule{Source: "dev/scripts/test.sh", Target: dst, Backup: true})
 	mgr := NewManager(false, false)
 	if _, err := mgr.InstallRules(context.Background(), d, "dev"); err != nil {
 		t.Fatalf("InstallRules: %v", err)
@@ -91,7 +89,7 @@ func TestUninstallRulesDryRunWritesNothing(t *testing.T) {
 	repo := setupRepo(t)
 	home := t.TempDir()
 	dst := filepath.Join(home, "test.sh")
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/test.sh", Target: dst})
+	d := dotfileWith(repo, &Rule{Source: "dev/scripts/test.sh", Target: dst})
 	if _, err := NewManager(false, false).InstallRules(context.Background(), d, "dev"); err != nil {
 		t.Fatalf("InstallRules: %v", err)
 	}
@@ -107,7 +105,10 @@ func TestUninstallRulesDryRunWritesNothing(t *testing.T) {
 
 func TestUninstallRulesUnknownProfile(t *testing.T) {
 	d := dotfileWith(setupRepo(t))
-	if _, err := NewManager(false, false).UninstallRules(context.Background(), d, "nope"); err == nil {
+	if _, err := NewManager(
+		false,
+		false,
+	).UninstallRules(context.Background(), d, "nope"); err == nil {
 		t.Fatal("expected error for unknown profile")
 	}
 }

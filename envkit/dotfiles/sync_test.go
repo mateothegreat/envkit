@@ -8,8 +8,12 @@ import (
 )
 
 func syncRule(repo string) (*Dotfile, *Rule) {
-	rule := &Rule{Source: "dev/scripts/test.sh", Target: filepath.Join(repo, "..", "demo", "test.sh"), Type: "copy"}
-	return localDotfile(repo), rule
+	rule := &Rule{
+		Source: "dev/scripts/test.sh",
+		Target: filepath.Join(repo, "..", "demo", "test.sh"),
+		Type:   "copy",
+	}
+	return &Dotfile{Name: "my-dotfiles", Provider: "local", Source: repo, Target: repo}, rule
 }
 
 func TestCopyBackCopiesEditedTarget(t *testing.T) {
@@ -22,7 +26,11 @@ func TestCopyBackCopiesEditedTarget(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("CopyBack = %v, %v; want changed", changed, err)
 	}
-	if got, _ := os.ReadFile(filepath.Join(clone, "dev", "scripts", "test.sh")); string(got) != "edited\n" {
+	if got, _ := os.ReadFile(
+		filepath.Join(clone, "dev", "scripts", "test.sh"),
+	); string(
+		got,
+	) != "edited\n" {
 		t.Fatalf("source = %q", got)
 	}
 }
@@ -47,7 +55,11 @@ func TestCopyBackDryRunWritesNothing(t *testing.T) {
 	if changed, err := CopyBack(d, rule, true); err != nil || !changed {
 		t.Fatalf("CopyBack dry-run = %v, %v", changed, err)
 	}
-	if got, _ := os.ReadFile(filepath.Join(clone, "dev", "scripts", "test.sh")); string(got) != "old\n" {
+	if got, _ := os.ReadFile(
+		filepath.Join(clone, "dev", "scripts", "test.sh"),
+	); string(
+		got,
+	) != "old\n" {
 		t.Fatal("dry-run wrote the source")
 	}
 }
@@ -77,7 +89,7 @@ func TestCommitDotfileGeneratesMessageAndPushes(t *testing.T) {
 	clone, remote := makeCloneWithRemote(t)
 	write(t, filepath.Join(clone, "dev", "scripts", "hello"), "edited\n")
 	write(t, filepath.Join(clone, "dev", "new.sh"), "new\n")
-	d := localDotfile(clone)
+	d := &Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone}
 
 	status, err := CommitDotfile(d, CommitOptions{Push: true})
 	if err != nil {
@@ -96,7 +108,10 @@ func TestCommitDotfileGeneratesMessageAndPushes(t *testing.T) {
 func TestCommitDotfileNothingToCommit(t *testing.T) {
 	clone, remote := makeCloneWithRemote(t)
 	before := gitOut(t, remote, "rev-parse", "main")
-	status, err := CommitDotfile(localDotfile(clone), CommitOptions{Push: true})
+	status, err := CommitDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: clone, Target: clone},
+		CommitOptions{Push: true},
+	)
 	if err != nil || status != CommitNothing {
 		t.Fatalf("status = %q, %v", status, err)
 	}
@@ -106,7 +121,11 @@ func TestCommitDotfileNothingToCommit(t *testing.T) {
 }
 
 func TestCommitDotfileRequiresRepo(t *testing.T) {
-	if _, err := CommitDotfile(localDotfile(t.TempDir()), CommitOptions{}); err == nil || !strings.Contains(err.Error(), "not a git repository") {
+	if _, err := CommitDotfile(
+		&Dotfile{Name: "my-dotfiles", Provider: "local", Source: t.TempDir(), Target: t.TempDir()},
+		CommitOptions{},
+	); err == nil ||
+		!strings.Contains(err.Error(), "not a git repository") {
 		t.Fatalf("err = %v", err)
 	}
 }

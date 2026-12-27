@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/mateothegreat/envkit/envkit"
 )
 
 // setupRepo creates a dotfiles repo with dev/scripts/{test.sh,hello} and
@@ -27,11 +25,11 @@ func setupRepo(t *testing.T) string {
 	return repo
 }
 
-func dotfileWith(repo string, rules ...*envkit.Rule) *envkit.Dotfile {
-	return &envkit.Dotfile{
+func dotfileWith(repo string, rules ...*Rule) *Dotfile {
+	return &Dotfile{
 		Name:   "repo",
 		Target: repo,
-		Profiles: map[string]*envkit.Profile{
+		Profiles: map[string]*Profile{
 			"dev": {Rules: rules},
 		},
 	}
@@ -42,7 +40,7 @@ func TestInstallRulesCopyWithMode(t *testing.T) {
 	home := t.TempDir()
 	dst := filepath.Join(home, "demo", "test.sh")
 
-	d := dotfileWith(repo, &envkit.Rule{
+	d := dotfileWith(repo, &Rule{
 		Source: "dev/scripts/test.sh",
 		Target: dst,
 		Type:   "copy",
@@ -72,7 +70,7 @@ func TestInstallRulesTypeLinkOverridesLinkFlag(t *testing.T) {
 	repo := setupRepo(t)
 	dst := filepath.Join(t.TempDir(), "hello")
 
-	d := dotfileWith(repo, &envkit.Rule{
+	d := dotfileWith(repo, &Rule{
 		Source: "dev/scripts/hello",
 		Target: dst,
 		Type:   "link",
@@ -97,7 +95,7 @@ func TestInstallRulesIntoExistingDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	d := dotfileWith(repo, &envkit.Rule{
+	d := dotfileWith(repo, &Rule{
 		Source: "dev/scripts/hello",
 		Target: dir,
 		Type:   "link",
@@ -123,7 +121,7 @@ func TestInstallRulesSkipsExistingTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/test.sh", Target: dst})
+	d := dotfileWith(repo, &Rule{Source: "dev/scripts/test.sh", Target: dst})
 	results, err := NewManager(false, false).InstallRules(context.Background(), d, "dev")
 	if err != nil {
 		t.Fatalf("InstallRules: %v", err)
@@ -144,7 +142,7 @@ func TestInstallRulesBackupReplacesTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/test.sh", Target: dst, Backup: true})
+	d := dotfileWith(repo, &Rule{Source: "dev/scripts/test.sh", Target: dst, Backup: true})
 	if _, err := NewManager(false, false).InstallRules(context.Background(), d, "dev"); err != nil {
 		t.Fatalf("InstallRules: %v", err)
 	}
@@ -157,7 +155,7 @@ func TestInstallRulesDryRunWritesNothing(t *testing.T) {
 	repo := setupRepo(t)
 	dst := filepath.Join(t.TempDir(), "test.sh")
 
-	d := dotfileWith(repo, &envkit.Rule{Source: "dev/scripts/test.sh", Target: dst})
+	d := dotfileWith(repo, &Rule{Source: "dev/scripts/test.sh", Target: dst})
 	results, err := NewManager(true, false).InstallRules(context.Background(), d, "dev")
 	if err != nil {
 		t.Fatalf("InstallRules: %v", err)
@@ -172,7 +170,7 @@ func TestInstallRulesDryRunWritesNothing(t *testing.T) {
 
 func TestInstallRulesMissingSourceReportsError(t *testing.T) {
 	repo := setupRepo(t)
-	d := dotfileWith(repo, &envkit.Rule{
+	d := dotfileWith(repo, &Rule{
 		Source: "scripts/dev/test.sh",
 		Target: filepath.Join(t.TempDir(), "x"),
 	})
@@ -196,7 +194,7 @@ func TestInstallRulesUnknownProfile(t *testing.T) {
 func TestInstallRulesRunsCommands(t *testing.T) {
 	repo := setupRepo(t)
 	marker := filepath.Join(t.TempDir(), "marker")
-	d := dotfileWith(repo, &envkit.Rule{
+	d := dotfileWith(repo, &Rule{
 		Source:   "dev/scripts/test.sh",
 		Target:   filepath.Join(t.TempDir(), "test.sh"),
 		Commands: []string{"touch " + marker},
@@ -211,12 +209,12 @@ func TestInstallRulesRunsCommands(t *testing.T) {
 
 func TestValidateRuleType(t *testing.T) {
 	cfg := func(typ string) *Config {
-		return &Config{Dotfiles: []*envkit.Dotfile{{
+		return &Config{Dotfiles: []*Dotfile{{
 			Name:   "repo",
 			Source: "/tmp/repo",
 			Target: "/tmp/repo",
-			Profiles: map[string]*envkit.Profile{
-				"dev": {Rules: []*envkit.Rule{{Source: "a", Target: "b", Type: typ}}},
+			Profiles: map[string]*Profile{
+				"dev": {Rules: []*Rule{{Source: "a", Target: "b", Type: typ}}},
 			},
 		}}}
 	}

@@ -6,8 +6,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-
-	"github.com/mateothegreat/envkit/envkit"
 )
 
 // makeRemoteRepo creates a git repo on branch main with dev/scripts/hello and
@@ -29,7 +27,17 @@ func makeRemoteRepo(t *testing.T) string {
 
 	runGit(t, repo, "init", "-b", "main")
 	runGit(t, repo, "add", ".")
-	runGit(t, repo, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "init")
+	runGit(
+		t,
+		repo,
+		"-c",
+		"user.name=test",
+		"-c",
+		"user.email=test@example.com",
+		"commit",
+		"-m",
+		"init",
+	)
 	return repo
 }
 
@@ -41,14 +49,14 @@ func runGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func gitDotfile(url, target string) *envkit.Dotfile {
-	return &envkit.Dotfile{
+func gitDotfile(url, target string) Dotfile {
+	return Dotfile{
 		Name:     "repo",
 		Provider: "git",
 		URL:      url,
 		Target:   target,
-		Profiles: map[string]*envkit.Profile{
-			"dev": {Rules: []*envkit.Rule{{
+		Profiles: map[string]*Profile{
+			"dev": {Rules: []*Rule{{
 				Source: "dev/scripts/hello",
 				Target: filepath.Join(target, "..", "installed-hello"),
 			}}},
@@ -61,7 +69,7 @@ func TestEnsureSourceClonesKeepsGitDir(t *testing.T) {
 	clone := filepath.Join(t.TempDir(), "dotfiles")
 	d := gitDotfile(url, clone)
 
-	cloned, err := EnsureSource(context.Background(), d, false)
+	cloned, err := EnsureSource(context.Background(), &d, false)
 	if err != nil {
 		t.Fatalf("EnsureSource: %v", err)
 	}
@@ -79,7 +87,7 @@ func TestEnsureSourceDryRunDoesNotClone(t *testing.T) {
 	clone := filepath.Join(t.TempDir(), "dotfiles")
 	d := gitDotfile(url, clone)
 
-	cloned, err := EnsureSource(context.Background(), d, true)
+	cloned, err := EnsureSource(context.Background(), &d, true)
 	if err != nil {
 		t.Fatalf("EnsureSource: %v", err)
 	}
@@ -96,10 +104,10 @@ func TestEnsureSourceSkipsExisting(t *testing.T) {
 	clone := filepath.Join(t.TempDir(), "dotfiles")
 	d := gitDotfile(url, clone)
 
-	if _, err := EnsureSource(context.Background(), d, false); err != nil {
+	if _, err := EnsureSource(context.Background(), &d, false); err != nil {
 		t.Fatalf("first EnsureSource: %v", err)
 	}
-	cloned, err := EnsureSource(context.Background(), d, false)
+	cloned, err := EnsureSource(context.Background(), &d, false)
 	if err != nil {
 		t.Fatalf("second EnsureSource: %v", err)
 	}
@@ -113,7 +121,7 @@ func TestInstallRulesClonesMissingGitSource(t *testing.T) {
 	clone := filepath.Join(t.TempDir(), "dotfiles")
 	d := gitDotfile(url, clone)
 
-	results, err := NewManager(false, false).InstallRules(context.Background(), d, "dev")
+	results, err := NewManager(false, false).InstallRules(context.Background(), &d, "dev")
 	if err != nil {
 		t.Fatalf("InstallRules: %v", err)
 	}

@@ -10,24 +10,15 @@ import (
 	"testing"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
+	"github.com/mateothegreat/envkit/envkit/test"
 )
 
 func noLookPath(string) (string, error) { return "", exec.ErrNotFound }
 
-type fakeRunner struct {
-	calls   []string
-	outputs map[string]string
-}
-
-func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (string, error) {
-	call := strings.TrimSpace(name + " " + strings.Join(args, " "))
-	f.calls = append(f.calls, call)
-	return f.outputs[call], nil
-}
-
 func TestInstallAsdfResolvesLatest(t *testing.T) {
-	r := &fakeRunner{outputs: map[string]string{
+	r := &test.FakeRunner{Outputs: map[string]string{
 		"asdf plugin list": "",
 		"asdf latest jq":   "1.7.1\n",
 	}}
@@ -46,25 +37,25 @@ func TestInstallAsdfResolvesLatest(t *testing.T) {
 		"asdf install jq 1.7.1",
 		"asdf set -u jq 1.7.1",
 	}
-	if !reflect.DeepEqual(r.calls, want) {
-		t.Fatalf("calls:\n got %v\nwant %v", r.calls, want)
+	if !reflect.DeepEqual(r.Calls, want) {
+		t.Fatalf("calls:\n got %v\nwant %v", r.Calls, want)
 	}
 }
 
 func TestDryRunDoesNotMutate(t *testing.T) {
-	r := &fakeRunner{}
+	r := &test.FakeRunner{}
 	m := &envkit.Manager{Runner: r, Providers: providers.All(), DryRun: true, Log: io.Discard}
 	pkgs := []packages.Package{{Name: "ffmpeg", Provider: "brew", Executable: "ffmpeg"}}
 	if err := m.Uninstall(context.Background(), pkgs); err != nil {
 		t.Fatal(err)
 	}
-	if len(r.calls) != 0 {
-		t.Fatalf("dry run executed %v", r.calls)
+	if len(r.Calls) != 0 {
+		t.Fatalf("dry run executed %v", r.Calls)
 	}
 }
 
 func TestUninstallNpmAndBrewTap(t *testing.T) {
-	r := &fakeRunner{}
+	r := &test.FakeRunner{}
 	m := &envkit.Manager{Runner: r, Providers: providers.All(), Log: io.Discard}
 	pkgs := []packages.Package{
 		{
@@ -82,8 +73,8 @@ func TestUninstallNpmAndBrewTap(t *testing.T) {
 		"brew uninstall robscott/tap/kube-capacity",
 		"npm uninstall -g opencode",
 	}
-	if !reflect.DeepEqual(r.calls, want) {
-		t.Fatalf("calls:\n got %v\nwant %v", r.calls, want)
+	if !reflect.DeepEqual(r.Calls, want) {
+		t.Fatalf("calls:\n got %v\nwant %v", r.Calls, want)
 	}
 }
 
