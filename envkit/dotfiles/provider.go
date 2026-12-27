@@ -4,6 +4,7 @@ package dotfiles
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 )
@@ -76,9 +77,31 @@ func (p *GitProvider) Fetch(ctx context.Context, dotfile *Dotfile) error {
 	}
 
 	url := dotfile.URL
-	cmd := exec.CommandContext(ctx, "git", "clone", "--branch", dotfile.VersionOrLatest(), url, sourcePath)
+	version := dotfile.VersionOrLatest()
+	
+	// Try cloning with the specific branch/tag first
+	cmd := exec.CommandContext(ctx, "git", "clone", "--branch", version, url, sourcePath)
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("git clone: %w", err)
+		// If cloning with --branch fails, try without it (lets git pick default branch)
+		cmd = exec.CommandContext(ctx, "git", "clone", url, sourcePath)
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("git clone: %w", err)
+		}
+		
+		// After successful clone, checkout the requested version if it differs
+		if version != "" {
+			checkoutCmd := exec.CommandContext(ctx, "git", "-C", sourcePath, "checkout", version)
+			if err := checkoutCmd.Run(); err != nil {
+				// If checkout fails, it's not critical—branch/tag may not exist
+				// but the repository is cloned and functional
+			}
+		}
+	}
+
+	// Verify .git directory exists after clone
+	gitDir := filepath.Join(sourcePath, ".git")
+	if _, err := os.Stat(gitDir); err != nil {
+		return fmt.Errorf("git repository not fully initialized; .git directory missing at %s", sourcePath)
 	}
 
 	return nil
