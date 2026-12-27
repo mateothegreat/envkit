@@ -51,7 +51,15 @@ unless they are named explicitly.`,
 
 			if profile != "" {
 				if watchMode {
-					return installProfileWithWatch(cmd.Context(), cmd, out, mgr, opts.Config.Dotfiles, profile, args)
+					return installProfileWithWatch(
+						cmd.Context(),
+						cmd,
+						out,
+						mgr,
+						opts.Config.Dotfiles,
+						profile,
+						args,
+					)
 				}
 				return installProfile(cmd, out, mgr, opts.Config.Dotfiles, profile, args)
 			}
@@ -100,8 +108,10 @@ unless they are named explicitly.`,
 	cmd.Flags().BoolVar(&force, "force", false, "re-install even if already linked")
 	cmd.Flags().BoolVar(&backup, "backup", false, "backup existing targets to .bak")
 	cmd.Flags().BoolVar(&all, "all", false, "install all dotfiles")
-	cmd.Flags().StringVar(&profile, "profile", "", "install the rules of this profile (for example dev or prod)")
-	cmd.Flags().BoolVar(&watch, "watch", false, "monitor target directories and retrigger install on changes")
+	cmd.Flags().
+		StringVar(&profile, "profile", "", "install the rules of this profile (for example dev or prod)")
+	cmd.Flags().
+		BoolVar(&watch, "watch", false, "monitor target directories and retrigger install on changes")
 
 	return cmd
 }
@@ -109,7 +119,14 @@ unless they are named explicitly.`,
 // installProfile installs the rules of profile for the selected dotfiles. When
 // names are given, each must define the profile; otherwise dotfiles without the
 // profile are skipped.
-func installProfile(cmd *cobra.Command, out printer, mgr *dfpkg.Manager, dotfiles []*dfpkg.Dotfile, profile string, names []string) error {
+func installProfile(
+	cmd *cobra.Command,
+	out printer,
+	mgr *dfpkg.Manager,
+	dotfiles []*dfpkg.Dotfile,
+	profile string,
+	names []string,
+) error {
 	nameMap := make(map[string]bool)
 	for _, name := range names {
 		nameMap[name] = true
@@ -145,7 +162,12 @@ func installProfile(cmd *cobra.Command, out printer, mgr *dfpkg.Manager, dotfile
 	}
 
 	if len(failures) > 0 {
-		return fmt.Errorf("failed to install profile %q for %d dotfile(s): %v", profile, len(failures), failures)
+		return fmt.Errorf(
+			"failed to install profile %q for %d dotfile(s): %v",
+			profile,
+			len(failures),
+			failures,
+		)
 	}
 	if rulesInstalled == 0 {
 		out.note("nothing to install for profile %q", profile)
@@ -173,7 +195,12 @@ func profileNames(dotfiles []*dfpkg.Dotfile) []string {
 }
 
 // doInstall performs a single install pass for selected dotfiles.
-func doInstall(ctx context.Context, out printer, mgr *dfpkg.Manager, selected []*dfpkg.Dotfile) error {
+func doInstall(
+	ctx context.Context,
+	out printer,
+	mgr *dfpkg.Manager,
+	selected []*dfpkg.Dotfile,
+) error {
 	var failures []string
 	installed := 0
 	for _, d := range selected {
@@ -195,7 +222,13 @@ func doInstall(ctx context.Context, out printer, mgr *dfpkg.Manager, selected []
 }
 
 // installWithWatch monitors target directories and retriggers install on changes.
-func installWithWatch(ctx context.Context, cmd *cobra.Command, out printer, mgr *dfpkg.Manager, selected []*dfpkg.Dotfile) error {
+func installWithWatch(
+	ctx context.Context,
+	cmd *cobra.Command,
+	out printer,
+	mgr *dfpkg.Manager,
+	selected []*dfpkg.Dotfile,
+) error {
 	out.note("watch mode enabled; monitoring targets for changes (press Ctrl+C to exit)")
 
 	// Create watcher with 500ms debounce
@@ -237,7 +270,15 @@ func installWithWatch(ctx context.Context, cmd *cobra.Command, out printer, mgr 
 }
 
 // installProfileWithWatch monitors rule targets and retriggers install on changes.
-func installProfileWithWatch(ctx context.Context, cmd *cobra.Command, out printer, mgr *dfpkg.Manager, dotfiles []*dfpkg.Dotfile, profile string, names []string) error {
+func installProfileWithWatch(
+	ctx context.Context,
+	cmd *cobra.Command,
+	out printer,
+	mgr *dfpkg.Manager,
+	dotfiles []*dfpkg.Dotfile,
+	profile string,
+	names []string,
+) error {
 	out.note("watch mode enabled; monitoring targets for changes (press Ctrl+C to exit)")
 
 	// Create watcher with 500ms debounce
