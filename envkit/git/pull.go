@@ -4,8 +4,8 @@ import (
 	"fmt"
 
 	"github.com/go-git/go-git/v5"
+	config "github.com/mateothegreat/envkit/envkit/conf"
 	"github.com/mateothegreat/go-multilog/multilog"
-	"github.com/polyrepopro/api/config"
 )
 
 type PullArgs struct {

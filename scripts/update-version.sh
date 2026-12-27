@@ -9,6 +9,6 @@ TAG="${1:-dev}"
 TAG="${TAG#v}"
 
 # Update version.go
-sed -i '' "s/const version = .*/const version = \"$TAG\"/" cmd/envkit/version.go
+sed -i '' "s/^var version.*/var version = \"$TAG\"/" cmd/envkit/version.go
 
 echo "Updated version to: $TAG"

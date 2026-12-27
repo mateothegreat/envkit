@@ -15,7 +15,7 @@ package packages
 //   - Provider when set must be one of: "local", "git", "github", "curl".
 type Dotfile struct {
 	// Name is the primary human-readable identifier used on the CLI
-	// (for example `envkit dotfiles link <name>`).
+	// (for example `envkit dotfiles install <name>`).
 	Name string `yaml:"name,omitempty"`
 
 	// Source is the current/local path to the dotfile or repository.

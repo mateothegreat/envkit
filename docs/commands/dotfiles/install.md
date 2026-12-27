@@ -1,14 +1,14 @@
-# envkit dotfiles link
+# envkit dotfiles install
 
 Create symlinks or copies of dotfiles at their target locations.
 
 ## Usage
 
 ```bash
-envkit dotfiles link [name...]              # Link all missing dotfiles
-envkit dotfiles link nvim-config            # Link one dotfile
-envkit dotfiles link nvim-config zsh-config # Link multiple dotfiles
-envkit --dry-run dotfiles link              # Preview without changes
+envkit dotfiles install [name...]              # Link all missing dotfiles
+envkit dotfiles install nvim-config            # Link one dotfile
+envkit dotfiles install nvim-config zsh-config # Link multiple dotfiles
+envkit --dry-run dotfiles install              # Preview without changes
 ```
 
 ## Flags
@@ -18,10 +18,15 @@ envkit --dry-run dotfiles link              # Preview without changes
 | `--force` | - | Re-link even if already linked (overwrites target) |
 | `--backup` | - | Save original target to `<target>.bak` before linking |
 | `--all` | - | Link all dotfiles (useful with other filters) |
+| `--profile <name>` | - | Install the rules of this profile (for example `dev`) instead of the whole dotfile |
 
 ## Behavior
 
-When called with no arguments, `link` only links **unlinked dotfiles** (dotfiles whose targets don't exist yet). Use `--all` or `--force` to link already-linked dotfiles.
+With no arguments and no `--profile`, `install` reports `nothing to install` when no dotfile is unlinked or missing, and lists the available profiles.
+
+With `--profile <name>`, each rule in that profile is installed: `source` is resolved inside the dotfile's repository (`target` for `url` entries), copied (`type: copy`, default) or symlinked (`type: link`), and `mode` is applied to copies. A target that is an existing directory receives the source inside it. Existing targets are skipped unless the rule sets `backup: true`. Rule `commands` run with `sh -c` after each rule.
+
+When called with no arguments, `install` only links **unlinked dotfiles** (dotfiles whose targets don't exist yet). Use `--all` or `--force` to link already-linked dotfiles.
 
 For each dotfile:
 
@@ -37,7 +42,7 @@ For each dotfile:
 
 ### Link missing dotfiles interactively
 ```bash
-$ envkit dotfiles link
+$ envkit dotfiles install
 ✓ nvim-config linked
 ✓ zsh-config linked
 ✓ tmux-config linked
@@ -46,14 +51,14 @@ summary: linked 3 dotfile(s)
 
 ### Force re-link one dotfile
 ```bash
-$ envkit dotfiles link nvim-config --force
+$ envkit dotfiles install nvim-config --force
 ✓ nvim-config linked
 summary: linked 1 dotfile(s)
 ```
 
 ### Link with backup (preserve original)
 ```bash
-$ envkit dotfiles link zsh-config --backup
+$ envkit dotfiles install zsh-config --backup
 ✓ zsh-config linked
 summary: linked 1 dotfile(s)
 # Original ~/.zshrc backed up to ~/.zshrc.bak
@@ -61,7 +66,7 @@ summary: linked 1 dotfile(s)
 
 ### Preview changes with dry-run
 ```bash
-$ envkit --dry-run dotfiles link zsh-config
+$ envkit --dry-run dotfiles install zsh-config
 [dry-run] mkdir -p /Users/you
 [dry-run] ln -s ./dotfiles/.zshrc /Users/you/.zshrc
 [dry-run] sh -c "source ~/.zshrc"
@@ -71,7 +76,7 @@ summary: linked 1 dotfile(s)
 
 ### Link multiple dotfiles
 ```bash
-$ envkit dotfiles link nvim-config zsh-config
+$ envkit dotfiles install nvim-config zsh-config
 ✓ nvim-config linked
 ✓ zsh-config linked
 summary: linked 2 dotfile(s)

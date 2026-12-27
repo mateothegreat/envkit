@@ -13,9 +13,9 @@ import (
 
 // PushOptions holds configuration for push operations.
 type PushOptions struct {
-	DryRun bool
-	Force  bool
-	Branch string
+	DryRun  bool
+	Force   bool
+	Branch  string
 	Message string
 }
 
@@ -31,12 +31,7 @@ func PushDotfile(dotfile *Dotfile, opts PushOptions) (string, error) {
 		return "skipped", nil
 	}
 
-	// Get source path - defaults to Target if Source is empty
-	sourcePath := dotfile.Source
-	if sourcePath == "" {
-		sourcePath = dotfile.Target
-	}
-	sourcePath = ExpandPath(sourcePath)
+	sourcePath := ExpandPath(dotfile.SourceOrTarget())
 
 	// Verify source exists
 	if !PathExists(sourcePath) {

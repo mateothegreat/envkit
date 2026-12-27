@@ -7,18 +7,45 @@ import (
 	"strings"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/conf"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
 // newConfigCmd builds the `envkit config` command group, which inspects how
-// envkit locates its configuration.
+// envkit locates and loads its configuration.
 func newConfigCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
 		Short: "Inspect envkit configuration",
 	}
 	cmd.AddCommand(newConfigPathCmd())
+	cmd.AddCommand(newConfigDumpCmd())
 	return cmd
+}
+
+// newConfigDumpCmd builds `envkit config dump`, which prints the loaded base
+// configuration (including the packages and dotfiles when present) as YAML,
+// using the same field names as the config files.
+//
+// The configuration is loaded by the root PersistentPreRun before this runs.
+func newConfigDumpCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "dump",
+		Short: "Print the loaded envkit configuration as YAML",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if conf.Config == nil {
+				return fmt.Errorf("configuration not loaded")
+			}
+			enc := yaml.NewEncoder(cmd.OutOrStdout())
+			enc.SetIndent(2)
+			if err := enc.Encode(conf.Config); err != nil {
+				return fmt.Errorf("encode config: %w", err)
+			}
+			return enc.Close()
+		},
+	}
 }
 
 // newConfigPathCmd builds `envkit config path`, which prints the resolved

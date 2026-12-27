@@ -31,7 +31,7 @@ Updated `Config` struct to include `Dotfiles []Dotfile` field for YAML unmarshal
 
 Manager for filesystem operations:
 
-- **`DotfilesManager`**: Orchestrates linking, unlinking, and status checks
+- **`DotfilesManager`**: Orchestrates linking, uninstalling, and status checks
   - `CheckStatus(d Dotfile) DotfileCheckResult` — Inspect current state
   - `Link(d Dotfile, backup bool) error` — Create symlink/copy
   - `Unlink(d Dotfile, restoreBackup bool) error` — Remove link
@@ -49,8 +49,8 @@ Complete command group mirroring `packages` structure:
 
 **Core subcommands** (implemented):
 
-- `link` — Link all missing or specific dotfiles (`--force`, `--backup`, `--all`)
-- `unlink` — Remove links (`--restore-backup`)
+- `install` — Link all missing or specific dotfiles (`--force`, `--backup`, `--all`)
+- `uninstall` — Remove links (`--restore-backup`)
 - `list` — List dotfiles with filtering (`--provider`, `--tags`, `--missing`, `-o json/yaml`)
 - `status` — Show link status and detect drift (`--verbose`)
 - `doctor` — Validate manifest and health check
@@ -122,8 +122,8 @@ dotfiles:
 Complete user-facing documentation in `docs/commands/dotfiles/`:
 
 - **`index.md`** — Overview, status values, examples
-- **`link.md`** — Linking with backup, force, dry-run
-- **`unlink.md`** — Unlinking, restore backup workflow
+- **`install.md`** — Linking with backup, force, dry-run
+- **`uninstall.md`** — Unlinking, restore backup workflow
 - **`list.md`** — List dotfiles, filtering, output formats
 - **`status.md`** — Status checking, drift detection, examples
 - **`doctor.md`** — Health check, validation
@@ -143,7 +143,7 @@ Complete user-facing documentation in `docs/commands/dotfiles/`:
 ### Link missing dotfiles
 
 ```bash
-$ envkit dotfiles link
+$ envkit dotfiles install
 ✓ nvim-config linked
 ✓ zsh-config linked
 summary: linked 2 dotfile(s)
@@ -162,7 +162,7 @@ tmux-config  unlinked ~/.tmux.conf
 ### Link with backup
 
 ```bash
-$ envkit dotfiles link zsh-config --backup
+$ envkit dotfiles install zsh-config --backup
 ✓ zsh-config linked
 # Original saved to ~/.zshrc.bak
 ```
@@ -230,7 +230,7 @@ go build -o /tmp/envkit-test ./cmd/envkit
 /tmp/envkit-test dotfiles --help
 /tmp/envkit-test dotfiles list
 /tmp/envkit-test dotfiles status --verbose
-/tmp/envkit-test --dry-run dotfiles link
+/tmp/envkit-test --dry-run dotfiles install
 ```
 
 ## Code Statistics
@@ -251,7 +251,7 @@ go build -o /tmp/envkit-test ./cmd/envkit
 ## Command Flow Example
 
 ```
-envkit dotfiles link zsh-config --backup
+envkit dotfiles install zsh-config --backup
 ↓
 Load packages.yaml via envkit.Load()
 ↓

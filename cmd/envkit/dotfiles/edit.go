@@ -16,7 +16,7 @@ func newEditCmd(opts *Options) *cobra.Command {
 				return fmt.Errorf("specify a dotfile name to edit")
 			}
 			// TODO: implement interactive edit UI using Bubbletea
-			fmt.Fprintf(cmd.OutOrStderr(), "TODO: implement dotfiles edit %s\n", args[0])
+			newPrinter(cmd.OutOrStderr()).warn("TODO: implement dotfiles edit %s", args[0])
 			return nil
 		},
 	}

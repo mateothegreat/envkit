@@ -14,7 +14,7 @@ Automatically opens on TTY when running `envkit dotfiles` with no subcommand.
 
 - **Fuzzy search**: Filter dotfiles by name, provider, or tag
 - **Status view**: See linked, unlinked, missing, and drift states at a glance
-- **Quick actions**: Single-key shortcuts for link, unlink, status, edit
+- **Quick actions**: Single-key shortcuts for link, uninstall, status, edit
 - **Pagination**: Navigate through long dotfile lists
 - **Real-time refresh**: Auto-detect changes in packages.yaml
 
@@ -25,7 +25,7 @@ Automatically opens on TTY when running `envkit dotfiles` with no subcommand.
 | `/` | Fuzzy search/filter |
 | `Enter` | Select dotfile or confirm action |
 | `l` | Link selected dotfile |
-| `u` | Unlink selected dotfile |
+| `u` | Uninstall selected dotfile |
 | `s` | Show status details |
 | `e` | Edit selected dotfile |
 | `d` | Show diff (source vs target) |
@@ -40,7 +40,7 @@ Automatically opens on TTY when running `envkit dotfiles` with no subcommand.
 $ envkit dotfiles browse
 # Full-screen TUI with all dotfiles listed
 # Use / to search, arrow keys to navigate
-# Press l to link, u to unlink, etc.
+# Press l to link, u to uninstall, etc.
 ```
 
 ### Auto-open on TTY
@@ -54,4 +54,4 @@ $ envkit dotfiles | grep unlinked
 ## See Also
 
 - [`envkit dotfiles status`](status.md) — Command-line status view
-- [`envkit dotfiles link`](link.md) — Link dotfiles from CLI
+- [`envkit dotfiles install`](install.md) — Link dotfiles from CLI

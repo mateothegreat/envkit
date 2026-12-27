@@ -90,8 +90,8 @@ See [Global CLI Flags & Environment](globals.md) for full details on `--config` 
 
 | Subcommand                                      | Usage                               | Purpose                                                                             |
 | ----------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------- |
-| [`link`](commands/dotfiles/link.md)             | `envkit dotfiles link [name...]`    | Link or copy dotfiles to their target locations                                    |
-| [`unlink`](commands/dotfiles/unlink.md)         | `envkit dotfiles unlink [name...]`  | Remove dotfile links and optionally restore backups                                 |
+| [`install`](commands/dotfiles/install.md)         | `envkit dotfiles install [name...]`    | Link or copy dotfiles to their target locations                                    |
+| [`uninstall`](commands/dotfiles/uninstall.md)         | `envkit dotfiles uninstall [name...]`  | Remove dotfile links and optionally restore backups                                 |
 | [`list`](commands/dotfiles/list.md)             | `envkit dotfiles list [name...]`    | List dotfiles with status, provider, and other metadata                             |
 | [`status`](commands/dotfiles/status.md)         | `envkit dotfiles status [name...]`  | Show detailed link status and detect drift                                          |
 | [`add`](commands/dotfiles/add.md)               | `envkit dotfiles add [name]`        | Interactive wizard to add a new dotfile entry                                       |

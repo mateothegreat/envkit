@@ -40,7 +40,7 @@ tmux-config  unlinked ~/.tmux.conf  (error reading source) git
 |--------|---------|--------|
 | `linked` | Target is a symlink pointing to source | None (healthy) |
 | `copied` | Target is a copy matching source | None (healthy) |
-| `unlinked` | Target doesn't exist | Run `envkit dotfiles link <name>` |
+| `unlinked` | Target doesn't exist | Run `envkit dotfiles install <name>` |
 | `missing` | Source doesn't exist | Fix source path in YAML or fetch from remote |
 | `drift` | Target exists but differs from source | Investigate changes; re-link to overwrite |
 | `error` | Error reading source/target | Check permissions and paths |
@@ -92,14 +92,14 @@ To resolve drift:
 envkit dotfiles diff tmux-config
 
 # Re-link to overwrite target with source
-envkit dotfiles link tmux-config --force
+envkit dotfiles install tmux-config --force
 
 # Or restore from backup if present
-envkit dotfiles unlink tmux-config --restore-backup
-envkit dotfiles link tmux-config
+envkit dotfiles uninstall tmux-config --restore-backup
+envkit dotfiles install tmux-config
 ```
 
 ## See Also
 
-- [`envkit dotfiles link`](link.md) — Link missing dotfiles
+- [`envkit dotfiles install`](install.md) — Link missing dotfiles
 - [`envkit dotfiles doctor`](doctor.md) — Full health check

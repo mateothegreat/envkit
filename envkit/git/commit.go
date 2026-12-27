@@ -12,8 +12,8 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	config "github.com/mateothegreat/envkit/envkit/conf"
 	"github.com/mateothegreat/go-util/files"
-	"github.com/polyrepopro/api/config"
 )
 
 type CommitArgs struct {
@@ -77,7 +77,7 @@ func GetGitUser(path string) (*object.Signature, error) {
 		if envUser := os.Getenv("USER"); envUser != "" {
 			name = envUser
 		} else {
-			name = "polyrepo-user"
+			name = "envkit-user"
 		}
 	}
 
@@ -171,7 +171,8 @@ func Commit(args CommitArgs) (*CommitResult, error) {
 		if change.Worktree == git.Unmodified {
 			continue
 		}
-		*result.Messages = append(*result.Messages, fmt.Sprintf("%s (%s)", name, string(change.Worktree)))
+		*result.Messages = append(*result.Messages,
+			fmt.Sprintf("%s (%s)", name, string(change.Worktree)))
 	}
 
 	_, err = worktree.Add(".")

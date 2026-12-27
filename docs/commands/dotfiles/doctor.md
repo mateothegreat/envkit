@@ -61,7 +61,7 @@ $ envkit dotfiles doctor
 ### Drift detected
 
 **Cause**: Target exists but differs from source  
-**Fix**: Run `envkit dotfiles link <name> --force` to overwrite, or investigate changes with `envkit dotfiles status --verbose`
+**Fix**: Run `envkit dotfiles install <name> --force` to overwrite, or investigate changes with `envkit dotfiles status --verbose`
 
 ### Permission denied
 
@@ -76,5 +76,5 @@ $ envkit dotfiles doctor
 ## See Also
 
 - [`envkit dotfiles status`](status.md) — Detailed status of each dotfile
-- [`envkit dotfiles link`](link.md) — Link missing dotfiles
+- [`envkit dotfiles install`](install.md) — Link missing dotfiles
 - [`envkit packages doctor`](./../packages/doctor.md) — Validate packages manifest

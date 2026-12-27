@@ -76,5 +76,5 @@ tmux-config (git, https://github.com/user/tmux-dotfiles → ~/.tmux.conf) added
 
 ## See Also
 
-- [`envkit dotfiles link`](link.md) — Link dotfiles after adding
+- [`envkit dotfiles install`](install.md) — Link dotfiles after adding
 - [`envkit dotfiles edit`](edit.md) — Edit existing dotfile

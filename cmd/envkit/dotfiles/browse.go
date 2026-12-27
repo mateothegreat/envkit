@@ -2,8 +2,6 @@
 package dotfiles
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
 )
 
@@ -13,7 +11,7 @@ func newBrowseCmd(opts *Options) *cobra.Command {
 		Short: "Interactive TUI dashboard for dotfiles",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// TODO: implement interactive TUI using Bubbletea (similar to packages browse)
-			fmt.Fprintf(cmd.OutOrStderr(), "TODO: implement dotfiles browse\n")
+			newPrinter(cmd.OutOrStderr()).warn("TODO: implement dotfiles browse")
 			return nil
 		},
 	}

@@ -25,6 +25,7 @@ Performs git add, commit, and push operations on dotfiles repositories.
 Supported providers: git, github (URL-based providers only)
 Skip providers: local, curl (no git repository)`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			out := newPrinter(cmd.OutOrStderr())
 			if opts.Config == nil {
 				return fmt.Errorf("no dotfiles configuration found")
 			}
@@ -40,7 +41,7 @@ Skip providers: local, curl (no git repository)`,
 
 			// Warn about force flag if used
 			if force && !opts.DryRun {
-				fmt.Fprintf(cmd.OutOrStderr(), "⚠ WARNING: Using --force flag for git push (dangerous!)\n")
+				out.warn("WARNING: Using --force flag for git push (dangerous!)")
 			}
 
 			// Select dotfiles
@@ -67,7 +68,7 @@ Skip providers: local, curl (no git repository)`,
 			}
 
 			// Push each dotfile
-			fmt.Fprintf(cmd.OutOrStderr(), "Pushing dotfiles...\n")
+			out.heading("Pushing dotfiles...")
 			var pushed, committed, skipped, failed int
 			var failures []string
 
@@ -81,11 +82,11 @@ Skip providers: local, curl (no git repository)`,
 				}
 				status, err := dfpkg.PushDotfile(d, pushOpts)
 				if err != nil {
-					fmt.Fprintf(cmd.OutOrStderr(), "✗ %s: %v\n", d.Name, err)
+					out.fail("%s: %v", d.Name, err)
 					failures = append(failures, d.Name)
 					failed++
 				} else {
-					fmt.Fprintf(cmd.OutOrStderr(), "✓ %s: %s\n", d.Name, status)
+					out.ok("%s: %s", d.Name, status)
 					switch status {
 					case "committed and pushed":
 						pushed++
@@ -98,7 +99,8 @@ Skip providers: local, curl (no git repository)`,
 			}
 
 			// Print summary
-			fmt.Fprintf(cmd.OutOrStderr(), "\nSummary: %d pushed, %d committed, %d skipped, %d error\n",
+			fmt.Fprintln(cmd.OutOrStderr())
+			out.summary("Summary: %d pushed, %d committed, %d skipped, %d error",
 				pushed, committed, skipped, failed)
 
 			if len(failures) > 0 {

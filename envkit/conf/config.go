@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 
-	"github.com/domonda/go-pretty"
 	"github.com/mateothegreat/envkit/envkit/dotfiles"
 	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/util"
@@ -18,7 +18,7 @@ import (
 // Config is the global configuration for the application.
 var (
 	Config      *BaseConfig
-	SearchPaths = []string{".envkit", "../.envkit", "../../.envkit", "~/.envkit", "~/.config/.envkit"}
+	SearchPaths = []string{".envkit", "../.envkit", "../../.envkit", "~/.config/envkit"}
 )
 
 // BaseConfig is the base configuration for the application.
@@ -27,13 +27,26 @@ type BaseConfig struct {
 	Debug        bool             `yaml:"debug"        env:"DEBUG"         env-default:"false"`
 	Verbose      bool             `yaml:"verbose"      env:"VERBOSE"       env-default:"false"                   required:"false"`
 	LogLevel     string           `yaml:"logLevel"     env:"LOG_LEVEL"     env-default:"info"`
-	PackagesPath string           `yaml:"packagesPath" env:"PACKAGES_PATH" env-default:"~/.envkit/packages.yaml" required:"false"`
-	DotfilesPath string           `yaml:"dotfilesPath" env:"DOTFILES_PATH" env-default:"~/.envkit/dotfiles.yaml" required:"false"`
+	PackagesPath string           `yaml:"packagesPath" env:"PACKAGES_PATH" env-default:"~/.config/envkit/packages.yaml" required:"false"`
+	DotfilesPath string           `yaml:"dotfilesPath" env:"DOTFILES_PATH" env-default:"~/.config/envkit/dotfiles.yaml" required:"false"`
 	Packages     *packages.Config `yaml:"packages"     env:"PACKAGES"                                            required:"false"`
 	Dotfiles     *dotfiles.Config `yaml:"dotfiles"     env:"DOTFILES"                                            required:"false"`
+	Auth         *Auth            `yaml:"auth,omitempty" required:"false"`
 }
 
-// Init initializes the global configuration from ~/.envkit/config.yaml.
+// Auth is the authentication for the config.
+type Auth struct {
+	Key string  `yaml:"key,omitempty" required:"false"`
+	Env AuthEnv `yaml:"env,omitempty" required:"false"`
+}
+
+// AuthEnv is the environment variables for the authentication.
+type AuthEnv struct {
+	Username string `yaml:"username,omitempty"`
+	Password string `yaml:"password,omitempty"`
+}
+
+// Init initializes the global configuration from ~/.config/envkit/config.yaml.
 // Pass true to enable debug mode.
 func Init(debug ...bool) {
 	enableDebug := len(debug) > 0 && debug[0]
@@ -44,13 +57,9 @@ func Init(debug ...bool) {
 		return
 	}
 
-	cfg, err := Load(util.ExpandTilde("~/.envkit/config.yaml"), enableDebug)
+	cfg, err := Load(util.ExpandTilde("~/.config/envkit/config.yaml"), enableDebug)
 	if err != nil {
 		log.Fatalf("Failed to load configuration: %v", err)
-	}
-
-	if cfg.Debug {
-		pretty.Println(cfg, "  ")
 	}
 
 	Config = cfg
@@ -70,10 +79,7 @@ func Load(configPath string, debug bool) (*BaseConfig, error) {
 	cfg := &BaseConfig{}
 
 	err := config.LoadWithPlugins(
-		config.FromYAML(sources.YAMLOpts{
-			Paths:    SearchPaths,
-			Filename: "config.yaml",
-		}),
+		config.FromYAML(yamlOpts(configPath)),
 		config.FromEnv(sources.EnvOpts{}),
 	).Build(cfg)
 	if err != nil {
@@ -93,6 +99,16 @@ func Load(configPath string, debug bool) (*BaseConfig, error) {
 	return cfg, nil
 }
 
+// yamlOpts builds YAML source options that read exactly the file at path.
+// The go-config source only reads files found via Paths+Filename, so the
+// file's directory is passed as the sole search path.
+func yamlOpts(path string) sources.YAMLOpts {
+	return sources.YAMLOpts{
+		Paths:    []string{filepath.Dir(path)},
+		Filename: filepath.Base(path),
+	}
+}
+
 func loadOptionalPackages(cfg *BaseConfig) error {
 	if path := util.ExpandTilde(cfg.PackagesPath); path != "" {
 		_, err := os.Stat(path)
@@ -100,10 +116,7 @@ func loadOptionalPackages(cfg *BaseConfig) error {
 		case err == nil:
 			pkgs := &packages.Config{}
 			if err := config.LoadWithPlugins(
-				config.FromYAML(sources.YAMLOpts{
-					Paths:    []string{".", "..", "../..", "~/", "~/.config"},
-					Filename: "config.yaml",
-				}),
+				config.FromYAML(yamlOpts(path)),
 				config.FromEnv(sources.EnvOpts{}),
 			).Build(pkgs); err != nil {
 				return fmt.Errorf("load packages config %s: %w", path, err)
@@ -133,10 +146,7 @@ func loadOptionalDotfiles(cfg *BaseConfig) error {
 		case err == nil:
 			dots := &dotfiles.Config{}
 			if err := config.LoadWithPlugins(
-				config.FromYAML(sources.YAMLOpts{
-					Paths:    []string{".envkit", "../.envkit", "../../.envkit", "~/.envkit", "~/.config/.envkit"},
-					Filename: "config.yaml",
-				}),
+				config.FromYAML(yamlOpts(path)),
 				config.FromEnv(sources.EnvOpts{}),
 			).Build(dots); err != nil {
 				return fmt.Errorf("load dotfiles config %s: %w", path, err)

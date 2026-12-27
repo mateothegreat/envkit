@@ -23,6 +23,7 @@ Performs git pull operations on dotfiles repositories.
 Supported providers: git, github (URL-based providers only)
 Skip providers: local, curl (no git repository)`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			out := newPrinter(cmd.OutOrStderr())
 			if opts.Config == nil {
 				return fmt.Errorf("no dotfiles configuration found")
 			}
@@ -55,7 +56,7 @@ Skip providers: local, curl (no git repository)`,
 			}
 
 			// Pull each dotfile
-			fmt.Fprintf(cmd.OutOrStderr(), "Pulling dotfiles...\n")
+			out.heading("Pulling dotfiles...")
 			var pulled, skipped, failed int
 			var failures []string
 
@@ -67,11 +68,11 @@ Skip providers: local, curl (no git repository)`,
 				}
 				status, err := dfpkg.PullDotfile(d, pullOpts)
 				if err != nil {
-					fmt.Fprintf(cmd.OutOrStderr(), "✗ %s: %v\n", d.Name, err)
+					out.fail("%s: %v", d.Name, err)
 					failures = append(failures, d.Name)
 					failed++
 				} else {
-					fmt.Fprintf(cmd.OutOrStderr(), "✓ %s: %s\n", d.Name, status)
+					out.ok("%s: %s", d.Name, status)
 					switch status {
 					case "pulled":
 						pulled++
@@ -82,7 +83,8 @@ Skip providers: local, curl (no git repository)`,
 			}
 
 			// Print summary
-			fmt.Fprintf(cmd.OutOrStderr(), "\nSummary: %d pulled, %d skipped, %d error\n",
+			fmt.Fprintln(cmd.OutOrStderr())
+			out.summary("Summary: %d pulled, %d skipped, %d error",
 				pulled, skipped, failed)
 
 			if len(failures) > 0 {

@@ -1,6 +1,15 @@
 // Package envkit provides Dotfile types for managing symlinked/copied configurations.
 package envkit
 
+import (
+	"fmt"
+	"io/fs"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
 // Dotfile represents a single configuration file or directory entry under the
 // `dotfiles` list in packages.yaml.
 //
@@ -15,7 +24,7 @@ package envkit
 //   - Provider when set must be one of: "local", "git", "github", "curl".
 type Dotfile struct {
 	// Name is the primary human-readable identifier used on the CLI
-	// (for example `envkit dotfiles link <name>`).
+	// (for example `envkit dotfiles install <name>`).
 	Name string `yaml:"name,omitempty"`
 
 	// Source is the current/local path to the dotfile or repository.
@@ -90,11 +99,33 @@ type Rule struct {
 	// Link determines whether to symlink (true) or copy (false).
 	Link bool `yaml:"link,omitempty"`
 
+	// Type is "copy" or "link" and, when set, overrides Link. Empty means
+	// Link decides.
+	Type string `yaml:"type,omitempty"`
+
+	// Mode is the chmod permission applied to copied targets, written in
+	// YAML as octal (0755, "0755", or 755). Zero leaves the copied
+	// permissions unchanged. Ignored for symlinks, because chmod would change
+	// the source file.
+	Mode Mode `yaml:"mode,omitempty"`
+
 	// Commands are post-link shell commands executed for this rule.
 	Commands []string `yaml:"commands,omitempty"`
 
 	// Backup, when true, saves the original target to `<target>.bak`.
 	Backup bool `yaml:"backup,omitempty"`
+}
+
+// IsLink reports whether the rule installs a symlink. Type takes precedence
+// over the Link flag when set.
+func (r Rule) IsLink() bool {
+	switch r.Type {
+	case "link":
+		return true
+	case "copy":
+		return false
+	}
+	return r.Link
 }
 
 // Label returns the canonical identifier for d (always d.Name).
@@ -113,6 +144,16 @@ func (d Dotfile) VersionOrLatest() string {
 		return "main"
 	}
 	return ""
+}
+
+// SourceOrTarget returns the expanded-later source path for d. When Source is
+// empty it returns Target, because a URL-backed entry such as
+// `url: ...` + `target: ~/.dotfiles` keeps its clone at Target.
+func (d Dotfile) SourceOrTarget() string {
+	if d.Source != "" {
+		return d.Source
+	}
+	return d.Target
 }
 
 // ProviderOrDefault returns d.Provider when non-empty, or "local" if Source is
@@ -177,3 +218,35 @@ type DotfileCheckResult struct {
 //       Plugins     []Package  `yaml:"plugins"`
 //       Dotfiles    []Dotfile  `yaml:"dotfiles"`
 //   }
+
+// Mode is a Unix permission (chmod) value in the range 0000-0777.
+//
+// YAML scalars are read as their raw text and parsed as octal, so the quoted
+// and unquoted forms all mean the same permission: `0755`, `"0755"`, and
+// `755`. Values above 0777 are rejected at load time.
+type Mode fs.FileMode
+
+// UnmarshalYAML parses a permission from the raw scalar text in octal.
+func (m *Mode) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode {
+		return fmt.Errorf("line %d: mode must be an octal permission such as 0755", node.Line)
+	}
+	text := strings.TrimSpace(node.Value)
+	text = strings.TrimPrefix(strings.TrimPrefix(text, "0o"), "0O")
+	n, err := strconv.ParseUint(text, 8, 32)
+	if err != nil || n > 0o777 {
+		return fmt.Errorf("line %d: invalid mode %q: want an octal permission between 0000 and 0777", node.Line, node.Value)
+	}
+	*m = Mode(n)
+	return nil
+}
+
+// Perm returns the mode as an [fs.FileMode] for use with os.Chmod.
+func (m Mode) Perm() fs.FileMode {
+	return fs.FileMode(m)
+}
+
+// String formats the mode as four octal digits, for example "0755".
+func (m Mode) String() string {
+	return fmt.Sprintf("%04o", uint32(m))
+}

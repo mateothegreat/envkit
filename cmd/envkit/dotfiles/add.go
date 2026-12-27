@@ -2,8 +2,6 @@
 package dotfiles
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
 )
 
@@ -13,7 +11,7 @@ func newAddCmd(opts *Options) *cobra.Command {
 		Short: "Add a new dotfile with interactive wizard",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// TODO: implement interactive add wizard using Bubbletea
-			fmt.Fprintf(cmd.OutOrStderr(), "TODO: implement dotfiles add\n")
+			newPrinter(cmd.OutOrStderr()).warn("TODO: implement dotfiles add")
 			return nil
 		},
 	}

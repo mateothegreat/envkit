@@ -135,8 +135,8 @@ func LoadPackagesConfig(ctx context.Context, packagesFile string, baseAuthConfig
 	pkgCfg := &Config{}
 	err := config.LoadWithPlugins(
 		config.FromYAML(sources.YAMLOpts{
-			Paths:    []string{".", "..", "../..", "~/", "~/.config"},
-			Filename: "config.yaml",
+			Paths:    []string{filepath.Dir(packagesFile)},
+			Filename: filepath.Base(packagesFile),
 		}),
 		config.FromEnv(sources.EnvOpts{}),
 	).Build(pkgCfg)
@@ -167,8 +167,8 @@ func LoadDotfilesConfig(ctx context.Context, dotfilesFile string, baseAuthConfig
 	}{}
 	err := config.LoadWithPlugins(
 		config.FromYAML(sources.YAMLOpts{
-			Paths:    []string{".", "..", "../..", "~/", "~/.config"},
-			Filename: "config.yaml",
+			Paths:    []string{filepath.Dir(dotfilesFile)},
+			Filename: filepath.Base(dotfilesFile),
 		}),
 		config.FromEnv(sources.EnvOpts{})).Build(dotCfg)
 	if err != nil {

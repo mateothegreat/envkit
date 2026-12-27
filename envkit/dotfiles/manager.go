@@ -50,7 +50,7 @@ func (m *Manager) Check(ctx context.Context, dotfile *Dotfile) *CheckResult {
 	}
 
 	// Expand paths
-	sourcePath := ExpandPath(dotfile.Source)
+	sourcePath := ExpandPath(dotfile.SourceOrTarget())
 	targetPath := ExpandPath(dotfile.Target)
 	result.Details["source"] = sourcePath
 	result.Details["target"] = targetPath
@@ -122,7 +122,7 @@ func (m *Manager) Check(ctx context.Context, dotfile *Dotfile) *CheckResult {
 
 // Link creates a symlink or copy of the dotfile at target.
 func (m *Manager) Link(ctx context.Context, dotfile *Dotfile) error {
-	sourcePath := ExpandPath(dotfile.Source)
+	sourcePath := ExpandPath(dotfile.SourceOrTarget())
 	targetPath := ExpandPath(dotfile.Target)
 
 	if m.Verbose {
@@ -173,24 +173,19 @@ func (m *Manager) Link(ctx context.Context, dotfile *Dotfile) error {
 	}
 
 	// Execute post-link commands
-	if len(dotfile.Commands) > 0 {
-		for _, cmd := range dotfile.Commands {
-			if m.Verbose {
-				fmt.Printf("  Running: %s\n", cmd)
-			}
-			// TODO: Execute command (needs shell executor)
-		}
+	if err := m.runCommands(ctx, dotfile.Commands); err != nil {
+		return err
 	}
 
 	return nil
 }
 
-// Unlink removes a dotfile link or copy.
-func (m *Manager) Unlink(ctx context.Context, dotfile *Dotfile) error {
+// Uninstall removes a dotfile link or copy.
+func (m *Manager) Uninstall(ctx context.Context, dotfile *Dotfile) error {
 	targetPath := ExpandPath(dotfile.Target)
 
 	if m.Verbose {
-		fmt.Printf("Unlinking %s\n", dotfile.Name)
+		fmt.Printf("Uninstalling %s\n", dotfile.Name)
 		fmt.Printf("  Target: %s\n", targetPath)
 	}
 
@@ -202,7 +197,7 @@ func (m *Manager) Unlink(ctx context.Context, dotfile *Dotfile) error {
 	}
 
 	if m.DryRun {
-		fmt.Printf("[dry-run] unlink %s\n", targetPath)
+		fmt.Printf("[dry-run] uninstall %s\n", targetPath)
 		return nil
 	}
 

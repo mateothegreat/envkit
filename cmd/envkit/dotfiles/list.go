@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"text/tabwriter"
 
+	"github.com/charmbracelet/lipgloss"
 	dfpkg "github.com/mateothegreat/envkit/envkit/dotfiles"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -70,7 +70,7 @@ func newListCmd(opts *Options) *cobra.Command {
 				rows[i] = dotfileRow{
 					Name:        d.Name,
 					Target:      d.Target,
-					Source:      d.Source,
+					Source:      d.SourceOrTarget(),
 					Link:        d.Link,
 					Provider:    d.ProviderOrDefault(),
 					Status:      string(result.Status),
@@ -136,13 +136,29 @@ func filterDotfiles(dotfiles []*dfpkg.Dotfile, providers []string, tags []string
 	return result
 }
 
+// renderTable prints rows as a lipgloss table with colored status cells.
 func renderTable(w io.Writer, rows []dotfileRow) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tTARGET\tSOURCE\tPROVIDER\tSTATUS")
-	for _, r := range rows {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Name, r.Target, r.Source, r.Provider, r.Status)
+	out := newPrinter(w)
+	data := make([][]string, len(rows))
+	for i, r := range rows {
+		data[i] = []string{r.Name, r.Target, r.Source, r.Provider, r.Status}
 	}
-	return tw.Flush()
+	out.table(
+		[]string{"NAME", "TARGET", "SOURCE", "PROVIDER", "STATUS"},
+		data,
+		func(row, col int) lipgloss.Style {
+			switch col {
+			case 0:
+				return styleName
+			case 3:
+				return styleProvide
+			case 4:
+				return statusStyle(dfpkg.Status(rows[row].Status))
+			}
+			return lipgloss.NewStyle()
+		},
+	)
+	return nil
 }
 
 func renderJSON(w io.Writer, rows []dotfileRow) error {

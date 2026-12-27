@@ -8,14 +8,11 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/charmbracelet/x/ansi v0.11.6
 	github.com/charmbracelet/x/term v0.2.2
-	github.com/domonda/go-pretty v1.0.0
 	github.com/go-git/go-billy/v5 v5.9.2
 	github.com/go-git/go-git/v5 v5.19.5
-	github.com/mateothegreat/go-config v0.0.0-20261227011117-67531b3afd38
+	github.com/mateothegreat/go-config v0.0.0-20261227025316-c6ac3a03432f
 	github.com/mateothegreat/go-multilog v0.0.0-20250627190626-359729313052
 	github.com/mateothegreat/go-util v0.0.0-20260522155937-da9878b57f59
-	github.com/mateothegreat/multilog v0.0.0-20260904202426-da8cec72a243
-	github.com/polyrepopro/api v0.0.0-20250729211129-2d89a16cb1c7
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	golang.org/x/crypto v0.62.0

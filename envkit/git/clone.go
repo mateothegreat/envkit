@@ -4,8 +4,8 @@ import (
 	"github.com/go-git/go-billy/v5/memfs"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/storage/memory"
+	config "github.com/mateothegreat/envkit/envkit/conf"
 	"github.com/mateothegreat/go-multilog/multilog"
-	"github.com/polyrepopro/api/config"
 )
 
 type CloneArgs struct {

@@ -212,6 +212,26 @@ func (c *Config) Validate() error {
 						j,
 					)
 				}
+				if rule.Mode > 0o777 {
+					return fmt.Errorf(
+						"dotfile %q profile %q rule[%d]: mode %s is outside 0000-0777",
+						d.Name,
+						profileName,
+						j,
+						rule.Mode,
+					)
+				}
+				switch rule.Type {
+				case "", "copy", "link":
+				default:
+					return fmt.Errorf(
+						"dotfile %q profile %q rule[%d]: unknown type %q (want copy or link)",
+						d.Name,
+						profileName,
+						j,
+						rule.Type,
+					)
+				}
 			}
 		}
 	}

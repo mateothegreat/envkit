@@ -16,13 +16,15 @@ func newDoctorCmd(opts *Options) *cobra.Command {
 			if opts.Config == nil {
 				return fmt.Errorf("no dotfiles configuration found")
 			}
+			out := newPrinter(cmd.OutOrStderr())
 
 			// Validate config
 			if err := opts.Config.Validate(); err != nil {
-				fmt.Fprintf(cmd.OutOrStderr(), "✗ Configuration validation failed:\n%v\n", err)
+				out.fail("Configuration validation failed:")
+				fmt.Fprintln(cmd.OutOrStderr(), err)
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStderr(), "✓ Configuration is valid\n")
+			out.ok("Configuration is valid")
 
 			// Check each dotfile
 			mgr := dfpkg.NewManager(opts.DryRun, false)
@@ -31,30 +33,31 @@ func newDoctorCmd(opts *Options) *cobra.Command {
 				result := mgr.Check(cmd.Context(), d)
 				switch result.Status {
 				case dfpkg.StatusLinked:
-					fmt.Fprintf(cmd.OutOrStderr(), "✓ %s linked\n", d.Name)
+					out.ok("%s linked", d.Name)
 				case dfpkg.StatusCopied:
-					fmt.Fprintf(cmd.OutOrStderr(), "✓ %s copied\n", d.Name)
+					out.ok("%s copied", d.Name)
 				case dfpkg.StatusUnlinked:
-					fmt.Fprintf(cmd.OutOrStderr(), "⚠ %s not linked\n", d.Name)
+					out.warn("%s not linked", d.Name)
 					issues = append(issues, d.Name)
 				case dfpkg.StatusMissing:
-					fmt.Fprintf(cmd.OutOrStderr(), "✗ %s source not found\n", d.Name)
+					out.fail("%s source not found", d.Name)
 					issues = append(issues, d.Name)
 				case dfpkg.StatusDrift:
-					fmt.Fprintf(cmd.OutOrStderr(), "✗ %s has drift (source/target mismatch)\n", d.Name)
+					out.fail("%s has drift (source/target mismatch)", d.Name)
 					issues = append(issues, d.Name)
 				case dfpkg.StatusError:
-					fmt.Fprintf(cmd.OutOrStderr(), "✗ %s error: %v\n", d.Name, result.Error)
+					out.fail("%s error: %v", d.Name, result.Error)
 					issues = append(issues, d.Name)
 				}
 			}
 
+			fmt.Fprintln(cmd.OutOrStderr())
 			if len(issues) > 0 {
-				fmt.Fprintf(cmd.OutOrStderr(), "\n%d dotfile(s) need attention\n", len(issues))
+				out.warn("%d dotfile(s) need attention", len(issues))
 				return fmt.Errorf("doctor found issues")
 			}
 
-			fmt.Fprintf(cmd.OutOrStderr(), "\nAll %d dotfile(s) OK\n", len(opts.Config.Dotfiles))
+			out.summary("All %d dotfile(s) OK", len(opts.Config.Dotfiles))
 			return nil
 		},
 	}

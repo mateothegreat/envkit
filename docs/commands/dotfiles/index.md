@@ -15,9 +15,10 @@ Dotfiles are managed similarly to packages but with key differences:
 
 | Command | Purpose |
 |---------|---------|
-| [`link`](link.md) | Link or copy dotfiles to their targets |
-| [`unlink`](unlink.md) | Remove dotfile links and optionally restore backups |
+| [`install`](install.md) | Link or copy dotfiles to their targets |
+| [`uninstall`](uninstall.md) | Remove dotfile links and optionally restore backups |
 | [`list`](list.md) | List all dotfiles with their status |
+| [`profiles`](profiles.md) | Show profiles, their rules, and statistics |
 | [`status`](status.md) | Show detailed link status and drift info |
 | [`add`](add.md) | Interactive wizard to add a new dotfile |
 | [`edit`](edit.md) | Edit a dotfile entry interactively |
@@ -77,12 +78,12 @@ dotfiles:
 
 ### Link all missing dotfiles
 ```bash
-envkit dotfiles link
+envkit dotfiles install
 ```
 
 ### Link a single dotfile with backup
 ```bash
-envkit dotfiles link nvim-config --backup
+envkit dotfiles install nvim-config --backup
 ```
 
 ### Check status of all dotfiles
@@ -97,7 +98,7 @@ envkit dotfiles status | grep drift
 
 ### Remove a dotfile link and restore backup
 ```bash
-envkit dotfiles unlink zsh-config --restore-backup
+envkit dotfiles uninstall zsh-config --restore-backup
 ```
 
 ### Validate manifest
@@ -107,7 +108,7 @@ envkit dotfiles doctor
 
 ### Preview changes with dry-run
 ```bash
-envkit --dry-run dotfiles link
+envkit --dry-run dotfiles install
 ```
 
 ## Field Reference

@@ -4,9 +4,9 @@ import (
 	"fmt"
 
 	"github.com/go-git/go-git/v5"
+	config "github.com/mateothegreat/envkit/envkit/conf"
+	"github.com/mateothegreat/envkit/envkit/util"
 	"github.com/mateothegreat/go-multilog/multilog"
-	"github.com/polyrepopro/api/config"
-	"github.com/polyrepopro/api/utils"
 )
 
 // PushArgs represents the arguments for pushing changes to a remote repository.
@@ -42,10 +42,7 @@ func (h *pushProgress) Write(p []byte) (n int, err error) {
 // Returns:
 // - error: any error encountered during the push process
 func Push(args PushArgs) error {
-	expandedPath, err := utils.ExpandPath(args.Path)
-	if err != nil {
-		return fmt.Errorf("failed to expand path %q: %w", args.Path, err)
-	}
+	expandedPath := util.ExpandTilde(args.Path)
 
 	repo, err := git.PlainOpen(expandedPath)
 	if err != nil {

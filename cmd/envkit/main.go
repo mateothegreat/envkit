@@ -53,7 +53,7 @@ func main() {
 func configureLogger(debug bool) {
 	level := multilog.INFO
 	if debug {
-		level = multilog.TRACE
+		level = multilog.DEBUG
 	}
 	delete(multilog.Loggers, multilog.LoggerConsole)
 	err := multilog.RegisterLogger(
@@ -116,7 +116,7 @@ func newRootCmd() *cobra.Command {
 	}
 	root.PersistentFlags().
 		StringVarP(&opts.Config, "config", "c", "",
-			"base config directory (or packages file); overrides ENVKIT_PATH and default search (.envkit, ~/.envkit, ~/.config/envkit)")
+			"base configs directory overrides ENVKIT_PATH and default search (.envkit, ~/.envkit, ~/.config/envkit)")
 	root.PersistentFlags().BoolVarP(&opts.DryRun, "dry-run", "n", false,
 		"print commands without executing them")
 	root.PersistentFlags().IntVarP(&opts.Workers, "workers", "w", envkit.DefaultWorkers,

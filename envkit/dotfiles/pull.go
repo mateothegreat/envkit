@@ -26,11 +26,7 @@ func PullDotfile(dotfile *Dotfile, opts PullOptions) (string, error) {
 	}
 
 	// Get source path - defaults to Target if Source is empty
-	sourcePath := dotfile.Source
-	if sourcePath == "" {
-		sourcePath = dotfile.Target
-	}
-	sourcePath = ExpandPath(sourcePath)
+	sourcePath := ExpandPath(dotfile.SourceOrTarget())
 
 	// Verify source exists
 	if !PathExists(sourcePath) {

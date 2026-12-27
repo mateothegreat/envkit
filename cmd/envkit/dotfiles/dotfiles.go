@@ -1,5 +1,5 @@
 // Package dotfiles implements the `envkit dotfiles` CLI subcommand group
-// (link, unlink, list, status, edit, add, browse, doctor).
+// (link, uninstall, list, status, edit, add, browse, doctor).
 //
 // Purpose: provides the Cobra command tree and interactive workflows for
 // managing dotfiles declared in packages.yaml.
@@ -38,6 +38,10 @@ type Options struct {
 
 	// Debug enables debug/trace logging (`--debug` / `-d`).
 	Debug bool
+
+	// LoadErr is the error from reading or parsing File, if any. It is returned
+	// before any subcommand runs so a broken file is reported as such.
+	LoadErr error
 }
 
 // Resolve discovers and loads dotfiles.yaml using standard search paths.
@@ -58,7 +62,7 @@ func (o *Options) Resolve() {
 	// Load config
 	cfg, err := dotfiles.LoadConfig(o.File)
 	if err != nil {
-		// Will fail in subcommand with helpful error
+		o.LoadErr = err
 		return
 	}
 
@@ -85,11 +89,12 @@ func NewCmd(opts *Options) *cobra.Command {
 	cmd = &cobra.Command{
 		Use:   "dotfiles",
 		Short: "Manage dotfiles (configuration files) linked in packages.yaml",
-		PersistentPreRun: func(c *cobra.Command, args []string) {
+		PersistentPreRunE: func(c *cobra.Command, args []string) error {
 			if parent := cmd.Parent(); parent != nil && parent.PersistentPreRun != nil {
 				parent.PersistentPreRun(c, args)
 			}
 			opts.Resolve()
+			return opts.LoadErr
 		},
 		// Bare `envkit dotfiles` prints help; use `envkit dotfiles browse` for the TUI.
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -102,12 +107,13 @@ func NewCmd(opts *Options) *cobra.Command {
 		newBrowseCmd(opts),
 		newDoctorCmd(opts),
 		newEditCmd(opts),
-		newLinkCmd(opts),
+		newInstallCmd(opts),
 		newListCmd(opts),
 		newPushCmd(opts),
 		newPullCmd(opts),
+		newProfilesCmd(opts),
 		newStatusCmd(opts),
-		newUnlinkCmd(opts),
+		newUninstallCmd(opts),
 	)
 
 	return cmd

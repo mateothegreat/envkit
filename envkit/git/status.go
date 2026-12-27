@@ -7,8 +7,8 @@ import (
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/mateothegreat/envkit/envkit/util"
 	"github.com/mateothegreat/go-multilog/multilog"
-	"github.com/polyrepopro/api/utils"
 )
 
 // BranchStatus represents the relationship between local and remote branches
@@ -64,10 +64,7 @@ func Status(path string) (git.Status, error) {
 // - EnhancedStatus: comprehensive status including working tree and branch comparison
 // - error: any error encountered while getting the status
 func EnhancedStatusWithRemote(path, remoteName string) (EnhancedStatus, error) {
-	expandedPath, err := utils.ExpandPath(path)
-	if err != nil {
-		return EnhancedStatus{}, err
-	}
+	expandedPath := util.ExpandTilde(path)
 
 	repo, err := git.PlainOpen(expandedPath)
 	if err != nil {
@@ -179,7 +176,8 @@ func countCommitsBetween(repo *git.Repository, from, to plumbing.Hash) (int, err
 	}
 
 	// Use git command to count commits between references
-	cmd := exec.Command("git", "-C", worktree.Filesystem.Root(), "rev-list", "--count", fmt.Sprintf("%s..%s", from.String(), to.String()))
+	cmd := exec.Command("git", "-C", worktree.Filesystem.Root(), "rev-list", "--count",
+		fmt.Sprintf("%s..%s", from.String(), to.String()))
 	output, err := cmd.Output()
 	if err != nil {
 		return 0, err

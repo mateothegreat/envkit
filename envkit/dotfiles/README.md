@@ -42,10 +42,10 @@ Pluggable providers for different sources:
 
 Main API for dotfile operations:
 
-- `Manager`: Orchestrates linking, unlinking, checking
+- `Manager`: Orchestrates linking, uninstalling, checking
 - `Check()`: Inspect current state of a dotfile
 - `Link()`: Create symlink or copy
-- `Unlink()`: Remove link/copy
+- `Uninstall()`: Remove link/copy
 - `Search()`: Find dotfiles by name, provider, or tag
 
 ### Configuration (`config.go`)
@@ -227,7 +227,7 @@ func (p *CustomProvider) GetSourcePath(d *Dotfile) (string, error) {
 - [x] Core types (Dotfile, Status)
 - [x] Utility functions (paths, files, hashing)
 - [x] Provider interface and implementations (Local, Git)
-- [x] Manager with Link/Unlink/Check operations
+- [x] Manager with Link/Uninstall/Check operations
 - [x] Configuration loading and validation
 - [x] Search functionality
 - [ ] Command-line integration (see `cmd/envkit/dotfiles`)

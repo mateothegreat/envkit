@@ -11,10 +11,10 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/go-git/go-git/v5/plumbing/transport/ssh"
+	config "github.com/mateothegreat/envkit/envkit/conf"
 	"github.com/mateothegreat/envkit/envkit/util"
 	"github.com/mateothegreat/go-multilog/multilog"
 	"github.com/mateothegreat/go-util/urls"
-	"github.com/polyrepopro/api/config"
 	gossh "golang.org/x/crypto/ssh"
 )
 

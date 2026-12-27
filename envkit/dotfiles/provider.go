@@ -32,7 +32,7 @@ func (p *LocalProvider) Name() string {
 
 // Fetch is a no-op for local provider.
 func (p *LocalProvider) Fetch(ctx context.Context, dotfile *Dotfile) error {
-	sourcePath := ExpandPath(dotfile.Source)
+	sourcePath := ExpandPath(dotfile.SourceOrTarget())
 	if !PathExists(sourcePath) {
 		return fmt.Errorf("source not found: %s", sourcePath)
 	}
@@ -41,7 +41,7 @@ func (p *LocalProvider) Fetch(ctx context.Context, dotfile *Dotfile) error {
 
 // GetSourcePath returns the expanded source path.
 func (p *LocalProvider) GetSourcePath(dotfile *Dotfile) (string, error) {
-	sourcePath := ExpandPath(dotfile.Source)
+	sourcePath := ExpandPath(dotfile.SourceOrTarget())
 	if !PathExists(sourcePath) {
 		return "", fmt.Errorf("source not found: %s", sourcePath)
 	}
@@ -58,7 +58,7 @@ func (p *GitProvider) Name() string {
 
 // Fetch clones or updates the git repository.
 func (p *GitProvider) Fetch(ctx context.Context, dotfile *Dotfile) error {
-	sourcePath := ExpandPath(dotfile.Source)
+	sourcePath := ExpandPath(dotfile.SourceOrTarget())
 
 	// If source already exists, pull latest
 	if PathExists(sourcePath) {
@@ -86,7 +86,7 @@ func (p *GitProvider) Fetch(ctx context.Context, dotfile *Dotfile) error {
 
 // GetSourcePath returns the expanded source path.
 func (p *GitProvider) GetSourcePath(dotfile *Dotfile) (string, error) {
-	sourcePath := ExpandPath(dotfile.Source)
+	sourcePath := ExpandPath(dotfile.SourceOrTarget())
 	if !PathExists(sourcePath) {
 		return "", fmt.Errorf("repository not found: %s", sourcePath)
 	}

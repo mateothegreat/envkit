@@ -4,8 +4,8 @@ package dotfiles
 import (
 	"fmt"
 	"io"
-	"text/tabwriter"
 
+	"github.com/charmbracelet/lipgloss"
 	dfpkg "github.com/mateothegreat/envkit/envkit/dotfiles"
 	"github.com/spf13/cobra"
 )
@@ -46,26 +46,39 @@ func newStatusCmd(opts *Options) *cobra.Command {
 	return cmd
 }
 
+// renderStatus prints one row per dotfile as a lipgloss table with colored
+// status cells. Verbose adds the source and provider columns.
 func renderStatus(w io.Writer, cmd *cobra.Command, dotfiles []*dfpkg.Dotfile, mgr *dfpkg.Manager, verbose bool) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	out := newPrinter(w)
 
+	headers := []string{"NAME", "STATUS", "TARGET"}
 	if verbose {
-		fmt.Fprintln(tw, "NAME\tSTATUS\tTARGET\tSOURCE\tPROVIDER")
-	} else {
-		fmt.Fprintln(tw, "NAME\tSTATUS\tTARGET")
+		headers = []string{"NAME", "STATUS", "TARGET", "SOURCE", "PROVIDER"}
 	}
 
-	for _, d := range dotfiles {
-		result := mgr.Check(cmd.Context(), d)
-		target := d.Target
+	statuses := make([]dfpkg.Status, len(dotfiles))
+	rows := make([][]string, len(dotfiles))
+	for i, d := range dotfiles {
+		statuses[i] = mgr.Check(cmd.Context(), d).Status
+		row := []string{d.Name, string(statuses[i]), d.Target}
 		if verbose {
-			source := d.Source
-			provider := d.ProviderOrDefault()
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", d.Name, result.Status, target, source, provider)
-		} else {
-			fmt.Fprintf(tw, "%s\t%s\t%s\n", d.Name, result.Status, target)
+			row = append(row, d.SourceOrTarget(), d.ProviderOrDefault())
 		}
+		rows[i] = row
 	}
 
-	return tw.Flush()
+	out.table(headers, rows, func(row, col int) lipgloss.Style {
+		switch col {
+		case 0:
+			return styleName
+		case 1:
+			return statusStyle(statuses[row])
+		case len(headers) - 1:
+			if verbose {
+				return styleProvide
+			}
+		}
+		return lipgloss.NewStyle()
+	})
+	return nil
 }

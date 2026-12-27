@@ -27,8 +27,8 @@ dotfiles:
 Then link your dotfiles:
 
 ```bash
-envkit dotfiles link              # Link all missing
-envkit dotfiles link nvim-config  # Link one
+envkit dotfiles install              # Link all missing
+envkit dotfiles install nvim-config  # Link one
 envkit dotfiles status            # Check status
 ```
 
@@ -112,7 +112,7 @@ dotfiles:
 
 - When `true`: Automatically save existing target to `<target>.bak` before linking
 - Useful for preserving user edits before overwriting
-- Can also be specified via `envkit dotfiles link --backup` flag
+- Can also be specified via `envkit dotfiles install --backup` flag
 
 **sudo** (optional, default: false)
 
@@ -296,8 +296,8 @@ dotfiles:
 Then link by category:
 
 ```bash
-envkit dotfiles link --tags editor   # Link all editors
-envkit dotfiles link --tags shell    # Link all shells
+envkit dotfiles install --tags editor   # Link all editors
+envkit dotfiles install --tags shell    # Link all shells
 ```
 
 ### Profiles for Environment-Specific Rules
@@ -334,9 +334,31 @@ dotfiles:
 - `rules` — Array of file/directory rules for the profile
   - `source` (required) — Path within the repository
   - `target` (required) — Destination path (supports `~`)
-  - `link` (optional, default: false for rules) — Symlink vs copy
+  - `type` (optional) — `copy` or `link`. Overrides `link` when set.
+  - `link` (optional, default: false) — Symlink (`true`) vs copy (`false`). Used when `type` is empty.
+  - `mode` (optional) — chmod permission for copy targets, in octal: `0755`, `"0755"`, or `755`. Must be between `0000` and `0777`. Ignored for links.
   - `backup` (optional, default: false) — Preserve original to .bak
   - `commands` (optional) — Post-link shell commands
+
+Example:
+
+```yaml
+rules:
+  - source: scripts/test.sh
+    target: ~/bin/test.sh
+    type: copy          # real file
+    mode: 0755          # chmod after copy
+  - source: config/hello
+    target: ~/.config/hello
+    type: link          # symbolic link to the repo file
+```
+
+Notes:
+
+- `mode` is applied on every install of a copy rule. If the target already exists, its content is left alone (unless `backup: true` replaces it), but its permissions are set to `mode`.
+- `mode` is never applied to a symlink target, because that would change the permissions of the repository file it points to.
+- For a directory copy, `mode` applies to the top-level directory only.
+- `envkit dotfiles profiles` shows each rule's `TYPE` and `MODE` and warns when `mode` is set on a link rule.
 
 Profiles are useful for:
 
@@ -371,11 +393,11 @@ Drift means the target was modified locally or source changed. Resolve by:
 envkit dotfiles status nvim-config --verbose
 
 # Re-link to overwrite
-envkit dotfiles link nvim-config --force
+envkit dotfiles install nvim-config --force
 
 # Or restore from backup
-envkit dotfiles unlink nvim-config --restore-backup
-envkit dotfiles link nvim-config
+envkit dotfiles uninstall nvim-config --restore-backup
+envkit dotfiles install nvim-config
 ```
 
 ## Linking Workflow
@@ -387,10 +409,10 @@ envkit dotfiles link nvim-config
 envkit dotfiles status
 
 # Preview linking
-envkit --dry-run dotfiles link
+envkit --dry-run dotfiles install
 
 # Link with backup to preserve originals
-envkit dotfiles link --backup
+envkit dotfiles install --backup
 
 # Verify
 envkit dotfiles doctor
@@ -403,7 +425,7 @@ envkit dotfiles doctor
 git pull
 
 # Re-link dotfiles
-envkit dotfiles link --force
+envkit dotfiles install --force
 
 # Check for drift
 envkit dotfiles status | grep drift
@@ -416,7 +438,7 @@ envkit dotfiles status | grep drift
 envkit dotfiles add
 
 # Or define in YAML and link
-envkit dotfiles link myconfig
+envkit dotfiles install myconfig
 ```
 
 ## Examples
@@ -486,7 +508,7 @@ Then:
 envkit packages install
 
 # Link all dotfiles
-envkit dotfiles link
+envkit dotfiles install
 
 # Verify everything
 envkit dotfiles doctor
@@ -494,7 +516,7 @@ envkit dotfiles doctor
 
 ## See Also
 
-- [`envkit dotfiles link`](commands/dotfiles/link.md) — Link dotfiles
+- [`envkit dotfiles install`](commands/dotfiles/install.md) — Link dotfiles
 - [`envkit dotfiles status`](commands/dotfiles/status.md) — Check status
 - [`envkit dotfiles doctor`](commands/dotfiles/doctor.md) — Validate manifest
 - [Configuration Guide](configuration.md) — Full packages.yaml reference
