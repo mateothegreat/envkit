@@ -246,7 +246,7 @@ var (
 // and an optional initial [wizardResult].
 //
 // Populates existing package labels and per-provider manifest counts from
-// cfg.Plugins, aligns provCursor with initial.Package.Provider if set, sets
+// cfg.Packages, aligns provCursor with initial.Package.Provider if set, sets
 // initial.UseTap when initial.Package.Tap is non-empty, and always initializes
 // initial.Install to true for both wizardModeAdd and wizardModeInstall.
 //
@@ -262,9 +262,9 @@ var (
 //
 //	m := newWizardModel(wizardModeAdd, cfg, wizardResult{IsNewPackage: true})
 func newWizardModel(mode wizardMode, cfg *envkit.Config, initial wizardResult) wizardModel {
-	existing := make(map[string]bool, len(cfg.Plugins))
+	existing := make(map[string]bool, len(cfg.Packages))
 	provCount := make(map[string]int)
-	for _, p := range cfg.Plugins {
+	for _, p := range cfg.Packages {
 		existing[p.Label()] = true
 		if p.Provider != "" {
 			provCount[p.Provider]++
@@ -861,7 +861,7 @@ func (m wizardModel) currentStep() wizardStep {
 }
 
 // loadCurrentStep synchronizes m.input, m.boolVal, or m.choiceVal with the
-// active [wizardStep] and populates autocomplete suggestions from cfg.Plugins
+// active [wizardStep] and populates autocomplete suggestions from cfg.Packages
 // for dependency and tag fields.
 func (m *wizardModel) loadCurrentStep() {
 	step := m.currentStep()
@@ -890,7 +890,7 @@ func (m *wizardModel) loadCurrentStep() {
 		m.input.Placeholder = step.placeholder
 		if step.key == "dependencies" || step.key == "extra_deps" {
 			var names []string
-			for _, p := range m.cfg.Plugins {
+			for _, p := range m.cfg.Packages {
 				names = append(names, p.Label())
 			}
 			m.input.SetSuggestions(names)
@@ -898,7 +898,7 @@ func (m *wizardModel) loadCurrentStep() {
 		} else if step.key == "tags" || step.key == "extra_tags" {
 			seen := make(map[string]bool)
 			var tagSugg []string
-			for _, p := range m.cfg.Plugins {
+			for _, p := range m.cfg.Packages {
 				for _, t := range p.Tags {
 					lt := strings.ToLower(t)
 					if !seen[lt] {
@@ -921,7 +921,7 @@ func (m *wizardModel) loadCurrentStep() {
 
 func (m wizardModel) packagesForProvider(provider string) []envkit.Package {
 	var out []envkit.Package
-	for _, p := range m.cfg.Plugins {
+	for _, p := range m.cfg.Packages {
 		if p.Provider == provider {
 			out = append(out, p)
 		}

@@ -261,4 +261,4 @@ With `--force`, `packages add` overwrites any existing entry in `packages.yaml`,
 
 - **Duplicate entry hint**: Without `--force`, adding an existing package returns `package "<name>" already exists in <file>` followed by `Install it now with envkit packages install <name>`.
 - **Pre-write validation**: `packages add` writes via `AddPackage` (or `UpsertPackage` with `--force`) only after validation and any requested `--install` succeed. On failure, `packages.yaml` is untouched and stderr prints `<name> was not added to <file>`.
-- **AST-preserving edits**: Existing comments, formatting, and top-level keys in `packages.yaml` are preserved, and `plugins` stays sorted alphabetically by name.
+- **AST-preserving edits**: Existing comments, formatting, and top-level keys in `packages.yaml` are preserved, and `packages` stays sorted alphabetically by name.

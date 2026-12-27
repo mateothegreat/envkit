@@ -42,7 +42,7 @@ func stepKeys(steps []wizardStep) []string {
 }
 
 func TestWizardProviderSpecificSteps(t *testing.T) {
-	cfg := &envkit.Config{Plugins: []envkit.Package{{Name: "uv", Provider: "asdf"}}}
+	cfg := &envkit.Config{Packages: []envkit.Package{{Name: "uv", Provider: "asdf"}}}
 	m := newWizardModel(wizardModeAdd, cfg, wizardResult{IsNewPackage: true})
 
 	cases := []struct {
@@ -93,7 +93,7 @@ func TestWizardProviderSpecificSteps(t *testing.T) {
 
 func TestWizardAddUvxFlowAndValidation(t *testing.T) {
 	cfg := &envkit.Config{
-		Plugins: []envkit.Package{
+		Packages: []envkit.Package{
 			{Name: "uv", Executable: "uv", Provider: "asdf"},
 		},
 	}
@@ -191,7 +191,7 @@ func TestWizardAddUvxFlowAndValidation(t *testing.T) {
 
 func TestWizardInstallExistingPackagesFlow(t *testing.T) {
 	cfg := &envkit.Config{
-		Plugins: []envkit.Package{
+		Packages: []envkit.Package{
 			{Name: "ripgrep", Executable: "rg", Provider: "brew"},
 			{Name: "jq", Executable: "jq", Provider: "brew"},
 		},
@@ -255,7 +255,7 @@ func TestWizardInstallExistingPackagesFlow(t *testing.T) {
 }
 
 func TestWizardInstallEmptyProviderGoesDirectlyToNewFormAndCancel(t *testing.T) {
-	cfg := &envkit.Config{Plugins: nil}
+	cfg := &envkit.Config{Packages: nil}
 	m := newWizardModel(wizardModeInstall, cfg, wizardResult{})
 
 	// Pick first provider (asdf) with 0 existing entries -> straight to stageForm.
@@ -275,7 +275,7 @@ func TestWizardInstallEmptyProviderGoesDirectlyToNewFormAndCancel(t *testing.T) 
 }
 
 func TestWizardBrewFormulaSkipsTapAndCaskWithTapValidates(t *testing.T) {
-	cfg := &envkit.Config{Plugins: nil}
+	cfg := &envkit.Config{Packages: nil}
 
 	// Path 1: Default Formula + No custom tap skips the tap step completely.
 	m := newWizardModel(wizardModeAdd, cfg, wizardResult{IsNewPackage: true})
@@ -329,7 +329,7 @@ func TestWizardBrewFormulaSkipsTapAndCaskWithTapValidates(t *testing.T) {
 func TestInstallCmdAllAndTagsFlagsAndNoWizardFlag(t *testing.T) {
 	file := writeTempPackages(t, `---
 install_path: ~/.local/bin
-plugins:
+packages:
   - name: sh
     executable: sh
     provider: brew
@@ -385,13 +385,13 @@ plugins:
 		t.Fatal(err)
 	}
 	wantTags := []string{"shell", "core", "posix"}
-	if !reflect.DeepEqual(cfg.Plugins[0].Tags, wantTags) {
-		t.Fatalf("persisted tags = %v, want %v", cfg.Plugins[0].Tags, wantTags)
+	if !reflect.DeepEqual(cfg.Packages[0].Tags, wantTags) {
+		t.Fatalf("persisted tags = %v, want %v", cfg.Packages[0].Tags, wantTags)
 	}
 }
 
 func TestWizardAllProvidersAskOptionalTagsAndIgnorePastedEnter(t *testing.T) {
-	cfg := &envkit.Config{Plugins: nil}
+	cfg := &envkit.Config{Packages: nil}
 	m := newWizardModel(wizardModeAdd, cfg, wizardResult{IsNewPackage: true})
 
 	// Verify every registered provider (and every wizardProviders option) has an

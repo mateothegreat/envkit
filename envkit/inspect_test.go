@@ -13,7 +13,7 @@ import (
 
 func TestValidateRejectsEmptyTag(t *testing.T) {
 	cfg := &envkit.Config{
-		Plugins: []envkit.Package{
+		Packages: []envkit.Package{
 			{Name: "rg", Executable: "rg", Provider: "brew", Tags: []string{"cli", "   "}},
 		},
 	}

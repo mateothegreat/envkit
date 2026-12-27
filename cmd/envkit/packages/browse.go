@@ -253,7 +253,7 @@ type browseModel struct {
 
 // newBrowseModel constructs an initialized [browseModel] with a 100x28 default
 // viewport, loading=true, empty status/version/probed maps, and initial
-// filtered indices populated from cfg.Plugins.
+// filtered indices populated from cfg.Packages.
 func newBrowseModel(cmd *cobra.Command, opts *Options, cfg *envkit.Config) browseModel {
 	fi := textinput.New()
 	fi.Placeholder = "type to filter by name, provider, tag, description..."
@@ -267,7 +267,7 @@ func newBrowseModel(cmd *cobra.Command, opts *Options, cfg *envkit.Config) brows
 		cmd:         cmd,
 		opts:        opts,
 		cfg:         cfg,
-		pkgs:        cfg.Plugins,
+		pkgs:        cfg.Packages,
 		statuses:    make(map[string]envkit.StatusResult),
 		versions:    make(map[string]string),
 		probed:      make(map[string]bool),
@@ -606,7 +606,7 @@ func (m *browseModel) reloadConfig() {
 		return
 	}
 	m.cfg = cfg
-	m.pkgs = cfg.Plugins
+	m.pkgs = cfg.Packages
 	m.rebuildFilter()
 }
 
@@ -685,7 +685,7 @@ func (m browseModel) applyAdd(res wizardResult) (tea.Model, tea.Cmd) {
 	if res.Force {
 		only := p
 		only.Dependencies = nil
-		err = (&envkit.Config{Plugins: []envkit.Package{only}}).Validate(providers.All())
+		err = (&envkit.Config{Packages: []envkit.Package{only}}).Validate(providers.All())
 		if err == nil && !m.opts.DryRun {
 			err = envkit.UpsertPackage(m.opts.File, p)
 		}

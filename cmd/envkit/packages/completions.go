@@ -48,7 +48,7 @@ func completePackageNames(
 		}
 		prefix := strings.ToLower(toComplete)
 		var out []string
-		for _, p := range cfg.Plugins {
+		for _, p := range cfg.Packages {
 			label := p.Label()
 			if label == "" || used[label] {
 				continue
@@ -145,7 +145,7 @@ func completeTags(
 
 		seen := make(map[string]bool)
 		var tags []string
-		for _, p := range cfg.Plugins {
+		for _, p := range cfg.Packages {
 			for _, t := range p.Tags {
 				lt := strings.ToLower(strings.TrimSpace(t))
 				if lt == "" || seen[lt] || existing[lt] {

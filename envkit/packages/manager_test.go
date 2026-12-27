@@ -88,7 +88,7 @@ func TestUninstallNpmAndBrewTap(t *testing.T) {
 }
 
 func TestSelectUnknown(t *testing.T) {
-	cfg := &envkit.Config{Plugins: []envkit.Package{{Name: "jq"}}}
+	cfg := &envkit.Config{Packages: []envkit.Package{{Name: "jq"}}}
 	if _, err := cfg.Select([]string{"nope"}); err == nil {
 		t.Fatal("want error for unknown package")
 	}

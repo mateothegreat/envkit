@@ -55,10 +55,10 @@ func newEditCmd(opts *Options) *cobra.Command {
 				}
 				target = selected[0]
 			} else {
-				if len(cfg.Plugins) == 0 {
+				if len(cfg.Packages) == 0 {
 					return fmt.Errorf("no packages found in %s", opts.File)
 				}
-				picked, err := runEditPicker(cmd, cfg.Plugins)
+				picked, err := runEditPicker(cmd, cfg.Packages)
 				if errors.Is(err, ErrWizardCancelled) {
 					fmt.Fprintln(cmd.OutOrStdout(), "cancelled")
 					return nil
@@ -132,19 +132,19 @@ func editPackageInteractive(
 	}
 
 	// Validate candidate config before modifying disk.
-	candidatePlugins := slices.Clone(cfg.Plugins)
+	candidatePackages := slices.Clone(cfg.Packages)
 	replaced := false
-	for i := range candidatePlugins {
-		if candidatePlugins[i].Label() == origLabel {
-			candidatePlugins[i] = updated
+	for i := range candidatePackages {
+		if candidatePackages[i].Label() == origLabel {
+			candidatePackages[i] = updated
 			replaced = true
 			break
 		}
 	}
 	if !replaced {
-		candidatePlugins = append(candidatePlugins, updated)
+		candidatePackages = append(candidatePackages, updated)
 	}
-	candidate := &envkit.Config{InstallPath: cfg.InstallPath, Plugins: candidatePlugins}
+	candidate := &envkit.Config{InstallPath: cfg.InstallPath, Packages: candidatePackages}
 	if err := candidate.Validate(providers.All()); err != nil {
 		return envkit.Package{}, err
 	}

@@ -24,7 +24,7 @@ func writeTempPackages(t *testing.T, content string) string {
 
 const samplePackagesYAML = `---
 install_path: ~/.local/bin
-plugins:
+packages:
   - name: asdf
     executable: asdf
     provider: brew
@@ -137,7 +137,7 @@ func TestInstallCmdDependenciesValidationAndDryRun(t *testing.T) {
 func TestInstallCmdDependenciesRejectsCycle(t *testing.T) {
 	file := writeTempPackages(t, `---
 install_path: ~/.local/bin
-plugins:
+packages:
   - name: a
     executable: a
     provider: brew
@@ -161,7 +161,7 @@ plugins:
 func TestInstallCmdDependenciesPersistsToYAML(t *testing.T) {
 	file := writeTempPackages(t, `---
 install_path: ~/.local/bin
-plugins:
+packages:
   - name: cat
     executable: cat
     provider: brew
@@ -237,7 +237,7 @@ func TestInstallCmdCommandsRunsAndPersistsToYAML(t *testing.T) {
 	dir := t.TempDir()
 	file := writeTempPackages(t, `---
 install_path: ~/.local/bin
-plugins:
+packages:
   - name: sh
     executable: sh
     provider: brew
@@ -282,8 +282,8 @@ plugins:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Plugins[0].Commands) != 0 {
-		t.Fatalf("failed command should not persist, got %v", cfg.Plugins[0].Commands)
+	if len(cfg.Packages[0].Commands) != 0 {
+		t.Fatalf("failed command should not persist, got %v", cfg.Packages[0].Commands)
 	}
 
 	// Real install runs both commands even though sh is already installed, and saves both to YAML.
@@ -304,8 +304,8 @@ plugins:
 		t.Fatal(err)
 	}
 	want := []string{c1, c2}
-	if !reflect.DeepEqual(cfg.Plugins[0].Commands, want) {
-		t.Fatalf("persisted commands = %#v, want %#v", cfg.Plugins[0].Commands, want)
+	if !reflect.DeepEqual(cfg.Packages[0].Commands, want) {
+		t.Fatalf("persisted commands = %#v, want %#v", cfg.Packages[0].Commands, want)
 	}
 }
 
@@ -363,7 +363,7 @@ func TestAddCmdForceOverwritesInstallsAndRunsCommands(t *testing.T) {
 	// "sh" already exists in YAML AND on PATH.
 	file := writeTempPackages(t, `---
 install_path: ~/.local/bin
-plugins:
+packages:
   - name: sh
     executable: sh
     provider: brew
@@ -394,14 +394,14 @@ plugins:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Plugins) != 1 {
-		t.Fatalf("expected 1 plugin (overwritten, not duplicated), got %d", len(cfg.Plugins))
+	if len(cfg.Packages) != 1 {
+		t.Fatalf("expected 1 package (overwritten, not duplicated), got %d", len(cfg.Packages))
 	}
-	if cfg.Plugins[0].Provider != "curl" || cfg.Plugins[0].Interpreter != "sh" {
-		t.Fatalf("expected updated curl+sh entry, got %#v", cfg.Plugins[0])
+	if cfg.Packages[0].Provider != "curl" || cfg.Packages[0].Interpreter != "sh" {
+		t.Fatalf("expected updated curl+sh entry, got %#v", cfg.Packages[0])
 	}
-	if !reflect.DeepEqual(cfg.Plugins[0].Commands, []string{"touch " + cmdMarker}) {
-		t.Fatalf("expected saved commands, got %#v", cfg.Plugins[0].Commands)
+	if !reflect.DeepEqual(cfg.Packages[0].Commands, []string{"touch " + cmdMarker}) {
+		t.Fatalf("expected saved commands, got %#v", cfg.Packages[0].Commands)
 	}
 }
 
@@ -529,7 +529,7 @@ func TestAddAndInstallCmdSudoFlags(t *testing.T) {
 	// Non-dry-run install --sudo on already-installed sh persists sudo: true.
 	file2 := writeTempPackages(t, `---
 install_path: ~/.local/bin
-plugins:
+packages:
   - name: sh
     executable: sh
     provider: brew
@@ -546,7 +546,7 @@ plugins:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Plugins[0].Sudo {
+	if !cfg.Packages[0].Sudo {
 		t.Fatalf("expected sudo: true persisted on sh")
 	}
 }

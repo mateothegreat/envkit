@@ -34,8 +34,8 @@ type BaseConfig struct {
 	// InstallPath is the default installation directory for packages.
 	InstallPath string `yaml:"install_path,omitempty"`
 
-	// Plugins is the list of package entries (from packages.yaml).
-	Plugins []Package `yaml:"plugins,omitempty"`
+	// Packages is the list of package entries (from packages.yaml).
+	Packages []Package `yaml:"packages,omitempty"`
 
 	// Dotfiles is the list of dotfile entries (from dotfiles.yaml).
 	Dotfiles []Dotfile `yaml:"dotfiles,omitempty"`
@@ -46,7 +46,7 @@ type BaseConfig struct {
 // configurations from optional secondary files.
 //
 // Priority order (later overrides earlier):
-// 1. baseConfigFile (primary, includes auth + plugins + dotfiles)
+// 1. baseConfigFile (primary, includes auth + packages + dotfiles)
 // 2. packagesFile (optional packages.yaml)
 // 3. dotfilesFile (optional dotfiles.yaml)
 //
@@ -90,7 +90,7 @@ func LoadBaseConfig(ctx context.Context, baseConfigFile string, packagesFile, do
 			return nil, fmt.Errorf("load packages config from %s: %w", packagesFile, err)
 		}
 		if err == nil {
-			cfg.Plugins = mergePackages(cfg.Plugins, pkgCfg.Plugins)
+			cfg.Packages = mergePackages(cfg.Packages, pkgCfg.Packages)
 			// Inherit install path if not set in base
 			if cfg.InstallPath == "" && pkgCfg.InstallPath != "" {
 				cfg.InstallPath = pkgCfg.InstallPath
@@ -144,7 +144,7 @@ func LoadPackagesConfig(ctx context.Context, packagesFile string, baseAuthConfig
 		return nil, fmt.Errorf("load packages config from %s: %w", packagesFile, err)
 	}
 
-	cfg.Plugins = pkgCfg.Plugins
+	cfg.Packages = pkgCfg.Packages
 	cfg.InstallPath = pkgCfg.InstallPath
 
 	return cfg, nil
@@ -261,7 +261,7 @@ func mergeDotfiles(base, overlay []Dotfile) []Dotfile {
 func (bc *BaseConfig) ToConfig() *Config {
 	return &Config{
 		InstallPath: bc.InstallPath,
-		Plugins:     bc.Plugins,
+		Packages:     bc.Packages,
 		Dotfiles:    bc.Dotfiles,
 	}
 }
@@ -270,7 +270,7 @@ func (bc *BaseConfig) ToConfig() *Config {
 func (c *Config) ToBaseConfig(auth *AuthConfig) *BaseConfig {
 	bc := &BaseConfig{
 		InstallPath: c.InstallPath,
-		Plugins:     c.Plugins,
+		Packages:     c.Packages,
 		Dotfiles:    c.Dotfiles,
 	}
 	if auth != nil {

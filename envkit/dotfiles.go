@@ -80,6 +80,10 @@ type Dotfile struct {
 	// Each profile can have different rules for different environments.
 	// Example: "dev" profile with dev-specific rules, "prod" for production.
 	Profiles map[string]*Profile `yaml:"profiles,omitempty"`
+
+	// Watch, when true, monitors the target directory for changes and retriggers
+	// the install when a modification is detected. Can be overridden at rule level.
+	Watch bool `yaml:"watch,omitempty"`
 }
 
 // Profile represents a collection of rules for a specific environment or profile.
@@ -114,6 +118,10 @@ type Rule struct {
 
 	// Backup, when true, saves the original target to `<target>.bak`.
 	Backup bool `yaml:"backup,omitempty"`
+
+	// Watch, when true, monitors the rule's target for changes and retriggers
+	// the install. Overrides the dotfile-level Watch setting when explicitly set.
+	Watch bool `yaml:"watch,omitempty"`
 }
 
 // IsLink reports whether the rule installs a symlink. Type takes precedence
@@ -215,7 +223,7 @@ type DotfileCheckResult struct {
 // The Config struct should be updated with:
 //   type Config struct {
 //       InstallPath string     `yaml:"install_path,omitempty"`
-//       Plugins     []Package  `yaml:"plugins"`
+//       Packages     []Package  `yaml:"packages"`
 //       Dotfiles    []Dotfile  `yaml:"dotfiles"`
 //   }
 

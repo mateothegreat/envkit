@@ -204,8 +204,8 @@ func newInstallCmd(opts *Options) *cobra.Command {
 				return err
 			}
 
-			existingNames := make(map[string]bool, len(cfg.Plugins))
-			for _, p := range cfg.Plugins {
+			existingNames := make(map[string]bool, len(cfg.Packages))
+			for _, p := range cfg.Packages {
 				existingNames[p.Label()] = true
 			}
 			selectedSet := make(map[string]bool, len(selected))
@@ -223,56 +223,56 @@ func newInstallCmd(opts *Options) *cobra.Command {
 
 			candidate := &envkit.Config{
 				InstallPath: cfg.InstallPath,
-				Plugins:     slices.Clone(cfg.Plugins),
+				Packages:     slices.Clone(cfg.Packages),
 			}
-			for i := range candidate.Plugins {
-				if !selectedSet[candidate.Plugins[i].Label()] {
+			for i := range candidate.Packages {
+				if !selectedSet[candidate.Packages[i].Label()] {
 					continue
 				}
 				if sudo {
-					candidate.Plugins[i].Sudo = true
+					candidate.Packages[i].Sudo = true
 				}
 				if len(cleanTags) > 0 {
-					have := make(map[string]bool, len(candidate.Plugins[i].Tags))
-					for _, existing := range candidate.Plugins[i].Tags {
+					have := make(map[string]bool, len(candidate.Packages[i].Tags))
+					for _, existing := range candidate.Packages[i].Tags {
 						have[strings.ToLower(strings.TrimSpace(existing))] = true
 					}
-					merged := slices.Clone(candidate.Plugins[i].Tags)
+					merged := slices.Clone(candidate.Packages[i].Tags)
 					for _, t := range cleanTags {
 						if key := strings.ToLower(t); !have[key] {
 							merged = append(merged, t)
 							have[key] = true
 						}
 					}
-					candidate.Plugins[i].Tags = merged
+					candidate.Packages[i].Tags = merged
 				}
 				if len(cleanDeps) > 0 {
-					have := make(map[string]bool, len(candidate.Plugins[i].Dependencies))
-					for _, existing := range candidate.Plugins[i].Dependencies {
+					have := make(map[string]bool, len(candidate.Packages[i].Dependencies))
+					for _, existing := range candidate.Packages[i].Dependencies {
 						have[existing.Name] = true
 					}
-					merged := slices.Clone(candidate.Plugins[i].Dependencies)
+					merged := slices.Clone(candidate.Packages[i].Dependencies)
 					for _, d := range cleanDeps {
 						if !have[d] {
 							merged = append(merged, envkit.Dependency{Name: d})
 							have[d] = true
 						}
 					}
-					candidate.Plugins[i].Dependencies = merged
+					candidate.Packages[i].Dependencies = merged
 				}
 				if len(cleanCmds) > 0 {
-					have := make(map[string]bool, len(candidate.Plugins[i].Commands))
-					for _, existing := range candidate.Plugins[i].Commands {
+					have := make(map[string]bool, len(candidate.Packages[i].Commands))
+					for _, existing := range candidate.Packages[i].Commands {
 						have[existing] = true
 					}
-					merged := slices.Clone(candidate.Plugins[i].Commands)
+					merged := slices.Clone(candidate.Packages[i].Commands)
 					for _, c := range cleanCmds {
 						if !have[c] {
 							merged = append(merged, c)
 							have[c] = true
 						}
 					}
-					candidate.Plugins[i].Commands = merged
+					candidate.Packages[i].Commands = merged
 				}
 			}
 			if err := candidate.Validate(providers.All()); err != nil {

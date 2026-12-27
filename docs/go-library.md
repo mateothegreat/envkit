@@ -53,7 +53,7 @@ func main() {
 
 | Symbol                  | Kind      | Purpose                                                                                                                    |
 | ----------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `Config`                | struct    | Top-level manifest (`InstallPath`, `Plugins []Package`)                                                                    |
+| `Config`                | struct    | Top-level manifest (`InstallPath`, `Packages []Package`)                                                                   |
 | `Package`               | struct    | Single tool entry with helper methods `Label()`, `VersionOrLatest()`, `PkgName()`, `BinName()`                             |
 | `Dependency`            | struct    | `{ Name string }` referencing another `Package.Label()`                                                                    |
 | `Manager`               | struct    | Orchestrates `Install`, `Upgrade`, `Uninstall`, `Status`, `Exec`, `ExecInDir`, `Query`, `Memo`, `RunCommandsInDir`, `Logf` |
@@ -106,13 +106,13 @@ func main() {
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `Load(file)`                            | Reads and unmarshals `file` into `*Config` (does not run `Validate`)                                   |
 | `(*Config).Validate(providers)`         | Validates labels, duplicates, providers, `URLChecker`, `interpreter`/`save`, dependencies, and cycles  |
-| `(*Config).Select(names)`               | Filters `Plugins` in order of `names` (all when `names` is empty)                                      |
+| `(*Config).Select(names)`               | Filters `Packages` in order of `names` (all when `names` is empty)                                     |
 | `(*Config).SelectWithDeps(names)`       | Expands transitive dependencies and returns a topologically sorted slice                               |
 | `FilterByTags(pkgs, tags)`              | Filters packages declaring any tag in `tags` (case-insensitive)                                        |
 | `SearchPackages(pkgs, queries, tags)`   | Filters packages by `tags` and substring `queries` across all manifest fields                          |
 | `AddPackage(file, p)`                   | Appends `p` (returning error wrapping `ErrPackageExists` on duplicate), sorts ascending, preserves AST |
 | `UpsertPackage(file, p)`                | Replaces matching `Label()` or appends `p`, sorts ascending, preserves AST                             |
-| `RemovePackage(file, name)`             | Removes entry matching `name` from `plugins`, preserves AST                                            |
+| `RemovePackage(file, name)`             | Removes entry matching `name` from `packages`, preserves AST                                           |
 | `AddDependencies(file, pkgNames, deps)` | Appends deduplicated dependencies to each package in `pkgNames`, preserves AST                         |
 | `AddCommands(file, pkgNames, cmds)`     | Appends deduplicated post-install commands to each package in `pkgNames`, preserves AST                |
 | `SetSudo(file, pkgNames, sudo)`         | Sets `sudo: true` or removes the `sudo` key on each package in `pkgNames`, preserves AST               |

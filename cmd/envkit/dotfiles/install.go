@@ -2,11 +2,14 @@
 package dotfiles
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	dfpkg "github.com/mateothegreat/envkit/envkit/dotfiles"
+	"github.com/mateothegreat/envkit/envkit/util"
 	"github.com/spf13/cobra"
 )
 
@@ -15,6 +18,7 @@ func newInstallCmd(opts *Options) *cobra.Command {
 	var backup bool
 	var all bool
 	var profile string
+	var watch bool
 
 	cmd := &cobra.Command{
 		Use:   "install [name...]",
@@ -41,7 +45,13 @@ unless they are named explicitly.`,
 			mgr := dfpkg.NewManager(opts.DryRun, false)
 			out := newPrinter(cmd.OutOrStderr())
 
+			// Check if watch mode is enabled globally or per-rule
+			watchMode := watch || opts.Config.Watch
+
 			if profile != "" {
+				if watchMode {
+					return installProfileWithWatch(cmd.Context(), cmd, out, mgr, opts.Config.Dotfiles, profile, args)
+				}
 				return installProfile(cmd, out, mgr, opts.Config.Dotfiles, profile, args)
 			}
 
@@ -78,32 +88,11 @@ unless they are named explicitly.`,
 				return nil
 			}
 
-			var failures []string
-			installed := 0
-			for _, d := range selected {
-				if !force {
-					result := mgr.Check(cmd.Context(), d)
-					if result.Status == dfpkg.StatusLinked {
-						out.note("%s already installed", d.Name)
-						continue
-					}
-				}
-
-				if err := mgr.Link(cmd.Context(), d); err != nil {
-					out.fail("%s: %v", d.Name, err)
-					failures = append(failures, d.Name)
-					continue
-				}
-				out.ok("%s installed", d.Name)
-				installed++
+			if watchMode {
+				return installWithWatch(cmd.Context(), cmd, out, mgr, selected)
 			}
 
-			if len(failures) > 0 {
-				return fmt.Errorf("failed to install %d dotfile(s): %v", len(failures), failures)
-			}
-
-			out.summary("summary: installed %d of %d selected dotfile(s)", installed, len(selected))
-			return nil
+			return doInstall(cmd.Context(), out, mgr, selected)
 		},
 	}
 
@@ -111,6 +100,7 @@ unless they are named explicitly.`,
 	cmd.Flags().BoolVar(&backup, "backup", false, "backup existing targets to .bak")
 	cmd.Flags().BoolVar(&all, "all", false, "install all dotfiles")
 	cmd.Flags().StringVar(&profile, "profile", "", "install the rules of this profile (for example dev or prod)")
+	cmd.Flags().BoolVar(&watch, "watch", false, "monitor target directories and retrigger install on changes")
 
 	return cmd
 }
@@ -179,4 +169,126 @@ func profileNames(dotfiles []*dfpkg.Dotfile) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// doInstall performs a single install pass for selected dotfiles.
+func doInstall(ctx context.Context, out printer, mgr *dfpkg.Manager, selected []*dfpkg.Dotfile) error {
+	var failures []string
+	installed := 0
+	for _, d := range selected {
+		if err := mgr.Link(ctx, d); err != nil {
+			out.fail("%s: %v", d.Name, err)
+			failures = append(failures, d.Name)
+			continue
+		}
+		out.ok("%s installed", d.Name)
+		installed++
+	}
+
+	if len(failures) > 0 {
+		return fmt.Errorf("failed to install %d dotfile(s): %v", len(failures), failures)
+	}
+
+	out.summary("summary: installed %d of %d selected dotfile(s)", installed, len(selected))
+	return nil
+}
+
+// installWithWatch monitors target directories and retriggers install on changes.
+func installWithWatch(ctx context.Context, cmd *cobra.Command, out printer, mgr *dfpkg.Manager, selected []*dfpkg.Dotfile) error {
+	out.note("watch mode enabled; monitoring targets for changes (press Ctrl+C to exit)")
+
+	// Create watcher with 500ms debounce
+	watcher, err := util.NewFileWatcher(500 * time.Millisecond)
+	if err != nil {
+		return fmt.Errorf("create watcher: %w", err)
+	}
+	defer watcher.Close()
+
+	// Add all target directories to watcher
+	for _, d := range selected {
+		target := util.ExpandTilde(d.Target)
+		if err := watcher.Add(target); err != nil {
+			out.note("warning: could not watch %s: %v", target, err)
+		}
+	}
+
+	// Initial install
+	if err := doInstall(ctx, out, mgr, selected); err != nil {
+		return err
+	}
+
+	// Watch loop
+	changes := watcher.Watch(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			out.note("watch mode exited")
+			return nil
+		case <-changes:
+			out.note("change detected; re-installing...")
+			if err := doInstall(ctx, out, mgr, selected); err != nil {
+				out.fail("re-install failed: %v", err)
+			}
+		}
+	}
+}
+
+// installProfileWithWatch monitors rule targets and retriggers install on changes.
+func installProfileWithWatch(ctx context.Context, cmd *cobra.Command, out printer, mgr *dfpkg.Manager, dotfiles []*dfpkg.Dotfile, profile string, names []string) error {
+	out.note("watch mode enabled; monitoring targets for changes (press Ctrl+C to exit)")
+
+	// Create watcher with 500ms debounce
+	watcher, err := util.NewFileWatcher(500 * time.Millisecond)
+	if err != nil {
+		return fmt.Errorf("create watcher: %w", err)
+	}
+	defer watcher.Close()
+
+	// Collect all rules and add their targets to watcher
+	nameMap := make(map[string]bool)
+	for _, name := range names {
+		nameMap[name] = true
+	}
+
+	for _, d := range dotfiles {
+		if len(names) > 0 && !nameMap[d.Name] {
+			continue
+		}
+		if len(names) == 0 && d.Profiles[profile] == nil {
+			continue
+		}
+
+		prof := d.Profiles[profile]
+		if prof != nil {
+			for _, rule := range prof.Rules {
+				// Only watch if rule has watch enabled or config allows it
+				if rule.Watch || d.Watch {
+					target := util.ExpandTilde(rule.Target)
+					if err := watcher.Add(target); err != nil {
+						out.note("warning: could not watch %s: %v", target, err)
+					}
+				}
+			}
+		}
+	}
+
+	// Initial install
+	if err := installProfile(cmd, out, mgr, dotfiles, profile, names); err != nil {
+		return err
+	}
+
+	// Watch loop
+	changes := watcher.Watch(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			out.note("watch mode exited")
+			return nil
+		case <-changes:
+			out.note("change detected; re-installing profile...")
+			if err := installProfile(cmd, out, mgr, dotfiles, profile, names); err != nil {
+				out.fail("re-install failed: %v", err)
+			}
+		}
+	}
 }

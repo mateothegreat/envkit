@@ -48,7 +48,7 @@ func runDrift(cmd *cobra.Command, opts *Options) error {
 	if err != nil {
 		return err
 	}
-	report := computeDrift(cmd, opts, cfg.Plugins)
+	report := computeDrift(cmd, opts, cfg.Packages)
 	return writeDriftReport(cmd.OutOrStdout(), report)
 }
 

@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mateothegreat/envkit/envkit/util"
 	"gopkg.in/yaml.v3"
 )
 
@@ -37,7 +38,7 @@ type Dependency struct {
 	Name string `yaml:"name"`
 }
 
-// Package represents a single tool entry under the `plugins` list in
+// Package represents a single tool entry under the `packages` list in
 // packages.yaml.
 //
 // Role and lifecycle: decoded from YAML via [Load], validated via
@@ -134,7 +135,7 @@ type Package struct {
 // Config is the top-level YAML structure of a packages.yaml manifest.
 //
 // Role and lifecycle: produced by [Load] or constructed in memory for
-// validation and selection. Zero value is usable (empty plugin list and default
+// validation and selection. Zero value is usable (empty package list and default
 // install path).
 type Config struct {
 	// InstallPath is the default destination directory for `curl`, `github`,
@@ -142,8 +143,8 @@ type Config struct {
 	// leading "~" is expanded to the user's home directory; when empty,
 	// providers default to "~/.local/bin".
 	InstallPath string `yaml:"install_path,omitempty"`
-	// Plugins is the ordered list of packages managed by envkit.
-	Plugins []Package `yaml:"plugins"`
+	// Packages is the ordered list of packages managed by envkit.
+	Packages []Package `yaml:"packages"`
 	// Dotfiles is the ordered list of configuration files managed by envkit.
 	Dotfiles []Dotfile `yaml:"dotfiles"`
 }
@@ -218,8 +219,19 @@ func Load(file string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", file, err)
 	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", file, err)
+	}
+	migrated, err := util.RenameLegacyKey(&doc, "plugins", "packages")
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", file, err)
+	}
+	if migrated {
+		fmt.Fprintf(os.Stderr, "warning: %s: key \"plugins\" is deprecated; rename it to \"packages\"\n", file)
+	}
 	var cfg Config
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	if err := doc.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", file, err)
 	}
 	return &cfg, nil
@@ -234,7 +246,7 @@ type URLChecker interface {
 	CheckURL(p Package) error
 }
 
-// Validate checks every entry in c.Plugins for manifest errors before any
+// Validate checks every entry in c.Packages for manifest errors before any
 // provider commands run.
 //
 // Purpose: catch schema, provider-field, dependency, and cycle mistakes up
@@ -253,7 +265,7 @@ type URLChecker interface {
 //   - Entries with an empty Provider skip provider/field/tag checks because
 //     [Manager] intentionally skips provider-less entries at runtime.
 //   - Every [Dependency] must have a non-empty Name matching a label in
-//     c.Plugins, and the dependency graph must be acyclic.
+//     c.Packages, and the dependency graph must be acyclic.
 //
 // Arguments:
 //   - providers: map of supported provider names to [Provider] implementations
@@ -269,11 +281,11 @@ type URLChecker interface {
 //	}
 func (c *Config) Validate(providers map[string]Provider) error {
 	var errs []error
-	seen := make(map[string]bool, len(c.Plugins))
-	for i, p := range c.Plugins {
+	seen := make(map[string]bool, len(c.Packages))
+	for i, p := range c.Packages {
 		label := p.Label()
 		if label == "" {
-			errs = append(errs, fmt.Errorf("plugins[%d]: needs a name or executable", i))
+			errs = append(errs, fmt.Errorf("packages[%d]: needs a name or executable", i))
 		} else if seen[label] {
 			errs = append(errs, fmt.Errorf("duplicate package %q", label))
 		}
@@ -283,25 +295,25 @@ func (c *Config) Validate(providers map[string]Provider) error {
 		}
 		prov, ok := providers[p.Provider]
 		if !ok {
-			errs = append(errs, fmt.Errorf("plugins[%d] %q: unknown provider %q", i, label, p.Provider))
+			errs = append(errs, fmt.Errorf("packages[%d] %q: unknown provider %q", i, label, p.Provider))
 			continue
 		}
 		if checker, ok := prov.(URLChecker); ok {
 			if err := checker.CheckURL(p); err != nil {
-				errs = append(errs, fmt.Errorf("plugins[%d] %q: %w", i, label, err))
+				errs = append(errs, fmt.Errorf("packages[%d] %q: %w", i, label, err))
 			}
 		}
 		if p.Interpreter != "" && p.Provider != "curl" {
 			errs = append(
 				errs,
-				fmt.Errorf("plugins[%d] %q: interpreter is only supported for curl provider", i, label),
+				fmt.Errorf("packages[%d] %q: interpreter is only supported for curl provider", i, label),
 			)
 		}
 		if len(p.Args) > 0 && (p.Provider != "curl" || p.Interpreter == "") {
 			errs = append(
 				errs,
 				fmt.Errorf(
-					"plugins[%d] %q: args is only supported for curl provider with interpreter",
+					"packages[%d] %q: args is only supported for curl provider with interpreter",
 					i,
 					label,
 				),
@@ -310,38 +322,38 @@ func (c *Config) Validate(providers map[string]Provider) error {
 		if p.Save && p.Provider != "git" {
 			errs = append(
 				errs,
-				fmt.Errorf("plugins[%d] %q: save is only supported for git provider", i, label),
+				fmt.Errorf("packages[%d] %q: save is only supported for git provider", i, label),
 			)
 		}
 		if p.Cask && p.Provider != "brew" {
 			errs = append(
 				errs,
-				fmt.Errorf("plugins[%d] %q: cask is only supported for brew provider", i, label),
+				fmt.Errorf("packages[%d] %q: cask is only supported for brew provider", i, label),
 			)
 		}
 		if p.Tap != "" && p.Provider != "brew" {
 			errs = append(
 				errs,
-				fmt.Errorf("plugins[%d] %q: tap is only supported for brew provider", i, label),
+				fmt.Errorf("packages[%d] %q: tap is only supported for brew provider", i, label),
 			)
 		}
 		for _, tag := range p.Tags {
 			if strings.TrimSpace(tag) == "" {
-				errs = append(errs, fmt.Errorf("plugins[%d] %q: tag cannot be empty", i, label))
+				errs = append(errs, fmt.Errorf("packages[%d] %q: tag cannot be empty", i, label))
 			}
 		}
 	}
-	for i, p := range c.Plugins {
+	for i, p := range c.Packages {
 		label := p.Label()
 		for _, dep := range p.Dependencies {
 			if dep.Name == "" {
-				errs = append(errs, fmt.Errorf("plugins[%d] %q: dependency needs a name", i, label))
+				errs = append(errs, fmt.Errorf("packages[%d] %q: dependency needs a name", i, label))
 			} else if !seen[dep.Name] {
-				errs = append(errs, fmt.Errorf("plugins[%d] %q: unknown dependency %q", i, label, dep.Name))
+				errs = append(errs, fmt.Errorf("packages[%d] %q: unknown dependency %q", i, label, dep.Name))
 			}
 		}
 	}
-	if _, err := topoSort(c.Plugins); err != nil {
+	if _, err := topoSort(c.Packages); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -397,7 +409,7 @@ func (c *Config) Validate(providers map[string]Provider) error {
 // [Package.Label] already exists in the manifest; match it with [errors.Is].
 var ErrPackageExists = errors.New("already exists")
 
-// AddPackage inserts p into the `plugins` sequence of file, sorts all entries
+// AddPackage inserts p into the `packages` sequence of file, sorts all entries
 // ascending by label (case-insensitive, with case-sensitive tie-breaking), and
 // writes the updated YAML back to file.
 //
@@ -415,7 +427,7 @@ var ErrPackageExists = errors.New("already exists")
 //
 // Arguments:
 //   - file: filesystem path to an existing packages YAML file containing a
-//     top-level `plugins` sequence.
+//     top-level `packages` sequence.
 //   - p: package entry to insert; fails with [ErrPackageExists] if any entry
 //     already has the same [Package.Label].
 //
@@ -437,7 +449,7 @@ func AddPackage(file string, p Package) error {
 }
 
 // UpsertPackage replaces the first entry in file whose label matches p.Label()
-// or appends p if no match exists, re-sorts the `plugins` sequence ascending by
+// or appends p if no match exists, re-sorts the `packages` sequence ascending by
 // label, and writes the updated YAML AST back to file.
 //
 // Purpose: support editing existing entries (`packages edit`, `packages browse`,
@@ -473,14 +485,14 @@ func writePackage(file string, p Package, replace bool) error {
 		return err
 	}
 	if !replace {
-		for _, existing := range cfg.Plugins {
+		for _, existing := range cfg.Packages {
 			if existing.Label() == p.Label() {
 				return fmt.Errorf("package %q %w in %s", p.Label(), ErrPackageExists, file)
 			}
 		}
 	}
 
-	doc, seq, err := loadPluginsNode(file)
+	doc, seq, err := loadPackagesNode(file)
 	if err != nil {
 		return err
 	}
@@ -511,7 +523,7 @@ func writePackage(file string, p Package, replace bool) error {
 	return writeYAML(file, doc)
 }
 
-// RemovePackage deletes the first entry in file's `plugins` sequence whose
+// RemovePackage deletes the first entry in file's `packages` sequence whose
 // label matches name and writes the updated YAML AST back to file.
 //
 // Purpose: remove a package from packages.yaml while keeping surrounding user
@@ -535,7 +547,7 @@ func writePackage(file string, p Package, replace bool) error {
 //		return err
 //	}
 func RemovePackage(file, name string) error {
-	doc, seq, err := loadPluginsNode(file)
+	doc, seq, err := loadPackagesNode(file)
 	if err != nil {
 		return err
 	}
@@ -582,7 +594,7 @@ func AddDependencies(file string, pkgNames, deps []string) error {
 	if len(pkgNames) == 0 || len(deps) == 0 {
 		return nil
 	}
-	doc, seq, err := loadPluginsNode(file)
+	doc, seq, err := loadPackagesNode(file)
 	if err != nil {
 		return err
 	}
@@ -674,7 +686,7 @@ func AddCommands(file string, pkgNames, cmds []string) error {
 	if len(pkgNames) == 0 || len(cmds) == 0 {
 		return nil
 	}
-	doc, seq, err := loadPluginsNode(file)
+	doc, seq, err := loadPackagesNode(file)
 	if err != nil {
 		return err
 	}
@@ -760,7 +772,7 @@ func AddTags(file string, pkgNames, tags []string) error {
 	if len(pkgNames) == 0 || len(tags) == 0 {
 		return nil
 	}
-	doc, seq, err := loadPluginsNode(file)
+	doc, seq, err := loadPackagesNode(file)
 	if err != nil {
 		return err
 	}
@@ -847,7 +859,7 @@ func SetSudo(file string, pkgNames []string, sudo bool) error {
 	if len(pkgNames) == 0 {
 		return nil
 	}
-	doc, seq, err := loadPluginsNode(file)
+	doc, seq, err := loadPackagesNode(file)
 	if err != nil {
 		return err
 	}
@@ -894,10 +906,10 @@ func SetSudo(file string, pkgNames []string, sudo bool) error {
 	return writeYAML(file, doc)
 }
 
-// loadPluginsNode parses file into a yaml.v3 document AST and returns the root
-// document node and the top-level `plugins` sequence node, failing if the file
-// is not a top-level mapping or lacks a sequence-valued `plugins` key.
-func loadPluginsNode(file string) (*yaml.Node, *yaml.Node, error) {
+// loadPackagesNode parses file into a yaml.v3 document AST and returns the root
+// document node and the top-level `packages` sequence node, failing if the file
+// is not a top-level mapping or lacks a sequence-valued `packages` key.
+func loadPackagesNode(file string) (*yaml.Node, *yaml.Node, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", file, err)
@@ -910,17 +922,20 @@ func loadPluginsNode(file string) (*yaml.Node, *yaml.Node, error) {
 		doc.Content[0].Kind != yaml.MappingNode {
 		return nil, nil, fmt.Errorf("%s: top level must be a mapping", file)
 	}
+	if _, err := util.RenameLegacyKey(&doc, "plugins", "packages"); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", file, err)
+	}
 	root := doc.Content[0]
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value == "plugins" {
+		if root.Content[i].Value == "packages" {
 			seq := root.Content[i+1]
 			if seq.Kind != yaml.SequenceNode {
-				return nil, nil, fmt.Errorf("%s: plugins must be a list", file)
+				return nil, nil, fmt.Errorf("%s: packages must be a list", file)
 			}
 			return &doc, seq, nil
 		}
 	}
-	return nil, nil, fmt.Errorf("%s: no plugins key", file)
+	return nil, nil, fmt.Errorf("%s: no packages key", file)
 }
 
 // nodeLabel extracts a package's canonical label from a YAML mapping node,
@@ -964,18 +979,18 @@ func writeYAML(file string, doc *yaml.Node) error {
 	return os.WriteFile(file, out, 0o644)
 }
 
-// Select returns the packages in c.Plugins whose [Package.Label] matches
+// Select returns the packages in c.Packages whose [Package.Label] matches
 // names, preserving the order (and any duplicates) given in names.
 //
 // Purpose: resolve user-supplied positional package arguments to manifest
 // entries with clear unknown-package errors.
 //
-// Impact: when names is empty, returns c.Plugins directly without copying
+// Impact: when names is empty, returns c.Packages directly without copying
 // (callers must not mutate the returned slice in place if c remains in use).
-// If c.Plugins contains duplicate labels, later entries win in the lookup map.
+// If c.Packages contains duplicate labels, later entries win in the lookup map.
 //
 // Arguments:
-//   - names: package labels to select; empty or nil selects all c.Plugins.
+//   - names: package labels to select; empty or nil selects all c.Packages.
 //
 // Returns the matching slice, or an error naming the first unknown package.
 // Safe for concurrent calls on an immutable [Config].
@@ -986,10 +1001,10 @@ func writeYAML(file string, doc *yaml.Node) error {
 //	all, err := cfg.Select(nil)
 func (c *Config) Select(names []string) ([]Package, error) {
 	if len(names) == 0 {
-		return c.Plugins, nil
+		return c.Packages, nil
 	}
-	byName := make(map[string]Package, len(c.Plugins))
-	for _, p := range c.Plugins {
+	byName := make(map[string]Package, len(c.Packages))
+	for _, p := range c.Packages {
 		byName[p.Label()] = p
 	}
 	out := make([]Package, 0, len(names))
@@ -1003,7 +1018,7 @@ func (c *Config) Select(names []string) ([]Package, error) {
 	return out, nil
 }
 
-// SelectWithDeps returns the packages matching names (or all c.Plugins when
+// SelectWithDeps returns the packages matching names (or all c.Packages when
 // names is empty) together with all transitive [Package.Dependencies],
 // topologically ordered so every dependency precedes every dependent.
 //
@@ -1018,10 +1033,10 @@ func (c *Config) Select(names []string) ([]Package, error) {
 // dependency cycles even though the initial DFS traversal uses a visited set.
 //
 // Arguments:
-//   - names: package labels to select; empty or nil selects all c.Plugins.
+//   - names: package labels to select; empty or nil selects all c.Packages.
 //
 // Returns the dependency-ordered slice, or an error if any requested label or
-// transitive dependency does not exist in c.Plugins or if a cycle exists.
+// transitive dependency does not exist in c.Packages or if a cycle exists.
 // Safe for concurrent calls on an immutable [Config].
 //
 // Examples:
@@ -1033,8 +1048,8 @@ func (c *Config) SelectWithDeps(names []string) ([]Package, error) {
 	if err != nil {
 		return nil, err
 	}
-	byName := make(map[string]Package, len(c.Plugins))
-	for _, p := range c.Plugins {
+	byName := make(map[string]Package, len(c.Packages))
+	for _, p := range c.Packages {
 		byName[p.Label()] = p
 	}
 	included := make(map[string]bool, len(selected))
@@ -1254,8 +1269,8 @@ func (p Package) MatchesQuery(query string) bool {
 //
 // Examples:
 //
-//	matched := envkit.SearchPackages(cfg.Plugins, []string{"grep"}, []string{"search"})
-//	matched = envkit.SearchPackages(cfg.Plugins, []string{"k8s", "helm"}, nil)
+//	matched := envkit.SearchPackages(cfg.Packages, []string{"grep"}, []string{"search"})
+//	matched = envkit.SearchPackages(cfg.Packages, []string{"k8s", "helm"}, nil)
 func SearchPackages(pkgs []Package, queries, tags []string) []Package {
 	filtered := FilterByTags(pkgs, tags)
 	var cleanQueries []string

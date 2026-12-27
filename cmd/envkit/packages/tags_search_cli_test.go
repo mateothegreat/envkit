@@ -31,7 +31,7 @@ func TestAddListSearchWithTagsCLI(t *testing.T) {
 	file := filepath.Join(dir, "packages.yaml")
 	initial := `---
 install_path: ~/.local/bin
-plugins:
+packages:
   - name: existing
     executable: nonexistent-bin-xyz
     provider: brew
@@ -193,7 +193,7 @@ plugins:
 func TestAddUvxWritesPackageFieldCLI(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "packages.yaml")
-	if err := os.WriteFile(file, []byte("---\nplugins: []\n"), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte("---\npackages: []\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -239,7 +239,7 @@ func TestUninstallRemoveCLI(t *testing.T) {
 	}
 
 	file := filepath.Join(dir, "packages.yaml")
-	initial := "---\nplugins:\n  - name: mybin\n    executable: mybin\n    provider: curl\n    url: https://example.com/mybin\n    target: " + binDir + "\n  - name: keepme\n    executable: keepme\n    provider: brew\n"
+	initial := "---\npackages:\n  - name: mybin\n    executable: mybin\n    provider: curl\n    url: https://example.com/mybin\n    target: " + binDir + "\n  - name: keepme\n    executable: keepme\n    provider: brew\n"
 	if err := os.WriteFile(file, []byte(initial), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -271,8 +271,8 @@ func TestUninstallRemoveCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Plugins) != 2 {
-		t.Fatalf("dry-run should not edit YAML, got %d plugins", len(cfg.Plugins))
+	if len(cfg.Packages) != 2 {
+		t.Fatalf("dry-run should not edit YAML, got %d packages", len(cfg.Packages))
 	}
 
 	// 3. Real uninstall --remove deletes binary and removes entry from YAML.
@@ -291,8 +291,8 @@ func TestUninstallRemoveCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Plugins) != 1 || cfg.Plugins[0].Name != "keepme" {
-		t.Fatalf("expected only keepme remaining, got %+v", cfg.Plugins)
+	if len(cfg.Packages) != 1 || cfg.Packages[0].Name != "keepme" {
+		t.Fatalf("expected only keepme remaining, got %+v", cfg.Packages)
 	}
 
 	// 4. Failed uninstall leaves YAML entry intact.
@@ -312,7 +312,7 @@ func TestUninstallRemoveCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg2.Plugins) != 2 {
-		t.Fatalf("failed uninstall should not remove YAML entry, got %d plugins", len(cfg2.Plugins))
+	if len(cfg2.Packages) != 2 {
+		t.Fatalf("failed uninstall should not remove YAML entry, got %d packages", len(cfg2.Packages))
 	}
 }

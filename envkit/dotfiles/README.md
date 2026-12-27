@@ -125,7 +125,7 @@ Embedded configuration:
 ```yaml
 install_path: ~/.local/bin
 
-plugins:
+packages:
   - name: neovim
     provider: brew
     version: latest

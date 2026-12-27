@@ -22,7 +22,7 @@ type Dependency struct {
 	Name string `yaml:"name"`
 }
 
-// Package represents a single tool entry under the `plugins` list in
+// Package represents a single tool entry under the `packages` list in
 // packages.yaml.
 //
 // Role and lifecycle: decoded from YAML via [Load], validated via
@@ -157,7 +157,7 @@ func (p Package) BinName() string {
 // [Package.Label] already exists in the manifest; match it with [errors.Is].
 var ErrPackageExists = errors.New("already exists")
 
-// AddPackage inserts p into the `plugins` sequence of file, sorts all entries
+// AddPackage inserts p into the `packages` sequence of file, sorts all entries
 // ascending by label (case-insensitive, with case-sensitive tie-breaking), and
 // writes the updated YAML back to file.
 //
@@ -175,7 +175,7 @@ var ErrPackageExists = errors.New("already exists")
 //
 // Arguments:
 //   - file: filesystem path to an existing packages YAML file containing a
-//     top-level `plugins` sequence.
+//     top-level `packages` sequence.
 //   - p: package entry to insert; fails with [ErrPackageExists] if any entry
 //     already has the same [Package.Label].
 //
@@ -197,7 +197,7 @@ func AddPackage(file string, p Package) error {
 }
 
 // UpsertPackage replaces the first entry in file whose label matches p.Label()
-// or appends p if no match exists, re-sorts the `plugins` sequence ascending by
+// or appends p if no match exists, re-sorts the `packages` sequence ascending by
 // label, and writes the updated YAML AST back to file.
 //
 // Purpose: support editing existing entries (`packages edit`, `packages browse`,
@@ -233,14 +233,14 @@ func writePackage(file string, p Package, replace bool) error {
 		return err
 	}
 	if !replace {
-		for _, existing := range cfg.Plugins {
+		for _, existing := range cfg.Packages {
 			if existing.Label() == p.Label() {
 				return fmt.Errorf("package %q %w in %s", p.Label(), ErrPackageExists, file)
 			}
 		}
 	}
 
-	doc, seq, err := loadPluginsNode(file)
+	doc, seq, err := loadPackagesNode(file)
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func writePackage(file string, p Package, replace bool) error {
 	return util.WriteYAML(file, doc)
 }
 
-// RemovePackage deletes the first entry in file's `plugins` sequence whose
+// RemovePackage deletes the first entry in file's `packages` sequence whose
 // label matches name and writes the updated YAML AST back to file.
 //
 // Purpose: remove a package from packages.yaml while keeping surrounding user
@@ -295,7 +295,7 @@ func writePackage(file string, p Package, replace bool) error {
 //		return err
 //	}
 func RemovePackage(file, name string) error {
-	doc, seq, err := loadPluginsNode(file)
+	doc, seq, err := loadPackagesNode(file)
 	if err != nil {
 		return err
 	}
@@ -342,7 +342,7 @@ func AddDependencies(file string, pkgNames, deps []string) error {
 	if len(pkgNames) == 0 || len(deps) == 0 {
 		return nil
 	}
-	doc, seq, err := loadPluginsNode(file)
+	doc, seq, err := loadPackagesNode(file)
 	if err != nil {
 		return err
 	}
@@ -434,7 +434,7 @@ func AddCommands(file string, pkgNames, cmds []string) error {
 	if len(pkgNames) == 0 || len(cmds) == 0 {
 		return nil
 	}
-	doc, seq, err := loadPluginsNode(file)
+	doc, seq, err := loadPackagesNode(file)
 	if err != nil {
 		return err
 	}
@@ -520,7 +520,7 @@ func AddTags(file string, pkgNames, tags []string) error {
 	if len(pkgNames) == 0 || len(tags) == 0 {
 		return nil
 	}
-	doc, seq, err := loadPluginsNode(file)
+	doc, seq, err := loadPackagesNode(file)
 	if err != nil {
 		return err
 	}
@@ -607,7 +607,7 @@ func SetSudo(file string, pkgNames []string, sudo bool) error {
 	if len(pkgNames) == 0 {
 		return nil
 	}
-	doc, seq, err := loadPluginsNode(file)
+	doc, seq, err := loadPackagesNode(file)
 	if err != nil {
 		return err
 	}
@@ -654,10 +654,10 @@ func SetSudo(file string, pkgNames []string, sudo bool) error {
 	return util.WriteYAML(file, doc)
 }
 
-// loadPluginsNode parses file into a yaml.v3 document AST and returns the root
-// document node and the top-level `plugins` sequence node, failing if the file
-// is not a top-level mapping or lacks a sequence-valued `plugins` key.
-func loadPluginsNode(file string) (*yaml.Node, *yaml.Node, error) {
+// loadPackagesNode parses file into a yaml.v3 document AST and returns the root
+// document node and the top-level `packages` sequence node, failing if the file
+// is not a top-level mapping or lacks a sequence-valued `packages` key.
+func loadPackagesNode(file string) (*yaml.Node, *yaml.Node, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", file, err)
@@ -670,17 +670,20 @@ func loadPluginsNode(file string) (*yaml.Node, *yaml.Node, error) {
 		doc.Content[0].Kind != yaml.MappingNode {
 		return nil, nil, fmt.Errorf("%s: top level must be a mapping", file)
 	}
+	if _, err := util.RenameLegacyKey(&doc, "plugins", "packages"); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", file, err)
+	}
 	root := doc.Content[0]
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value == "plugins" {
+		if root.Content[i].Value == "packages" {
 			seq := root.Content[i+1]
 			if seq.Kind != yaml.SequenceNode {
-				return nil, nil, fmt.Errorf("%s: plugins must be a list", file)
+				return nil, nil, fmt.Errorf("%s: packages must be a list", file)
 			}
 			return &doc, seq, nil
 		}
 	}
-	return nil, nil, fmt.Errorf("%s: no plugins key", file)
+	return nil, nil, fmt.Errorf("%s: no packages key", file)
 }
 
 // nodeLabel extracts a package's canonical label from a YAML mapping node,

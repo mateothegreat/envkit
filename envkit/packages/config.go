@@ -21,13 +21,14 @@ import (
 	"os"
 	"strings"
 
+	"github.com/mateothegreat/envkit/envkit/util"
 	"gopkg.in/yaml.v3"
 )
 
 // Config is the top-level YAML structure of a packages.yaml manifest.
 //
 // Role and lifecycle: produced by [Load] or constructed in memory for
-// validation and selection. Zero value is usable (empty plugin list and default
+// validation and selection. Zero value is usable (empty package list and default
 // install path).
 type Config struct {
 	// InstallPath is the default destination directory for `curl`, `github`,
@@ -35,8 +36,8 @@ type Config struct {
 	// leading "~" is expanded to the user's home directory; when empty,
 	// providers default to "~/.local/bin".
 	InstallPath string `yaml:"install_path,omitempty"`
-	// Plugins is the ordered list of packages managed by envkit.
-	Plugins []Package `yaml:"plugins"`
+	// Packages is the ordered list of packages managed by envkit.
+	Packages []Package `yaml:"packages"`
 }
 
 // Load reads and decodes the YAML manifest at file into a [Config].
@@ -72,8 +73,19 @@ func Load(file string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", file, err)
 	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", file, err)
+	}
+	migrated, err := util.RenameLegacyKey(&doc, "plugins", "packages")
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", file, err)
+	}
+	if migrated {
+		fmt.Fprintf(os.Stderr, "warning: %s: key \"plugins\" is deprecated; rename it to \"packages\"\n", file)
+	}
 	var cfg Config
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	if err := doc.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", file, err)
 	}
 	return &cfg, nil
@@ -88,7 +100,7 @@ type URLChecker interface {
 	CheckURL(p Package) error
 }
 
-// Validate checks every entry in c.Plugins for manifest errors before any
+// Validate checks every entry in c.Packages for manifest errors before any
 // provider commands run.
 //
 // Purpose: catch schema, provider-field, dependency, and cycle mistakes up
@@ -107,7 +119,7 @@ type URLChecker interface {
 //   - Entries with an empty Provider skip provider/field/tag checks because
 //     [Manager] intentionally skips provider-less entries at runtime.
 //   - Every [Dependency] must have a non-empty Name matching a label in
-//     c.Plugins, and the dependency graph must be acyclic.
+//     c.Packages, and the dependency graph must be acyclic.
 //
 // Arguments:
 //   - providers: map of supported provider names to [Provider] implementations
@@ -121,6 +133,7 @@ type URLChecker interface {
 //	if err := cfg.Validate(providers.All()); err != nil {
 //		return fmt.Errorf("invalid manifest: %w", err)
 //	}
+//
 // builtinProviders lists the built-in provider names accepted when
 // [Config.Validate] is called without an explicit provider registry.
 var builtinProviders = map[string]bool{
@@ -146,11 +159,11 @@ func (c *Config) Validate(providers ...map[string]Provider) error {
 	}
 
 	var errs []error
-	seen := make(map[string]bool, len(c.Plugins))
-	for i, p := range c.Plugins {
+	seen := make(map[string]bool, len(c.Packages))
+	for i, p := range c.Packages {
 		label := p.Label()
 		if label == "" {
-			errs = append(errs, fmt.Errorf("plugins[%d]: needs a name or executable", i))
+			errs = append(errs, fmt.Errorf("packages[%d]: needs a name or executable", i))
 		} else if seen[label] {
 			errs = append(errs, fmt.Errorf("duplicate package %q", label))
 		}
@@ -161,29 +174,29 @@ func (c *Config) Validate(providers ...map[string]Provider) error {
 		if hasProviderMap {
 			prov, ok := provMap[p.Provider]
 			if !ok {
-				errs = append(errs, fmt.Errorf("plugins[%d] %q: unknown provider %q", i, label, p.Provider))
+				errs = append(errs, fmt.Errorf("packages[%d] %q: unknown provider %q", i, label, p.Provider))
 				continue
 			}
 			if checker, ok := prov.(URLChecker); ok {
 				if err := checker.CheckURL(p); err != nil {
-					errs = append(errs, fmt.Errorf("plugins[%d] %q: %w", i, label, err))
+					errs = append(errs, fmt.Errorf("packages[%d] %q: %w", i, label, err))
 				}
 			}
 		} else if !builtinProviders[p.Provider] {
-			errs = append(errs, fmt.Errorf("plugins[%d] %q: unknown provider %q", i, label, p.Provider))
+			errs = append(errs, fmt.Errorf("packages[%d] %q: unknown provider %q", i, label, p.Provider))
 			continue
 		}
 		if p.Interpreter != "" && p.Provider != "curl" {
 			errs = append(
 				errs,
-				fmt.Errorf("plugins[%d] %q: interpreter is only supported for curl provider", i, label),
+				fmt.Errorf("packages[%d] %q: interpreter is only supported for curl provider", i, label),
 			)
 		}
 		if len(p.Args) > 0 && (p.Provider != "curl" || p.Interpreter == "") {
 			errs = append(
 				errs,
 				fmt.Errorf(
-					"plugins[%d] %q: args is only supported for curl provider with interpreter",
+					"packages[%d] %q: args is only supported for curl provider with interpreter",
 					i,
 					label,
 				),
@@ -192,38 +205,38 @@ func (c *Config) Validate(providers ...map[string]Provider) error {
 		if p.Save && p.Provider != "git" {
 			errs = append(
 				errs,
-				fmt.Errorf("plugins[%d] %q: save is only supported for git provider", i, label),
+				fmt.Errorf("packages[%d] %q: save is only supported for git provider", i, label),
 			)
 		}
 		if p.Cask && p.Provider != "brew" {
 			errs = append(
 				errs,
-				fmt.Errorf("plugins[%d] %q: cask is only supported for brew provider", i, label),
+				fmt.Errorf("packages[%d] %q: cask is only supported for brew provider", i, label),
 			)
 		}
 		if p.Tap != "" && p.Provider != "brew" {
 			errs = append(
 				errs,
-				fmt.Errorf("plugins[%d] %q: tap is only supported for brew provider", i, label),
+				fmt.Errorf("packages[%d] %q: tap is only supported for brew provider", i, label),
 			)
 		}
 		for _, tag := range p.Tags {
 			if strings.TrimSpace(tag) == "" {
-				errs = append(errs, fmt.Errorf("plugins[%d] %q: tag cannot be empty", i, label))
+				errs = append(errs, fmt.Errorf("packages[%d] %q: tag cannot be empty", i, label))
 			}
 		}
 	}
-	for i, p := range c.Plugins {
+	for i, p := range c.Packages {
 		label := p.Label()
 		for _, dep := range p.Dependencies {
 			if dep.Name == "" {
-				errs = append(errs, fmt.Errorf("plugins[%d] %q: dependency needs a name", i, label))
+				errs = append(errs, fmt.Errorf("packages[%d] %q: dependency needs a name", i, label))
 			} else if !seen[dep.Name] {
-				errs = append(errs, fmt.Errorf("plugins[%d] %q: unknown dependency %q", i, label, dep.Name))
+				errs = append(errs, fmt.Errorf("packages[%d] %q: unknown dependency %q", i, label, dep.Name))
 			}
 		}
 	}
-	if _, err := topoSort(c.Plugins); err != nil {
+	if _, err := topoSort(c.Packages); err != nil {
 		errs = append(errs, err)
 	}
 

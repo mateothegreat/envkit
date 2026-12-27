@@ -30,7 +30,7 @@ Dotfiles are managed similarly to packages but with key differences:
 ```yaml
 install_path: ~/.local/bin
 
-plugins:
+packages:
   - name: neovim
     provider: brew
     version: latest

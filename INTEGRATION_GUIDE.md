@@ -19,7 +19,7 @@ The integration provides:
 type BaseConfig struct {
     Auth        AuthConfig  // Auth and SSH settings
     InstallPath string      // Package installation directory
-    Plugins     []Package   // List of packages
+    Packages    []Package   // List of packages
     Dotfiles    []Dotfile   // List of dotfiles
 }
 ```
@@ -63,7 +63,7 @@ func main() {
 
     // Use configuration
     log.Printf("SSH Keys: %v", cfg.Auth.SSHKeys)
-    log.Printf("Packages: %d", len(cfg.Plugins))
+    log.Printf("Packages: %d", len(cfg.Packages))
     log.Printf("Dotfiles: %d", len(cfg.Dotfiles))
 }
 ```
@@ -108,7 +108,7 @@ func main() {
         log.Fatal(err)
     }
 
-    // cfg has auth + plugins, but no dotfiles
+    // cfg has auth + packages, but no dotfiles
 }
 ```
 
@@ -131,7 +131,7 @@ func main() {
         log.Fatal(err)
     }
 
-    // cfg has auth + dotfiles, but no plugins
+    // cfg has auth + dotfiles, but no packages
 }
 ```
 
@@ -144,7 +144,7 @@ func main() {
     // Convert BaseConfig to Config
     baseCfg := &envkit.BaseConfig{
         InstallPath: "~/.local/bin",
-        Plugins: []envkit.Package{
+        Packages: []envkit.Package{
             {Name: "jq", Provider: "brew"},
         },
     }
@@ -153,7 +153,7 @@ func main() {
     // Convert Config back to BaseConfig with auth
     cfg2 := &envkit.Config{
         InstallPath: "~/.local/bin",
-        Plugins: []envkit.Package{
+        Packages: []envkit.Package{
             {Name: "jq", Provider: "brew"},
         },
     }
@@ -179,7 +179,7 @@ auth:
 
 install_path: ~/.local/bin
 
-plugins:
+packages:
   - name: jq
     provider: brew
     version: "1.7.1"
@@ -199,7 +199,7 @@ dotfiles:
 ```yaml
 install_path: ~/.local/bin
 
-plugins:
+packages:
   - name: fzf
     provider: brew
   - name: kubectl
@@ -234,14 +234,14 @@ Example merging:
 
 ```
 Base config has:
-  plugins: [jq@1.7.0, ripgrep]
+  packages: [jq@1.7.0, ripgrep]
   dotfiles: [bashrc]
 
 + packages.yaml:
-  plugins: [jq@1.7.1, fzf]  ← jq updated, fzf added
+  packages: [jq@1.7.1, fzf]  ← jq updated, fzf added
 
 Result after merge:
-  plugins: [jq@1.7.1, ripgrep, fzf]  ← jq@1.7.1, ripgrep preserved, fzf added
+  packages: [jq@1.7.1, ripgrep, fzf]  ← jq@1.7.1, ripgrep preserved, fzf added
 ```
 
 ## Implementation Details
@@ -258,10 +258,12 @@ All file loading uses `github.com/mateothegreat/go-config`, which provides:
 ### Merge Functions
 
 **mergePackages(base, overlay)**: Combines two package lists
+
 - Overlay packages override base packages by label (name or executable)
 - Preserves base order, appends new overlay entries
 
 **mergeDotfiles(base, overlay)**: Combines two dotfile lists
+
 - Overlay dotfiles override base dotfiles by name
 - Preserves base order, appends new overlay entries
 
@@ -308,6 +310,7 @@ go test ./envkit -v -run "TestMerge|TestTo|TestLoadBase"
 ```
 
 Tests cover:
+
 - Loading base config with auth, packages, and dotfiles
 - Merging packages and dotfiles from multiple sources
 - Converting between BaseConfig and Config formats
@@ -323,6 +326,7 @@ Tests cover:
 ## Future Enhancements
 
 Potential improvements:
+
 - Environment variable overrides for specific config fields
 - Profile support (dev/staging/prod) with different settings per environment
 - Validation annotations on BaseConfig structs

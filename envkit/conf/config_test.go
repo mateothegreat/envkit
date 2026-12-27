@@ -37,7 +37,7 @@ func TestLoadOptionalPackagesAndDotfilesMissing(t *testing.T) {
 func TestLoadValidatesPackagesWhenPresent(t *testing.T) {
 	dir := t.TempDir()
 	pkgsPath := writeTempFile(t, dir, "packages.yaml",
-		"plugins:\n  - name: jq\n    provider: brew\n  - name: jq\n    provider: brew\n",
+		"packages:\n  - name: jq\n    provider: brew\n  - name: jq\n    provider: brew\n",
 	)
 	cfgPath := writeTempFile(t, dir, "config.yaml",
 		"packagesPath: "+pkgsPath+"\ndotfilesPath: "+filepath.Join(dir, "missing-dotfiles.yaml")+"\n",
@@ -67,7 +67,7 @@ func TestLoadValidatesDotfilesWhenPresent(t *testing.T) {
 func TestLoadValidPackagesAndDotfiles(t *testing.T) {
 	dir := t.TempDir()
 	pkgsPath := writeTempFile(t, dir, "packages.yaml",
-		"plugins:\n  - name: jq\n    provider: brew\n",
+		"packages:\n  - name: jq\n    provider: brew\n",
 	)
 	dotsPath := writeTempFile(t, dir, "dotfiles.yaml",
 		"dotfiles:\n  - name: my-dotfiles\n    provider: git\n    url: https://example.com/dots.git\n    target: ~/.dotfiles\n",
@@ -83,7 +83,7 @@ func TestLoadValidPackagesAndDotfiles(t *testing.T) {
 	if !cfg.Debug {
 		t.Fatal("expected Debug=true")
 	}
-	if cfg.Packages == nil || len(cfg.Packages.Plugins) != 1 {
+	if cfg.Packages == nil || len(cfg.Packages.Packages) != 1 {
 		t.Fatalf("expected 1 package, got: %+v", cfg.Packages)
 	}
 	if cfg.Dotfiles == nil || len(cfg.Dotfiles.Dotfiles) != 1 {

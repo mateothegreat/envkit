@@ -54,7 +54,7 @@ func TestVersionFromBuildInfo(t *testing.T) {
 func TestConfigPathCommand(t *testing.T) {
 	dir := t.TempDir()
 	file := dir + "/packages.yaml"
-	if err := os.WriteFile(file, []byte("plugins: []\n"), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte("packages: []\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("ENVKIT_PATH", dir)

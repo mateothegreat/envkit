@@ -12,6 +12,7 @@ import (
 
 // Config represents the top-level dotfiles configuration from standalone dotfiles.yaml.
 type Config struct {
+	Watch    bool       `yaml:"watch,omitempty"`
 	Dotfiles []*Dotfile `yaml:"dotfiles"`
 }
 

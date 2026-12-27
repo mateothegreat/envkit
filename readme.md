@@ -67,7 +67,7 @@ Create a `packages.yaml` manifest:
 ## ```yaml
 
 install_path: ~/.local/bin
-plugins: - name: fzf executable: fzf provider: github url: junegunn/fzf version: latest target: /usr/local/bin - name: git-lfs executable: git-lfs provider: brew version: latest commands: - git lfs install - name: ripgrep executable: rg provider: brew version: latest
+packages: - name: fzf executable: fzf provider: github url: junegunn/fzf version: latest target: /usr/local/bin - name: git-lfs executable: git-lfs provider: brew version: latest commands: - git lfs install - name: ripgrep executable: rg provider: brew version: latest
 
 ````
 Inspect what is installed, preview with `--dry-run`, then install or manage your tools:
@@ -125,7 +125,7 @@ Select / SelectWithDeps ──► topoSort │ ▼ Group by provider (run groups
 
 Under the hood, a few design choices keep runs fast and your manifest clean:
 
-- **AST-preserving edits**: Mutating commands (`add`, `remove`, `edit`, `import`, or `install` with `--dependency`/`--command`/`--sudo`/`--tags`) modify the `yaml.v3` AST directly, keeping your comments, formatting, and top-level keys intact while sorting `plugins` by name.
+- **AST-preserving edits**: Mutating commands (`add`, `remove`, `edit`, `import`, or `install` with `--dependency`/`--command`/`--sudo`/`--tags`) modify the `yaml.v3` AST directly, keeping your comments, formatting, and top-level keys intact while sorting `packages` by name.
 - **PATH-first status detection**: Before shelling out to slower package managers, `envkit` checks `PATH` via `exec.LookPath` and memoizes read-only queries like `brew list --versions` once per run.
 - **Transitive dependencies & post-install commands**: Dependencies install first across providers via per-package completion gates, followed by sequential `sh -c` commands (or `sudo sh -c` when `sudo: true`).
 - **Safe dry-run & pre-write validation**: `--dry-run` (`-n`) logs mutating commands without running them or saving flag updates, and `packages add --install` validates and installs before writing to `packages.yaml`.

@@ -653,7 +653,7 @@ func (m *Manager) Uninstall(ctx context.Context, pkgs []Package) error {
 //
 // Examples:
 //
-//	for _, r := range mgr.Status(ctx, cfg.Plugins) {
+//	for _, r := range mgr.Status(ctx, cfg.Packages) {
 //		fmt.Printf("%s installed=%t err=%v\n", r.Package.Label(), r.Installed, r.Err)
 //	}
 func (m *Manager) Status(ctx context.Context, pkgs []Package) []StatusResult {

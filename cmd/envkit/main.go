@@ -128,6 +128,7 @@ func newRootCmd() *cobra.Command {
 	// get the -v shorthand.
 	root.Flags().BoolP("version", "v", false, "print the envkit version")
 	root.SetVersionTemplate("envkit {{.Version}}\n")
+	configureHelp(root)
 
 	root.AddCommand(packages.NewCmd(opts))
 	root.AddCommand(dotfiles.NewCmd(dotfilesOpts))

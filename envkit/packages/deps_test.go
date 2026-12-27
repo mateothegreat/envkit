@@ -20,7 +20,7 @@ func writeTestFile(path, content string) error {
 
 func TestValidateDependenciesAndCycles(t *testing.T) {
 	// Unknown dependency fails.
-	cfg := &envkit.Config{Plugins: []envkit.Package{
+	cfg := &envkit.Config{Packages: []envkit.Package{
 		{
 			Name:         "fzf-tab",
 			Provider:     "git",
@@ -36,7 +36,7 @@ func TestValidateDependenciesAndCycles(t *testing.T) {
 	}
 
 	// Cycle fails.
-	cycle := &envkit.Config{Plugins: []envkit.Package{
+	cycle := &envkit.Config{Packages: []envkit.Package{
 		{Name: "a", Provider: "brew", Dependencies: []envkit.Dependency{{Name: "b"}}},
 		{Name: "b", Provider: "brew", Dependencies: []envkit.Dependency{{Name: "a"}}},
 	}}
@@ -48,7 +48,7 @@ func TestValidateDependenciesAndCycles(t *testing.T) {
 	}
 
 	// Valid transitive chain passes and SelectWithDeps expands in order.
-	valid := &envkit.Config{Plugins: []envkit.Package{
+	valid := &envkit.Config{Packages: []envkit.Package{
 		{Name: "a", Provider: "brew", Dependencies: []envkit.Dependency{{Name: "b"}}},
 		{Name: "b", Provider: "brew", Dependencies: []envkit.Dependency{{Name: "c"}}},
 		{Name: "c", Provider: "brew"},
@@ -162,7 +162,7 @@ func TestAddPackageAndAddDependenciesYAML(t *testing.T) {
 	path := dir + "/packages.yaml"
 	initial := `---
 install_path: ~/.local/bin
-plugins:
+packages:
   - name: asdf
     executable: asdf
     provider: brew
@@ -301,7 +301,7 @@ func TestAddCommandsYAML(t *testing.T) {
 	path := t.TempDir() + "/packages.yaml"
 	initial := `---
 install_path: ~/.local/bin
-plugins:
+packages:
   - name: diff-so-fancy
     executable: diff-so-fancy
     provider: github
@@ -370,7 +370,7 @@ func TestUpsertPackageReplacesOrAdds(t *testing.T) {
 	path := t.TempDir() + "/packages.yaml"
 	initial := `---
 install_path: ~/.local/bin
-plugins:
+packages:
   - name: a
     executable: a
     provider: brew
@@ -407,10 +407,10 @@ plugins:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Plugins) != 3 || cfg.Plugins[0].Name != "a" || cfg.Plugins[0].Version != "1.2.3" ||
-		cfg.Plugins[1].Name != "b" ||
-		cfg.Plugins[2].Name != "c" {
-		t.Fatalf("unexpected plugins after upsert: %#v", cfg.Plugins)
+	if len(cfg.Packages) != 3 || cfg.Packages[0].Name != "a" || cfg.Packages[0].Version != "1.2.3" ||
+		cfg.Packages[1].Name != "b" ||
+		cfg.Packages[2].Name != "c" {
+		t.Fatalf("unexpected packages after upsert: %#v", cfg.Packages)
 	}
 }
 
@@ -438,7 +438,7 @@ func TestInstallSudoWrapsCommandsAndSetSudoYAML(t *testing.T) {
 	path := t.TempDir() + "/packages.yaml"
 	if err := writeTestFile(path, `---
 install_path: ~/.local/bin
-plugins:
+packages:
   - name: goto
     executable: goto
     provider: git
@@ -455,7 +455,7 @@ plugins:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Plugins[0].Sudo {
+	if !cfg.Packages[0].Sudo {
 		t.Fatalf("expected sudo=true after SetSudo")
 	}
 	if err := envkit.SetSudo(path, []string{"goto"}, false); err != nil {
@@ -465,7 +465,7 @@ plugins:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Plugins[0].Sudo {
+	if cfg.Packages[0].Sudo {
 		t.Fatalf("expected sudo=false after clearing SetSudo")
 	}
 }

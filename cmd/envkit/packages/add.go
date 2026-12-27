@@ -219,9 +219,9 @@ func executeAdd(cmd *cobra.Command, opts *Options, p envkit.Package, install, fo
 	if err != nil {
 		return err
 	}
-	existingNames := make(map[string]bool, len(cfg.Plugins))
+	existingNames := make(map[string]bool, len(cfg.Packages))
 	alreadyInFile := false
-	for _, existing := range cfg.Plugins {
+	for _, existing := range cfg.Packages {
 		existingNames[existing.Label()] = true
 		if existing.Label() == p.Label() {
 			if !force {
@@ -237,7 +237,7 @@ func executeAdd(cmd *cobra.Command, opts *Options, p envkit.Package, install, fo
 	}
 	pOnly := p
 	pOnly.Dependencies = nil
-	if err := (&envkit.Config{Plugins: []envkit.Package{pOnly}}).Validate(
+	if err := (&envkit.Config{Packages: []envkit.Package{pOnly}}).Validate(
 		providers.All(),
 	); err != nil {
 		return notAddedError(cmd, p.Label(), opts.File, err)
@@ -252,20 +252,20 @@ func executeAdd(cmd *cobra.Command, opts *Options, p envkit.Package, install, fo
 			)
 		}
 	}
-	candidatePlugins := slices.Clone(cfg.Plugins)
+	candidatePackages := slices.Clone(cfg.Packages)
 	if alreadyInFile {
-		for i := range candidatePlugins {
-			if candidatePlugins[i].Label() == p.Label() {
-				candidatePlugins[i] = p
+		for i := range candidatePackages {
+			if candidatePackages[i].Label() == p.Label() {
+				candidatePackages[i] = p
 				break
 			}
 		}
 	} else {
-		candidatePlugins = append(candidatePlugins, p)
+		candidatePackages = append(candidatePackages, p)
 	}
 	candidate := &envkit.Config{
 		InstallPath: cfg.InstallPath,
-		Plugins:     candidatePlugins,
+		Packages:     candidatePackages,
 	}
 	if alreadyInFile {
 		if err := candidate.Validate(providers.All()); err != nil {

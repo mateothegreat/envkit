@@ -11,8 +11,8 @@ import (
 func TestRootCmdConfigFlagAndEnvkitPath(t *testing.T) {
 	dir1 := t.TempDir()
 	dir2 := t.TempDir()
-	yaml1 := "---\nplugins:\n  - name: from-config\n    executable: sh\n    provider: brew\n    version: latest\n"
-	yaml2 := "---\nplugins:\n  - name: from-env\n    executable: sh\n    provider: brew\n    version: latest\n"
+	yaml1 := "---\npackages:\n  - name: from-config\n    executable: sh\n    provider: brew\n    version: latest\n"
+	yaml2 := "---\npackages:\n  - name: from-env\n    executable: sh\n    provider: brew\n    version: latest\n"
 	if err := os.WriteFile(filepath.Join(dir1, "packages.yaml"), []byte(yaml1), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -91,7 +91,7 @@ func newImportCmd(opts *Options) *cobra.Command {
 					cmd.Context(),
 					envkit.ExecRunner{},
 					provider,
-					cfg.Plugins,
+					cfg.Packages,
 				)
 				if err != nil {
 					return err
@@ -101,7 +101,7 @@ func newImportCmd(opts *Options) *cobra.Command {
 				candidates, skipped = discoverAllImportCandidates(
 					cmd.Context(),
 					envkit.ExecRunner{},
-					cfg.Plugins,
+					cfg.Packages,
 				)
 				if len(skipped) == len(importProviders) {
 					return fmt.Errorf("no provider could be scanned: %w", errors.Join(skipped...))
@@ -201,7 +201,7 @@ func newImportCmd(opts *Options) *cobra.Command {
 //
 // Example:
 //
-//	found, skipped := discoverAllImportCandidates(ctx, envkit.ExecRunner{}, cfg.Plugins)
+//	found, skipped := discoverAllImportCandidates(ctx, envkit.ExecRunner{}, cfg.Packages)
 func discoverAllImportCandidates(
 	ctx context.Context,
 	runner envkit.Runner,
@@ -255,7 +255,7 @@ func discoverAllImportCandidates(
 //
 // Example:
 //
-//	cands, err := discoverImportCandidates(ctx, envkit.ExecRunner{}, "brew", cfg.Plugins)
+//	cands, err := discoverImportCandidates(ctx, envkit.ExecRunner{}, "brew", cfg.Packages)
 func discoverImportCandidates(
 	ctx context.Context,
 	runner envkit.Runner,

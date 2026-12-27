@@ -13,7 +13,7 @@ import (
 func ExampleLoadConsolidatedConfig() {
 	cfg, err := envkit.LoadBaseConfig(
 		context.Background(),
-		"~/.config/envkit/config.yaml", // base (includes auth + plugins + dotfiles)
+		"~/.config/envkit/config.yaml", // base (includes auth + packages + dotfiles)
 		"",  // no separate packages file
 		"",  // no separate dotfiles file
 	)
@@ -21,7 +21,7 @@ func ExampleLoadConsolidatedConfig() {
 		log.Fatalf("Failed to load config: %v", err)
 	}
 
-	fmt.Printf("Loaded config with %d packages and %d dotfiles\n", len(cfg.Plugins), len(cfg.Dotfiles))
+	fmt.Printf("Loaded config with %d packages and %d dotfiles\n", len(cfg.Packages), len(cfg.Dotfiles))
 	fmt.Printf("SSH keys: %v\n", cfg.Auth.SSHKeys)
 }
 
@@ -42,7 +42,7 @@ func ExampleMergeMultipleConfigs() {
 	// the result will have jq@1.7.1 (packages.yaml wins)
 
 	fmt.Printf("Auth Git User: %s\n", cfg.Auth.GitUser)
-	for _, pkg := range cfg.Plugins {
+	for _, pkg := range cfg.Packages {
 		fmt.Printf("  - %s (%s) v%s\n", pkg.Label(), pkg.Provider, pkg.VersionOrLatest())
 	}
 }
@@ -67,7 +67,7 @@ func ExampleLoadPackagesWithAuth() {
 	}
 
 	fmt.Printf("Git User: %s <%s>\n", cfg.Auth.GitName, cfg.Auth.GitUser)
-	fmt.Printf("Packages to install: %d\n", len(cfg.Plugins))
+	fmt.Printf("Packages to install: %d\n", len(cfg.Packages))
 }
 
 // ExampleLoadDotfilesWithAuth demonstrates loading dotfiles while preserving auth.
@@ -99,14 +99,14 @@ func ExampleConvertBetweenFormats() {
 			GitName: "User Name",
 		},
 		InstallPath: "~/.local/bin",
-		Plugins: []envkit.Package{
+		Packages: []envkit.Package{
 			{Name: "jq", Provider: "brew", Version: "1.7.1"},
 		},
 	}
 
 	// Convert to old Config format (for compatibility)
 	cfg := baseCfg.ToConfig()
-	fmt.Printf("Converted to Config with %d plugins\n", len(cfg.Plugins))
+	fmt.Printf("Converted to Config with %d packages\n", len(cfg.Packages))
 
 	// Convert back to BaseConfig with auth
 	auth := &envkit.AuthConfig{
@@ -142,7 +142,7 @@ func ExampleMergingBehavior() {
 	// fzf will be added (from packages.yaml)
 	// ripgrep will be preserved (from config.yaml, not in packages.yaml)
 
-	for _, pkg := range cfg.Plugins {
+	for _, pkg := range cfg.Packages {
 		fmt.Printf("Package: %s@%s\n", pkg.Label(), pkg.VersionOrLatest())
 	}
 
@@ -167,5 +167,5 @@ func ExampleErrorHandling() {
 		return
 	}
 
-	fmt.Printf("Successfully loaded config with %d packages\n", len(cfg.Plugins))
+	fmt.Printf("Successfully loaded config with %d packages\n", len(cfg.Packages))
 }

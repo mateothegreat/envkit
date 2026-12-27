@@ -11,7 +11,7 @@ func touchFile(t *testing.T, path string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("---\nplugins: []\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("---\npackages: []\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -147,7 +147,7 @@ func TestPackagesFileCandidates(t *testing.T) {
 		}
 	}
 	xdgFile := filepath.Join(home, ".config", "envkit", DefaultPackagesFile)
-	if err := os.WriteFile(xdgFile, []byte("plugins: []\n"), 0o644); err != nil {
+	if err := os.WriteFile(xdgFile, []byte("packages: []\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

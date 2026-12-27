@@ -28,7 +28,7 @@
 ## Quick Examples
 
 ```yaml
-plugins:
+packages:
   - name: ripgrep
     executable: rg
     provider: brew

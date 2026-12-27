@@ -37,7 +37,7 @@ type AuthConfig struct {
 type BaseConfig struct {
     Auth        AuthConfig  // Auth and SSH settings
     InstallPath string      // Package installation directory
-    Plugins     []Package   // Packages from packages.yaml
+    Packages    []Package   // Packages from packages.yaml
     Dotfiles    []Dotfile   // Dotfiles from dotfiles.yaml
 }
 ```
@@ -159,7 +159,7 @@ ok  	github.com/mateothegreat/envkit/envkit	0.186s
 
 Three separate config systems:
 
-- `envkit/config.go` - `Config` struct with Plugins + Dotfiles (no auth)
+- `envkit/config.go` - `Config` struct with Packages + Dotfiles (no auth)
 - `envkit/dotfiles/config.go` - Standalone dotfiles config
 - No centralized auth management
 
@@ -167,7 +167,7 @@ Three separate config systems:
 
 One unified system:
 
-- **BaseConfig** - Consolidates auth + plugins + dotfiles
+- **BaseConfig** - Consolidates auth + packages + dotfiles
 - **AuthConfig** - New auth section for SSH/Git settings
 - Backward compatible with existing `Config` struct
 
@@ -183,23 +183,23 @@ One unified system:
 
 ```
 Input:
-  base:    {plugins: [jq@1.7.0, ripgrep], dotfiles: [bashrc]}
-  packages: {plugins: [jq@1.7.1, fzf]}
+  base:    {packages: [jq@1.7.0, ripgrep], dotfiles: [bashrc]}
+  packages: {packages: [jq@1.7.1, fzf]}
   dotfiles: {dotfiles: [bashrc (updated), zshrc]}
 
 Step 1: Load base config
-  Result: {plugins: [jq@1.7.0, ripgrep], dotfiles: [bashrc]}
+  Result: {packages: [jq@1.7.0, ripgrep], dotfiles: [bashrc]}
 
 Step 2: Merge packages.yaml
   - jq@1.7.0 → jq@1.7.1 (override by name)
   - ripgrep preserved
   - fzf added
-  Result: {plugins: [jq@1.7.1, ripgrep, fzf], dotfiles: [bashrc]}
+  Result: {packages: [jq@1.7.1, ripgrep, fzf], dotfiles: [bashrc]}
 
 Step 3: Merge dotfiles.yaml
   - bashrc updated with new settings
   - zshrc added
-  Result: {plugins: [jq@1.7.1, ripgrep, fzf], dotfiles: [bashrc (new), zshrc]}
+  Result: {packages: [jq@1.7.1, ripgrep, fzf], dotfiles: [bashrc (new), zshrc]}
 ```
 
 ### Duplicate Handling
@@ -261,7 +261,7 @@ func main() {
     // Load base config + merge packages and dotfiles
     cfg, err := envkit.LoadBaseConfig(
         context.Background(),
-        "~/.config/envkit/config.yaml",  // base (auth + initial plugins/dotfiles)
+        "~/.config/envkit/config.yaml",  // base (auth + initial packages/dotfiles)
         "~/.config/envkit/packages.yaml", // merge in packages
         "~/.config/envkit/dotfiles.yaml", // merge in dotfiles
     )
@@ -274,7 +274,7 @@ func main() {
     log.Printf("Git User: %s", cfg.Auth.GitUser)
 
     // Access packages
-    for _, pkg := range cfg.Plugins {
+    for _, pkg := range cfg.Packages {
         log.Printf("Package: %s (%s)", pkg.Label(), pkg.Provider)
     }
 

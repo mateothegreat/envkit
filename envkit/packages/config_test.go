@@ -12,7 +12,7 @@ import (
 )
 
 func TestValidate(t *testing.T) {
-	cfg := &envkit.Config{Plugins: []envkit.Package{
+	cfg := &envkit.Config{Packages: []envkit.Package{
 		{Name: "jq", Provider: "asdf"},
 		{Name: "jq", Provider: "asdf"},
 		{Provider: "go"},
@@ -29,7 +29,7 @@ func TestValidate(t *testing.T) {
 			t.Errorf("missing %q in %v", want, err)
 		}
 	}
-	ok := &envkit.Config{Plugins: []envkit.Package{{Name: "jq", Provider: "asdf"}}}
+	ok := &envkit.Config{Packages: []envkit.Package{{Name: "jq", Provider: "asdf"}}}
 	if err := ok.Validate(providers.All()); err != nil {
 		t.Fatalf("valid config: %v", err)
 	}
@@ -37,7 +37,7 @@ func TestValidate(t *testing.T) {
 
 func TestAddSortsAndRemoveDeletes(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "packages.yaml")
-	initial := "---\ninstall_path: ~/.local/bin\nplugins:\n  - name: yq\n    provider: brew\n  - name: jq\n    provider: brew\n"
+	initial := "---\ninstall_path: ~/.local/bin\npackages:\n  - name: yq\n    provider: brew\n  - name: jq\n    provider: brew\n"
 	if err := os.WriteFile(file, []byte(initial), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -57,15 +57,15 @@ func TestAddSortsAndRemoveDeletes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Plugins[0].Description != "cat clone with syntax highlighting" {
+	if cfg.Packages[0].Description != "cat clone with syntax highlighting" {
 		t.Fatalf(
 			"description = %q, want %q",
-			cfg.Plugins[0].Description,
+			cfg.Packages[0].Description,
 			"cat clone with syntax highlighting",
 		)
 	}
 	var got []string
-	for _, p := range cfg.Plugins {
+	for _, p := range cfg.Packages {
 		got = append(got, p.Label())
 	}
 	want := []string{"bat", "jq", "yq"}
@@ -88,7 +88,7 @@ func TestAddSortsAndRemoveDeletes(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = nil
-	for _, p := range cfg.Plugins {
+	for _, p := range cfg.Packages {
 		got = append(got, p.Label())
 	}
 	want = []string{"bat", "yq"}

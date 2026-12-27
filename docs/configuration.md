@@ -17,7 +17,7 @@ Run `envkit config path` at any time to see which manifest file `envkit` resolve
 ```yaml
 ---
 install_path: ~/.local/bin
-plugins:
+packages:
   - name: awscli
     executable: aws
     provider: asdf
@@ -61,7 +61,7 @@ plugins:
 | Key            | Type   | Default        | Description                                                                                                                                        |
 | -------------- | ------ | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `install_path` | string | `~/.local/bin` | Default destination directory for `curl`, `github`, and saved `git` packages when `target` is omitted. Leading `~` expands to your home directory. |
-| `plugins`      | list   | `[]`           | Ordered list of managed package entries.                                                                                                           |
+| `packages`     | list   | `[]`           | Ordered list of managed package entries.                                                                                                           |
 
 ### Package Entry Fields
 
@@ -181,11 +181,11 @@ When `envkit` updates `packages.yaml` (via `packages add`, `edit`, `remove`, `im
 
 - Top-level keys (`install_path`), comments, and existing formatting on untouched entries are preserved.
 - Files starting with a `---` document marker retain it.
-- Entries under `plugins` are kept sorted alphabetically by name (case-insensitive).
+- Entries under `packages` are kept sorted alphabetically by name (case-insensitive).
 
 ## Edge Cases & Gotchas
 
 - **`executable` vs. `commands` naming**: In `packages.yaml`, `executable` is the installed binary name (set with CLI flag `--bin`), while `commands` is the list of post-install shell commands (set with repeatable CLI flag `--command`).
 - **Tilde (`~`) expansion**: Leading `~` is expanded to your home directory for `install_path` and `target`. It is not expanded inside `url`, while `~` inside `commands` is expanded by your shell when the command runs.
-- **Required `plugins` list**: Commands that edit `packages.yaml` expect a top-level YAML mapping containing a `plugins` list; a missing or non-list `plugins` key produces an error.
-- **Single-file dependency scope**: Dependencies must be declared in the same `packages.yaml` file. Referencing a system binary not listed under `plugins` fails validation.
+- **Required `packages` list**: Commands that edit `packages.yaml` expect a top-level YAML mapping containing a `packages` list; a missing or non-list `packages` key produces an error.
+- **Single-file dependency scope**: Dependencies must be declared in the same `packages.yaml` file. Referencing a system binary not listed under `packages` fails validation.

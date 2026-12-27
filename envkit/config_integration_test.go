@@ -21,7 +21,7 @@ auth:
 
 install_path: ~/.local/bin
 
-plugins:
+packages:
   - name: jq
     provider: brew
     version: "1.7.1"
@@ -59,12 +59,12 @@ dotfiles:
 		t.Errorf("expected install path '~/.local/bin', got '%s'", cfg.InstallPath)
 	}
 
-	// Verify plugins
-	if len(cfg.Plugins) != 2 {
-		t.Errorf("expected 2 plugins, got %d", len(cfg.Plugins))
+	// Verify packages
+	if len(cfg.Packages) != 2 {
+		t.Errorf("expected 2 packages, got %d", len(cfg.Packages))
 	}
-	if cfg.Plugins[0].Label() != "jq" {
-		t.Errorf("expected first plugin label 'jq', got '%s'", cfg.Plugins[0].Label())
+	if cfg.Packages[0].Label() != "jq" {
+		t.Errorf("expected first package label 'jq', got '%s'", cfg.Packages[0].Label())
 	}
 
 	// Verify dotfiles
@@ -196,7 +196,7 @@ func TestMergeDotfiles(t *testing.T) {
 func TestToConfig(t *testing.T) {
 	bc := &BaseConfig{
 		InstallPath: "~/.local/bin",
-		Plugins: []Package{
+		Packages: []Package{
 			{Name: "jq", Provider: "brew"},
 		},
 		Dotfiles: []Dotfile{
@@ -209,8 +209,8 @@ func TestToConfig(t *testing.T) {
 	if cfg.InstallPath != bc.InstallPath {
 		t.Errorf("install path mismatch")
 	}
-	if len(cfg.Plugins) != 1 {
-		t.Errorf("expected 1 plugin, got %d", len(cfg.Plugins))
+	if len(cfg.Packages) != 1 {
+		t.Errorf("expected 1 package, got %d", len(cfg.Packages))
 	}
 	if len(cfg.Dotfiles) != 1 {
 		t.Errorf("expected 1 dotfile, got %d", len(cfg.Dotfiles))
@@ -221,7 +221,7 @@ func TestToConfig(t *testing.T) {
 func TestToBaseConfig(t *testing.T) {
 	cfg := &Config{
 		InstallPath: "~/.local/bin",
-		Plugins: []Package{
+		Packages: []Package{
 			{Name: "jq", Provider: "brew"},
 		},
 		Dotfiles: []Dotfile{
@@ -239,8 +239,8 @@ func TestToBaseConfig(t *testing.T) {
 	if bc.InstallPath != cfg.InstallPath {
 		t.Errorf("install path mismatch")
 	}
-	if len(bc.Plugins) != 1 {
-		t.Errorf("expected 1 plugin, got %d", len(bc.Plugins))
+	if len(bc.Packages) != 1 {
+		t.Errorf("expected 1 package, got %d", len(bc.Packages))
 	}
 	if len(bc.Dotfiles) != 1 {
 		t.Errorf("expected 1 dotfile, got %d", len(bc.Dotfiles))

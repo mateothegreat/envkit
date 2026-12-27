@@ -146,7 +146,7 @@ func newDoctorCmd(opts *Options) *cobra.Command {
 //     via [os.Stat] and appears in the current PATH environment variable.
 //  3. Probe every CLI in [providerCLIMap] via lookPath; count an issue when a
 //     provider used in the manifest is missing.
-//  4. Run [envkit.Manager.Status] concurrently across all manifest plugins;
+//  4. Run [envkit.Manager.Status] concurrently across all manifest packages;
 //     uninstalled entries without [envkit.IsNoProvider] are added to
 //     MissingPackages.
 //  5. When `brew` is found, detect untrusted third-party taps via
@@ -183,7 +183,7 @@ func runDoctor(
 		rep.Issues++
 		return rep
 	}
-	rep.PackageCount = len(cfg.Plugins)
+	rep.PackageCount = len(cfg.Packages)
 	if err := cfg.Validate(providers.All()); err != nil {
 		rep.ConfigError = err.Error()
 		rep.Issues++
@@ -210,7 +210,7 @@ func runDoctor(
 
 	// Count provider usage in packages.yaml.
 	usedCounts := make(map[string]int)
-	for _, p := range cfg.Plugins {
+	for _, p := range cfg.Packages {
 		if p.Provider != "" {
 			usedCounts[p.Provider]++
 		}
@@ -244,7 +244,7 @@ func runDoctor(
 		Providers:   providers.All(),
 		LookPath:    lookPath,
 	}
-	for _, r := range mgr.Status(ctx, cfg.Plugins) {
+	for _, r := range mgr.Status(ctx, cfg.Packages) {
 		if !r.Installed && !envkit.IsNoProvider(r.Err) {
 			rep.MissingPackages = append(rep.MissingPackages, r.Package.Label())
 		}

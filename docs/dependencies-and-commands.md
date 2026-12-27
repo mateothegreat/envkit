@@ -5,7 +5,7 @@ Use `dependencies` when one tool must finish installing before another begins (e
 ## Quick Example
 
 ```yaml
-plugins:
+packages:
   - name: git-lfs
     executable: git-lfs
     provider: brew

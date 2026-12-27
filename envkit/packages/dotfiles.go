@@ -145,6 +145,6 @@ type DotfileCheckResult struct {
 // The Config struct should be updated with:
 //   type Config struct {
 //       InstallPath string     `yaml:"install_path,omitempty"`
-//       Plugins     []Package  `yaml:"plugins"`
+//       Packages     []Package  `yaml:"packages"`
 //       Dotfiles    []Dotfile  `yaml:"dotfiles"`
 //   }

@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Select returns the packages matching names (or all c.Plugins when
+// Select returns the packages matching names (or all c.Packages when
 // names is empty), in the order they appear in names.
 //
 // Purpose: resolve package labels (from CLI or programmatic callers) to
@@ -16,7 +16,7 @@ import (
 // Value: uniform name resolution across CLI and library callers.
 //
 // Arguments:
-//   - names: package labels to select; empty or nil selects all c.Plugins.
+//   - names: package labels to select; empty or nil selects all c.Packages.
 //
 // Returns the packages in the order requested, or an error if any name does
 // not exist. Safe for concurrent calls on an immutable [Config].
@@ -27,10 +27,10 @@ import (
 //	pkgs, err := cfg.Select(nil) // all packages
 func (c *Config) Select(names []string) ([]Package, error) {
 	if len(names) == 0 {
-		return c.Plugins, nil
+		return c.Packages, nil
 	}
-	byName := make(map[string]Package, len(c.Plugins))
-	for _, p := range c.Plugins {
+	byName := make(map[string]Package, len(c.Packages))
+	for _, p := range c.Packages {
 		byName[p.Label()] = p
 	}
 	out := make([]Package, 0, len(names))
@@ -44,7 +44,7 @@ func (c *Config) Select(names []string) ([]Package, error) {
 	return out, nil
 }
 
-// SelectWithDeps returns the packages matching names (or all c.Plugins when
+// SelectWithDeps returns the packages matching names (or all c.Packages when
 // names is empty) together with all transitive [Package.Dependencies],
 // topologically ordered so every dependency precedes every dependent.
 //
@@ -59,10 +59,10 @@ func (c *Config) Select(names []string) ([]Package, error) {
 // dependency cycles even though the initial DFS traversal uses a visited set.
 //
 // Arguments:
-//   - names: package labels to select; empty or nil selects all c.Plugins.
+//   - names: package labels to select; empty or nil selects all c.Packages.
 //
 // Returns the dependency-ordered slice, or an error if any requested label or
-// transitive dependency does not exist in c.Plugins or if a cycle exists.
+// transitive dependency does not exist in c.Packages or if a cycle exists.
 // Safe for concurrent calls on an immutable [Config].
 //
 // Examples:
@@ -74,8 +74,8 @@ func (c *Config) SelectWithDeps(names []string) ([]Package, error) {
 	if err != nil {
 		return nil, err
 	}
-	byName := make(map[string]Package, len(c.Plugins))
-	for _, p := range c.Plugins {
+	byName := make(map[string]Package, len(c.Packages))
+	for _, p := range c.Packages {
 		byName[p.Label()] = p
 	}
 	included := make(map[string]bool, len(selected))
@@ -295,8 +295,8 @@ func (p Package) MatchesQuery(query string) bool {
 //
 // Examples:
 //
-//	matched := envkit.SearchPackages(cfg.Plugins, []string{"grep"}, []string{"search"})
-//	matched = envkit.SearchPackages(cfg.Plugins, []string{"k8s", "helm"}, nil)
+//	matched := envkit.SearchPackages(cfg.Packages, []string{"grep"}, []string{"search"})
+//	matched = envkit.SearchPackages(cfg.Packages, []string{"k8s", "helm"}, nil)
 func SearchPackages(pkgs []Package, queries, tags []string) []Package {
 	filtered := FilterByTags(pkgs, tags)
 	var cleanQueries []string

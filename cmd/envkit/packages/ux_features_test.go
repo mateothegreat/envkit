@@ -38,7 +38,7 @@ func writeUXManifest(t *testing.T) string {
 	path := filepath.Join(dir, "packages.yaml")
 	content := `---
 install_path: ` + dir + `
-plugins:
+packages:
   - name: kubectl
     executable: definitely-missing-kubectl-bin
     provider: brew
@@ -334,7 +334,7 @@ func TestFilterActionsAndSaferUninstall(t *testing.T) {
 
 	// uninstallPickerModel selects, toggles --remove, confirms.
 	cfg, _ := envkit.Load(file)
-	up := newUninstallPickerModel(cfg.Plugins)
+	up := newUninstallPickerModel(cfg.Packages)
 	m, _ := up.Update(tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
 	up = m.(uninstallPickerModel)
 	m, _ = up.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
@@ -362,7 +362,7 @@ func TestEditModelFieldUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	em := newEditModel(cfg, cfg.Plugins[0]) // kubectl (brew)
+	em := newEditModel(cfg, cfg.Packages[0]) // kubectl (brew)
 	// Find "Description" menu item.
 	descIdx := -1
 	for i, it := range em.menuItems {
@@ -503,9 +503,9 @@ func TestBrowseModelFilterAndActions(t *testing.T) {
 	// Simulate status loaded.
 	nm, _ := bm.Update(browseStatusLoadedMsg{
 		statuses: map[string]envkit.StatusResult{
-			"kubectl": {Package: cfg.Plugins[0], Installed: false},
-			"helm":    {Package: cfg.Plugins[1], Installed: true},
-			"ruff":    {Package: cfg.Plugins[2], Installed: false},
+			"kubectl": {Package: cfg.Packages[0], Installed: false},
+			"helm":    {Package: cfg.Packages[1], Installed: true},
+			"ruff":    {Package: cfg.Packages[2], Installed: false},
 		},
 	})
 	bm = nm.(browseModel)
@@ -579,14 +579,14 @@ func TestBrowseCurrentVersionAndSudoPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Plugins[0].Version = "1.32.0"
-	cfg.Plugins[0].Sudo = true
+	cfg.Packages[0].Version = "1.32.0"
+	cfg.Packages[0].Sudo = true
 
 	bm := newBrowseModel(nil, &Options{File: file, Workers: 2}, cfg)
 	nm, _ := bm.Update(browseStatusLoadedMsg{
 		statuses: map[string]envkit.StatusResult{
-			"kubectl": {Package: cfg.Plugins[0], Installed: true},
-			"helm":    {Package: cfg.Plugins[1], Installed: true},
+			"kubectl": {Package: cfg.Packages[0], Installed: true},
+			"helm":    {Package: cfg.Packages[1], Installed: true},
 		},
 		versions: map[string]string{
 			"kubectl": "1.31.0",
@@ -631,10 +631,10 @@ func TestBrowseCurrentVersionAndSudoPrompt(t *testing.T) {
 	}
 
 	// Browse triggerPkgAction returns ExecProcess cmd when sudo required.
-	if !anyNeedsSudo([]envkit.Package{cfg.Plugins[0]}) {
+	if !anyNeedsSudo([]envkit.Package{cfg.Packages[0]}) {
 		t.Fatal("expected anyNeedsSudo=true for sudo:true package")
 	}
-	if cmd := bm.triggerPkgAction("install", cfg.Plugins[0], false); cmd == nil {
+	if cmd := bm.triggerPkgAction("install", cfg.Packages[0], false); cmd == nil {
 		t.Fatal("expected sudo ExecProcess tea.Cmd for sudo:true package")
 	}
 }
@@ -647,7 +647,7 @@ func TestBrowseLayoutFilterRefreshAndDialog(t *testing.T) {
 	}
 	// Many packages in a short terminal must not push the header off screen.
 	for i := 0; i < 100; i++ {
-		cfg.Plugins = append(cfg.Plugins, envkit.Package{
+		cfg.Packages = append(cfg.Packages, envkit.Package{
 			Name: fmt.Sprintf("pkg%03d", i), Provider: "brew", Tags: []string{"bulk"},
 		})
 	}
@@ -700,7 +700,7 @@ func TestBrowseLayoutFilterRefreshAndDialog(t *testing.T) {
 	bm.loading = true
 	nm, _ = bm.Update(browseStatusItemMsg{
 		gen:   7,
-		res:   envkit.StatusResult{Package: cfg.Plugins[1], Installed: true},
+		res:   envkit.StatusResult{Package: cfg.Packages[1], Installed: true},
 		done:  12,
 		total: 103,
 	})
@@ -718,7 +718,7 @@ func TestBrowseLayoutFilterRefreshAndDialog(t *testing.T) {
 		t.Fatal("stale refresh result must not end the current refresh")
 	}
 	nm, _ = bm.Update(browseStatusLoadedMsg{gen: 7, statuses: map[string]envkit.StatusResult{
-		"helm": {Package: cfg.Plugins[1], Installed: true},
+		"helm": {Package: cfg.Packages[1], Installed: true},
 	}})
 	bm = nm.(browseModel)
 	if bm.loading || strings.Contains(bm.View(), "12/103") {
@@ -737,7 +737,7 @@ func TestBrowseLayoutFilterRefreshAndDialog(t *testing.T) {
 		t.Fatalf("expected success notice, got:\n%s", view)
 	}
 	// Upgrading a package that is not installed does not claim success.
-	bm.statuses["kubectl"] = envkit.StatusResult{Package: cfg.Plugins[0]}
+	bm.statuses["kubectl"] = envkit.StatusResult{Package: cfg.Packages[0]}
 	bm.cursor = 0
 	key('u')
 	if bm.busy || !strings.Contains(bm.notice, "not installed") {
@@ -1176,7 +1176,7 @@ func TestBrowseUpgradeNoticesShowVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	bm := newBrowseModel(nil, &Options{File: file, Workers: 2}, cfg)
-	helm := cfg.Plugins[1]
+	helm := cfg.Packages[1]
 	bm.statuses["helm"] = envkit.StatusResult{Package: helm, Installed: true}
 	bm.versions["helm"] = "3.16.4"
 	bm.cursor = 1
@@ -1245,7 +1245,7 @@ func TestCtrlCCancelsRunningActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	bm := newBrowseModel(nil, &Options{File: file, Workers: 2}, cfg)
-	bm.statuses["helm"] = envkit.StatusResult{Package: cfg.Plugins[1], Installed: true}
+	bm.statuses["helm"] = envkit.StatusResult{Package: cfg.Packages[1], Installed: true}
 	bm.cursor = 1
 	m2, _ := bm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
 	m2, _ = m2.(browseModel).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
@@ -1266,7 +1266,7 @@ func TestCtrlCCancelsRunningActions(t *testing.T) {
 		browseActionDoneMsg{
 			action: "uninstall",
 			pkg:    "helm",
-			pkgObj: cfg.Plugins[1],
+			pkgObj: cfg.Packages[1],
 			err:    context.Canceled,
 		},
 	)
@@ -1275,7 +1275,7 @@ func TestCtrlCCancelsRunningActions(t *testing.T) {
 		t.Fatalf("expected cancelled notice, got busy=%v notice=%q", bm.busy, bm.notice)
 	}
 	after, err := envkit.Load(file)
-	if err != nil || len(after.Plugins) != len(cfg.Plugins) {
+	if err != nil || len(after.Packages) != len(cfg.Packages) {
 		t.Fatalf("cancelled uninstall must keep the manifest entry (err=%v)", err)
 	}
 	// Idle Ctrl+C quits.

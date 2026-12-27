@@ -142,7 +142,7 @@ dotfiles:
 **dependencies** (optional)
 
 - List of package/dotfile names that must be linked first
-- References `[Package.Label]` from `plugins` section
+- References `[Package.Label]` from `packages` section
 - Example: Link neovim config only after `neovim` package is installed
 
 ### Metadata
@@ -346,11 +346,11 @@ Example:
 rules:
   - source: scripts/test.sh
     target: ~/bin/test.sh
-    type: copy          # real file
-    mode: 0755          # chmod after copy
+    type: copy # real file
+    mode: 0755 # chmod after copy
   - source: config/hello
     target: ~/.config/hello
-    type: link          # symbolic link to the repo file
+    type: link # symbolic link to the repo file
 ```
 
 Notes:
@@ -448,7 +448,7 @@ envkit dotfiles install myconfig
 ```yaml
 install_path: ~/.local/bin
 
-plugins:
+packages:
   - name: neovim
     provider: brew
     version: latest
