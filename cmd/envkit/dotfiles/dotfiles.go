@@ -105,6 +105,7 @@ func NewCmd(opts *Options) *cobra.Command {
 	cmd.AddCommand(
 		newAddCmd(opts),
 		newBrowseCmd(opts),
+		newDeleteCmd(opts),
 		newDoctorCmd(opts),
 		newEditCmd(opts),
 		newInstallCmd(opts),

@@ -21,6 +21,10 @@ const (
 	RuleRemoved   RuleStatus = "removed"
 )
 
+// ReasonRestoredBackup is the RuleResult.Reason set when uninstall put a
+// "<target>.bak" back in place of the removed target.
+const ReasonRestoredBackup = "restored backup"
+
 // RuleResult is the outcome of installing one profile rule.
 type RuleResult struct {
 	Source string
@@ -222,7 +226,7 @@ func (m *Manager) uninstallRule(repo string, rule *Rule) (RuleResult, error) {
 		if err := RestoreBackup(dst); err != nil {
 			return res, err
 		}
-		res.Reason = "restored backup"
+		res.Reason = ReasonRestoredBackup
 	} else {
 		pruneEmptyParents(dst)
 	}
