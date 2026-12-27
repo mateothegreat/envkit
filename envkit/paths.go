@@ -104,7 +104,7 @@ type PathOptions struct {
 //	file := envkit.ResolvePackagesFile(opts)
 //
 //	opts = envkit.DefaultPathOptions("~/dotfiles/envkit")
-//	resolved, candidates := envkit.PackagesFileCandidates(opts)
+//	resolved, candidates := packages.PackagesFileCandidates(opts)
 func DefaultPathOptions(configFlag string) PathOptions {
 	cwd, _ := os.Getwd()
 	home, _ := os.UserHomeDir()
@@ -473,7 +473,7 @@ type PathCandidate struct {
 //
 // Examples:
 //
-//	resolved, cands := envkit.PackagesFileCandidates(envkit.DefaultPathOptions(""))
+//	resolved, cands := packages.PackagesFileCandidates(envkit.DefaultPathOptions(""))
 //	for _, c := range cands {
 //		fmt.Printf("%-12s %-40s found=%t selected=%t\n", c.Source, c.Path, c.Found, c.Selected)
 //	}

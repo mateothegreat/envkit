@@ -14,8 +14,8 @@ func ExampleLoadConsolidatedConfig() {
 	cfg, err := envkit.LoadBaseConfig(
 		context.Background(),
 		"~/.config/envkit/config.yaml", // base (includes auth + packages + dotfiles)
-		"",  // no separate packages file
-		"",  // no separate dotfiles file
+		"",                             // no separate packages file
+		"",                             // no separate dotfiles file
 	)
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
@@ -29,7 +29,7 @@ func ExampleLoadConsolidatedConfig() {
 func ExampleMergeMultipleConfigs() {
 	cfg, err := envkit.LoadBaseConfig(
 		context.Background(),
-		"~/.config/envkit/config.yaml",  // base (auth + initial packages/dotfiles)
+		"~/.config/envkit/config.yaml",   // base (auth + initial packages/dotfiles)
 		"~/.config/envkit/packages.yaml", // merge packages (overrides by label)
 		"~/.config/envkit/dotfiles.yaml", // merge dotfiles (overrides by name)
 	)
@@ -130,9 +130,9 @@ func ExampleMergingBehavior() {
 
 	cfg, err := envkit.LoadBaseConfig(
 		context.Background(),
-		"config.yaml",     // has jq@1.7.0
-		"packages.yaml",   // has jq@1.7.1, fzf
-		"dotfiles.yaml",   // has bashrc (updated), zshrc (new)
+		"config.yaml",   // has jq@1.7.0
+		"packages.yaml", // has jq@1.7.1, fzf
+		"dotfiles.yaml", // has bashrc (updated), zshrc (new)
 	)
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)

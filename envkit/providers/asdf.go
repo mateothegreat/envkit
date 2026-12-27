@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // AsdfProvider manages versioned CLI runtimes and tools through the `asdf`
@@ -29,7 +29,7 @@ import (
 // Examples:
 //
 //	var p envkit.Provider = providers.AsdfProvider{}
-//	err := p.Install(ctx, mgr, envkit.Package{
+//	err := p.Install(ctx, mgr, packages.Package{
 //		Name:     "jq",
 //		Provider: "asdf",
 //		URL:      "https://github.com/asdf-community/asdf-jq.git",
@@ -63,11 +63,11 @@ var asdfSetMu sync.Mutex
 //
 // Examples:
 //
-//	err := (providers.AsdfProvider{}).Install(ctx, mgr, envkit.Package{
+//	err := (providers.AsdfProvider{}).Install(ctx, mgr, packages.Package{
 //		Name:    "golang",
 //		Version: "1.27.5",
 //	})
-func (AsdfProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (AsdfProvider) Install(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	if err := asdfEnsurePlugin(ctx, m, p); err != nil {
 		return err
 	}
@@ -101,8 +101,8 @@ func (AsdfProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Pac
 //
 // Examples:
 //
-//	err := (providers.AsdfProvider{}).Upgrade(ctx, mgr, envkit.Package{Name: "jq"})
-func (AsdfProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+//	err := (providers.AsdfProvider{}).Upgrade(ctx, mgr, packages.Package{Name: "jq"})
+func (AsdfProvider) Upgrade(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	if _, err := m.Exec(ctx, "asdf", "plugin", "update", p.Label()); err != nil {
 		return err
 	}
@@ -126,11 +126,11 @@ func (AsdfProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Pac
 //
 // Examples:
 //
-//	err := (providers.AsdfProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//	err := (providers.AsdfProvider{}).Uninstall(ctx, mgr, packages.Package{
 //		Name:    "golang",
 //		Version: "1.27.5",
 //	})
-func (AsdfProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (AsdfProvider) Uninstall(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	v, err := asdfVersion(ctx, m, p)
 	if err != nil {
 		return err
@@ -157,8 +157,8 @@ func (AsdfProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.P
 //
 // Examples:
 //
-//	installed, err := (providers.AsdfProvider{}).Status(ctx, mgr, envkit.Package{Name: "jq"})
-func (AsdfProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
+//	installed, err := (providers.AsdfProvider{}).Status(ctx, mgr, packages.Package{Name: "jq"})
+func (AsdfProvider) Status(ctx context.Context, m *packages.Manager, p packages.Package) (bool, error) {
 	out, err := m.Query(ctx, "asdf", "list", p.Label())
 	if err != nil {
 		return false, nil // plugin missing or no versions
@@ -174,7 +174,7 @@ func (AsdfProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Pack
 
 // asdfEnsurePlugin queries `asdf plugin list` and runs `asdf plugin add` (with
 // p.URL appended when non-empty) if p.Label() is not already registered.
-func asdfEnsurePlugin(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func asdfEnsurePlugin(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	out, err := m.Query(ctx, "asdf", "plugin", "list")
 	if err != nil {
 		return err
@@ -195,7 +195,7 @@ func asdfEnsurePlugin(ctx context.Context, m *envkit.Manager, p envkit.Package) 
 // asdfVersion returns p's pinned version or resolves "latest" via `asdf latest`.
 // In dry-run mode, a failed or empty query returns "<latest>" so planned
 // commands still render even when the plugin has not been added yet.
-func asdfVersion(ctx context.Context, m *envkit.Manager, p envkit.Package) (string, error) {
+func asdfVersion(ctx context.Context, m *packages.Manager, p packages.Package) (string, error) {
 	if v := p.VersionOrLatest(); v != "latest" {
 		return v, nil
 	}

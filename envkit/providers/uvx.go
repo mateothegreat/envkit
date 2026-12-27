@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // UvxProvider manages persistent Python CLI tools through Astral's `uv tool`
@@ -32,7 +32,7 @@ import (
 // Examples:
 //
 //	up := providers.UvxProvider{}
-//	err := up.Install(ctx, mgr, envkit.Package{
+//	err := up.Install(ctx, mgr, packages.Package{
 //		Name:       "mypy",
 //		Executable: "mypy",
 //		Package:    "mypy[faster-cache,reports]",
@@ -51,11 +51,11 @@ type UvxProvider struct{}
 //
 // Examples:
 //
-//	err := (providers.UvxProvider{}).CheckURL(envkit.Package{
+//	err := (providers.UvxProvider{}).CheckURL(packages.Package{
 //		Name: "http",
 //		URL:  "git+https://github.com/httpie/cli",
 //	})
-func (UvxProvider) CheckURL(p envkit.Package) error {
+func (UvxProvider) CheckURL(p packages.Package) error {
 	if p.URL == "" {
 		return nil
 	}
@@ -83,12 +83,12 @@ func (UvxProvider) CheckURL(p envkit.Package) error {
 //
 // Examples:
 //
-//	err := (providers.UvxProvider{}).Install(ctx, mgr, envkit.Package{
+//	err := (providers.UvxProvider{}).Install(ctx, mgr, packages.Package{
 //		Name:    "ruff",
 //		Package: "ruff",
 //		Version: ">=0.3,<0.4",
 //	})
-func (UvxProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (UvxProvider) Install(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	_, err := m.Exec(ctx, "uv", "tool", "install", pyInstallSpec(p))
 	return err
 }
@@ -109,11 +109,11 @@ func (UvxProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Pack
 //
 // Examples:
 //
-//	err := (providers.UvxProvider{}).Upgrade(ctx, mgr, envkit.Package{
+//	err := (providers.UvxProvider{}).Upgrade(ctx, mgr, packages.Package{
 //		Name:    "http",
 //		Package: "httpie",
 //	})
-func (UvxProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (UvxProvider) Upgrade(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	if p.URL == "" && p.VersionOrLatest() == "latest" {
 		_, err := m.Exec(ctx, "uv", "tool", "upgrade", pyBasePackage(p.PkgName()))
 		return err
@@ -134,11 +134,11 @@ func (UvxProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Pack
 //
 // Examples:
 //
-//	err := (providers.UvxProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//	err := (providers.UvxProvider{}).Uninstall(ctx, mgr, packages.Package{
 //		Name:    "mypy",
 //		Package: "mypy[faster-cache,reports]",
 //	})
-func (UvxProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (UvxProvider) Uninstall(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	_, err := m.Exec(ctx, "uv", "tool", "uninstall", pyBasePackage(p.PkgName()))
 	return err
 }
@@ -163,11 +163,11 @@ func (UvxProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Pa
 //
 // Examples:
 //
-//	ok, err := (providers.UvxProvider{}).Status(ctx, mgr, envkit.Package{
+//	ok, err := (providers.UvxProvider{}).Status(ctx, mgr, packages.Package{
 //		Name:    "http",
 //		Package: "httpie",
 //	})
-func (UvxProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
+func (UvxProvider) Status(ctx context.Context, m *packages.Manager, p packages.Package) (bool, error) {
 	out, err := m.Memo("uv tool list", func() (string, error) {
 		return m.Query(ctx, "uv", "tool", "list")
 	})
@@ -205,7 +205,7 @@ func (UvxProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Packa
 //   - p: package entry whose URL, PkgName, and VersionOrLatest are formatted.
 //
 // Returns the formatted install specifier string.
-func pyInstallSpec(p envkit.Package) string {
+func pyInstallSpec(p packages.Package) string {
 	v := p.VersionOrLatest()
 	if p.URL != "" {
 		if v != "latest" && !strings.Contains(p.URL, "@") {

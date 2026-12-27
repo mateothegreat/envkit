@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 type brewFakeRunner struct {
@@ -47,9 +48,9 @@ func TestBrewProviderFormulaAndCask(t *testing.T) {
 	ctx := context.Background()
 	bp := BrewProvider{}
 
-	formula := envkit.Package{Name: "procs", Provider: "brew"}
-	cask := envkit.Package{Name: "raycast", Provider: "brew", Cask: true}
-	tapCask := envkit.Package{
+	formula := packages.Package{Name: "procs", Provider: "brew"}
+	cask := packages.Package{Name: "raycast", Provider: "brew", Cask: true}
+	tapCask := packages.Package{
 		Name:     "tabularis",
 		Provider: "brew",
 		Cask:     true,
@@ -92,7 +93,7 @@ func TestBrewProviderFormulaAndCask(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("Status(cask) = (%v, %v), want (true, nil)", ok, err)
 	}
-	ok, err = bp.Status(ctx, m, envkit.Package{Name: "procs", Provider: "brew", Cask: true})
+	ok, err = bp.Status(ctx, m, packages.Package{Name: "procs", Provider: "brew", Cask: true})
 	if err != nil || ok {
 		t.Fatalf("Status(formula queried as cask) = (%v, %v), want (false, nil)", ok, err)
 	}
@@ -100,21 +101,21 @@ func TestBrewProviderFormulaAndCask(t *testing.T) {
 
 func TestBrewProviderCheckURLAndTapValidation(t *testing.T) {
 	bp := BrewProvider{}
-	if err := bp.CheckURL(envkit.Package{Name: "procs", Provider: "brew"}); err != nil {
+	if err := bp.CheckURL(packages.Package{Name: "procs", Provider: "brew"}); err != nil {
 		t.Fatalf("valid formula failed: %v", err)
 	}
 	if err := bp.CheckURL(
-		envkit.Package{Name: "kube-capacity", Provider: "brew", Tap: "robscott/tap"},
+		packages.Package{Name: "kube-capacity", Provider: "brew", Tap: "robscott/tap"},
 	); err != nil {
 		t.Fatalf("valid tap failed: %v", err)
 	}
 	for _, bad := range []string{"procs", "/tap", "owner/", "a/b/c", "owner/my tap"} {
-		if err := bp.CheckURL(envkit.Package{Name: "x", Provider: "brew", Tap: bad}); err == nil {
+		if err := bp.CheckURL(packages.Package{Name: "x", Provider: "brew", Tap: bad}); err == nil {
 			t.Errorf("expected error for invalid tap %q, got nil", bad)
 		}
 	}
 	if err := bp.CheckURL(
-		envkit.Package{Name: "x", Provider: "brew", URL: "https://example.com"},
+		packages.Package{Name: "x", Provider: "brew", URL: "https://example.com"},
 	); err == nil {
 		t.Errorf("expected error when brew package sets url")
 	}
@@ -135,12 +136,12 @@ func TestBrewProviderUntrustedTapAutoTrustsAndRetries(t *testing.T) {
 	ctx := context.Background()
 	bp := BrewProvider{}
 
-	if err := bp.Install(ctx, m, envkit.Package{
+	if err := bp.Install(ctx, m, packages.Package{
 		Name: "skillshare-app", Provider: "brew", Tap: "runkids/tap", Cask: true,
 	}); err != nil {
 		t.Fatalf("Install cask from untrusted tap failed: %v", err)
 	}
-	if err := bp.Install(ctx, m, envkit.Package{
+	if err := bp.Install(ctx, m, packages.Package{
 		Name: "kube-capacity", Provider: "brew", Tap: "robscott/tap",
 	}); err != nil {
 		t.Fatalf("Install formula from untrusted tap failed: %v", err)

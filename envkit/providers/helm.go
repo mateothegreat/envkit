@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // HelmProvider manages Helm CLI plugins via `helm plugin`.
@@ -25,7 +25,7 @@ import (
 // Examples:
 //
 //	hp := providers.HelmProvider{}
-//	err := hp.Install(ctx, mgr, envkit.Package{
+//	err := hp.Install(ctx, mgr, packages.Package{
 //		Name:     "diff",
 //		Provider: "helm",
 //		URL:      "https://github.com/databus23/helm-diff",
@@ -43,10 +43,10 @@ type HelmProvider struct{}
 //
 // Examples:
 //
-//	err := (providers.HelmProvider{}).CheckURL(envkit.Package{
+//	err := (providers.HelmProvider{}).CheckURL(packages.Package{
 //		URL: "https://github.com/databus23/helm-diff",
 //	})
-func (HelmProvider) CheckURL(p envkit.Package) error {
+func (HelmProvider) CheckURL(p packages.Package) error {
 	if p.URL == "" {
 		return errors.New("requires url")
 	}
@@ -68,12 +68,12 @@ func (HelmProvider) CheckURL(p envkit.Package) error {
 //
 // Examples:
 //
-//	err := (providers.HelmProvider{}).Install(ctx, mgr, envkit.Package{
+//	err := (providers.HelmProvider{}).Install(ctx, mgr, packages.Package{
 //		Name:    "diff",
 //		URL:     "https://github.com/databus23/helm-diff",
 //		Version: "v3.9.14",
 //	})
-func (h HelmProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (h HelmProvider) Install(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	if p.URL == "" {
 		return fmt.Errorf("helm provider requires url")
 	}
@@ -98,8 +98,8 @@ func (h HelmProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.P
 //
 // Examples:
 //
-//	err := (providers.HelmProvider{}).Upgrade(ctx, mgr, envkit.Package{Name: "diff"})
-func (HelmProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+//	err := (providers.HelmProvider{}).Upgrade(ctx, mgr, packages.Package{Name: "diff"})
+func (HelmProvider) Upgrade(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	_, err := m.Exec(ctx, "helm", "plugin", "update", p.Label())
 	return err
 }
@@ -116,8 +116,8 @@ func (HelmProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Pac
 //
 // Examples:
 //
-//	err := (providers.HelmProvider{}).Uninstall(ctx, mgr, envkit.Package{Name: "diff"})
-func (HelmProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+//	err := (providers.HelmProvider{}).Uninstall(ctx, mgr, packages.Package{Name: "diff"})
+func (HelmProvider) Uninstall(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	_, err := m.Exec(ctx, "helm", "plugin", "uninstall", p.Label())
 	return err
 }
@@ -139,8 +139,8 @@ func (HelmProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.P
 //
 // Examples:
 //
-//	ok, err := (providers.HelmProvider{}).Status(ctx, mgr, envkit.Package{Name: "diff"})
-func (HelmProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
+//	ok, err := (providers.HelmProvider{}).Status(ctx, mgr, packages.Package{Name: "diff"})
+func (HelmProvider) Status(ctx context.Context, m *packages.Manager, p packages.Package) (bool, error) {
 	out, err := m.Memo("helm plugin list", func() (string, error) {
 		return m.Query(ctx, "helm", "plugin", "list")
 	})

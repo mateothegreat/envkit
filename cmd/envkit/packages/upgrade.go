@@ -16,6 +16,7 @@ import (
 	"fmt"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/spf13/cobra"
 )
 
@@ -24,7 +25,7 @@ import (
 // It loads the named packages (or every package in opts.File when no positional
 // arguments are passed) without expanding transitive dependencies, applies
 // `--provider` and `--tags` filters, prints "no matching packages to upgrade"
-// if none match, and runs `(*envkit.Manager).Upgrade` via [runPackagesAction].
+// if none match, and runs `(*packages.Manager).Upgrade` via [runPackagesAction].
 // Output streams directly to the terminal only when a single explicitly named
 // package is upgraded.
 //
@@ -66,7 +67,7 @@ func newUpgradeCmd(opts *Options) *cobra.Command {
 				opts,
 				pkgs,
 				actionOpts{actionName: "upgrade", stream: stream, verbose: verbose},
-				(*envkit.Manager).Upgrade,
+				(*packages.Manager).Upgrade,
 			)
 		},
 	}

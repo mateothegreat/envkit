@@ -27,7 +27,7 @@ func TestProgressReportsFailureAndCollectsErrors(t *testing.T) {
 		Progress:  &progress,
 		Color:     true,
 	}
-	pkgs := []envkit.Package{{Name: "opencode", Provider: "npm"}, {Name: "kubens", Provider: "brew"}}
+	pkgs := []packages.Package{{Name: "opencode", Provider: "npm"}, {Name: "kubens", Provider: "brew"}}
 	err := m.Uninstall(context.Background(), pkgs)
 	if err == nil {
 		t.Fatal("want joined errors")
@@ -58,7 +58,7 @@ func TestInstallReportsAlreadyInstalledVsInstalled(t *testing.T) {
 			return "", errors.New("not found")
 		},
 	}
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{Name: "existing", Executable: "existing", Provider: "brew"},
 		{Name: "fresh", Executable: "fresh", Provider: "brew"},
 	}

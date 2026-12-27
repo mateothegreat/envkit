@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 	"github.com/spf13/cobra"
 )
@@ -79,7 +80,7 @@ func (o *Options) Resolve() {
 // Purpose: centralizes manifest loading, schema/provider validation, and
 // package selection so subcommands never execute against an invalid manifest.
 //
-// Value: callers receive validated [envkit.Package] entries and get
+// Value: callers receive validated [packages.Package] entries and get
 // opts.installPath populated automatically for subsequent [newManager] calls.
 //
 // Impact: reads opts.File from disk and mutates opts.installPath as a side
@@ -96,18 +97,18 @@ func (o *Options) Resolve() {
 //
 //	pkgs, err := loadPackages(opts, []string{"jq", "ripgrep"})
 //	all, err := loadPackages(opts, nil)
-func loadPackages(opts *Options, names []string) ([]envkit.Package, error) {
+func loadPackages(opts *Options, names []string) ([]packages.Package, error) {
 	return loadPackagesMode(opts, names, false)
 }
 
 // loadPackagesWithDeps behaves like [loadPackages] but also includes transitive
 // dependencies via [envkit.Config.SelectWithDeps], ordered dependencies-first.
 // Used by `install` so prerequisites are installed before dependents.
-func loadPackagesWithDeps(opts *Options, names []string) ([]envkit.Package, error) {
+func loadPackagesWithDeps(opts *Options, names []string) ([]packages.Package, error) {
 	return loadPackagesMode(opts, names, true)
 }
 
-func loadPackagesMode(opts *Options, names []string, withDeps bool) ([]envkit.Package, error) {
+func loadPackagesMode(opts *Options, names []string, withDeps bool) ([]packages.Package, error) {
 	cfg, err := envkit.Load(opts.File)
 	if err != nil {
 		return nil, err
@@ -140,14 +141,14 @@ func loadPackagesMode(opts *Options, names []string, withDeps bool) ([]envkit.Pa
 //   - cmd: non-nil Cobra command supplying InOrStdin, OutOrStdout, ErrOrStderr.
 //   - opts: non-nil CLI options providing DryRun, Workers, and installPath.
 //
-// Returns a newly allocated *envkit.Manager.
+// Returns a newly allocated *packages.Manager.
 //
 // Examples:
 //
 //	mgr := newManager(cmd, opts)
 //	mgr.Color = useColor(cmd.OutOrStdout())
 //	statuses := mgr.Status(cmd.Context(), pkgs)
-func newManager(cmd *cobra.Command, opts *Options) *envkit.Manager {
+func newManager(cmd *cobra.Command, opts *Options) *packages.Manager {
 	return &envkit.Manager{
 		Runner: envkit.ExecRunner{
 			Stdin:  cmd.InOrStdin(),

@@ -26,7 +26,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // InstalledVersion returns the installed Homebrew formula or cask version for
@@ -50,14 +50,14 @@ import (
 //
 // Examples:
 //
-//	ver := (providers.BrewProvider{}).InstalledVersion(ctx, mgr, envkit.Package{
+//	ver := (providers.BrewProvider{}).InstalledVersion(ctx, mgr, packages.Package{
 //		Name:    "kube-capacity",
 //		Package: "robscott/tap/kube-capacity",
 //	})
 func (BrewProvider) InstalledVersion(
 	ctx context.Context,
-	m *envkit.Manager,
-	p envkit.Package,
+	m *packages.Manager,
+	p packages.Package,
 ) string {
 	lookup := func(cask bool) string {
 		memoKey := "brew list --versions"
@@ -117,8 +117,8 @@ func (BrewProvider) InstalledVersion(
 //	}
 func (b BrewProvider) LatestVersion(
 	ctx context.Context,
-	m *envkit.Manager,
-	p envkit.Package,
+	m *packages.Manager,
+	p packages.Package,
 ) (string, bool) {
 	out, err := m.Memo("brew outdated --json=v2", func() (string, error) {
 		return m.Query(ctx, "brew", "outdated", "--json=v2")
@@ -165,11 +165,11 @@ func (b BrewProvider) LatestVersion(
 //
 // Examples:
 //
-//	ver := (providers.AsdfProvider{}).InstalledVersion(ctx, mgr, envkit.Package{Name: "golang"})
+//	ver := (providers.AsdfProvider{}).InstalledVersion(ctx, mgr, packages.Package{Name: "golang"})
 func (AsdfProvider) InstalledVersion(
 	ctx context.Context,
-	m *envkit.Manager,
-	p envkit.Package,
+	m *packages.Manager,
+	p packages.Package,
 ) string {
 	out, err := m.Memo("asdf current", func() (string, error) {
 		return m.Query(ctx, "asdf", "current")
@@ -208,14 +208,14 @@ func (AsdfProvider) InstalledVersion(
 //
 // Examples:
 //
-//	ver := (providers.UvxProvider{}).InstalledVersion(ctx, mgr, envkit.Package{
+//	ver := (providers.UvxProvider{}).InstalledVersion(ctx, mgr, packages.Package{
 //		Name:    "httptap",
 //		Package: "httptap[completion]",
 //	})
 func (UvxProvider) InstalledVersion(
 	ctx context.Context,
-	m *envkit.Manager,
-	p envkit.Package,
+	m *packages.Manager,
+	p packages.Package,
 ) string {
 	out, err := m.Memo("uv tool list", func() (string, error) {
 		return m.Query(ctx, "uv", "tool", "list")
@@ -254,14 +254,14 @@ func (UvxProvider) InstalledVersion(
 //
 // Examples:
 //
-//	ver := (providers.PipProvider{}).InstalledVersion(ctx, mgr, envkit.Package{
+//	ver := (providers.PipProvider{}).InstalledVersion(ctx, mgr, packages.Package{
 //		Name:    "pre-commit",
 //		Package: "pre_commit",
 //	})
 func (PipProvider) InstalledVersion(
 	ctx context.Context,
-	m *envkit.Manager,
-	p envkit.Package,
+	m *packages.Manager,
+	p packages.Package,
 ) string {
 	out, err := m.Memo("pip3 list --format=freeze", func() (string, error) {
 		return m.Query(ctx, "pip3", "list", "--format=freeze")
@@ -302,14 +302,14 @@ func (PipProvider) InstalledVersion(
 //
 // Examples:
 //
-//	ver := (providers.MacPortsProvider{}).InstalledVersion(ctx, mgr, envkit.Package{
+//	ver := (providers.MacPortsProvider{}).InstalledVersion(ctx, mgr, packages.Package{
 //		Name:    "ffmpeg",
 //		Package: "ffmpeg +gpl2",
 //	})
 func (MacPortsProvider) InstalledVersion(
 	ctx context.Context,
-	m *envkit.Manager,
-	p envkit.Package,
+	m *packages.Manager,
+	p packages.Package,
 ) string {
 	out, err := m.Memo("port installed", func() (string, error) {
 		return m.Query(ctx, "port", "installed")
@@ -350,11 +350,11 @@ func (MacPortsProvider) InstalledVersion(
 //
 // Examples:
 //
-//	ver := (providers.HelmProvider{}).InstalledVersion(ctx, mgr, envkit.Package{Name: "diff"})
+//	ver := (providers.HelmProvider{}).InstalledVersion(ctx, mgr, packages.Package{Name: "diff"})
 func (HelmProvider) InstalledVersion(
 	ctx context.Context,
-	m *envkit.Manager,
-	p envkit.Package,
+	m *packages.Manager,
+	p packages.Package,
 ) string {
 	out, err := m.Memo("helm plugin list", func() (string, error) {
 		return m.Query(ctx, "helm", "plugin", "list")
@@ -386,14 +386,14 @@ func (HelmProvider) InstalledVersion(
 //
 // Examples:
 //
-//	ver := (providers.NpmProvider{}).InstalledVersion(ctx, mgr, envkit.Package{
+//	ver := (providers.NpmProvider{}).InstalledVersion(ctx, mgr, packages.Package{
 //		Name:    "opencode",
 //		Package: "@opencode/cli",
 //	})
 func (NpmProvider) InstalledVersion(
 	ctx context.Context,
-	m *envkit.Manager,
-	p envkit.Package,
+	m *packages.Manager,
+	p packages.Package,
 ) string {
 	out, err := m.Memo("npm list -g --depth=0 --json", func() (string, error) {
 		return m.Query(ctx, "npm", "list", "-g", "--depth=0", "--json")
@@ -430,11 +430,11 @@ func (NpmProvider) InstalledVersion(
 //
 // Examples:
 //
-//	ver := (providers.PnpmProvider{}).InstalledVersion(ctx, mgr, envkit.Package{Name: "vercel"})
+//	ver := (providers.PnpmProvider{}).InstalledVersion(ctx, mgr, packages.Package{Name: "vercel"})
 func (PnpmProvider) InstalledVersion(
 	ctx context.Context,
-	m *envkit.Manager,
-	p envkit.Package,
+	m *packages.Manager,
+	p packages.Package,
 ) string {
 	out, err := m.Memo("pnpm list -g --depth=0 --json", func() (string, error) {
 		return m.Query(ctx, "pnpm", "list", "-g", "--depth=0", "--json")
@@ -476,11 +476,11 @@ func (PnpmProvider) InstalledVersion(
 //
 // Examples:
 //
-//	ver := (providers.GoProvider{}).InstalledVersion(ctx, mgr, envkit.Package{
+//	ver := (providers.GoProvider{}).InstalledVersion(ctx, mgr, packages.Package{
 //		Name:       "air",
 //		Executable: "air",
 //	})
-func (GoProvider) InstalledVersion(_ context.Context, m *envkit.Manager, p envkit.Package) string {
+func (GoProvider) InstalledVersion(_ context.Context, m *packages.Manager, p packages.Package) string {
 	bin := p.BinName()
 	if bin == "" {
 		return ""
@@ -520,15 +520,15 @@ func (GoProvider) InstalledVersion(_ context.Context, m *envkit.Manager, p envki
 //
 // Examples:
 //
-//	ver := (providers.GitProvider{}).InstalledVersion(ctx, mgr, envkit.Package{
+//	ver := (providers.GitProvider{}).InstalledVersion(ctx, mgr, packages.Package{
 //		Name:   "fzf-tab",
 //		Target: "~/.zsh/fzf-tab",
 //		Save:   true,
 //	})
 func (GitProvider) InstalledVersion(
 	ctx context.Context,
-	m *envkit.Manager,
-	p envkit.Package,
+	m *packages.Manager,
+	p packages.Package,
 ) string {
 	if !p.Save {
 		return ""

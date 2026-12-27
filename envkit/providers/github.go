@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 var (
@@ -55,7 +55,7 @@ var (
 // Examples:
 //
 //	gh := providers.GitHubProvider{}
-//	err := gh.Install(ctx, mgr, envkit.Package{
+//	err := gh.Install(ctx, mgr, packages.Package{
 //		Name:       "fzf",
 //		Executable: "fzf",
 //		Provider:   "github",
@@ -97,10 +97,10 @@ type githubAsset struct {
 //
 // Examples:
 //
-//	err := (providers.GitHubProvider{}).CheckURL(envkit.Package{
+//	err := (providers.GitHubProvider{}).CheckURL(packages.Package{
 //		URL: "https://github.com/junegunn/fzf",
 //	})
-func (GitHubProvider) CheckURL(p envkit.Package) error {
+func (GitHubProvider) CheckURL(p packages.Package) error {
 	if _, _, err := githubRepo(p); err != nil {
 		return err
 	}
@@ -131,13 +131,13 @@ func (GitHubProvider) CheckURL(p envkit.Package) error {
 //
 // Examples:
 //
-//	err := (providers.GitHubProvider{}).Install(ctx, mgr, envkit.Package{
+//	err := (providers.GitHubProvider{}).Install(ctx, mgr, packages.Package{
 //		Name:       "fzf",
 //		Executable: "fzf",
 //		URL:        "https://github.com/junegunn/fzf",
 //		Version:    "0.60.0",
 //	})
-func (GitHubProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (GitHubProvider) Install(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	owner, repo, err := githubRepo(p)
 	if err != nil {
 		return err
@@ -207,7 +207,7 @@ func (GitHubProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.P
 // Examples:
 //
 //	err := (providers.GitHubProvider{}).Upgrade(ctx, mgr, pkg)
-func (g GitHubProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (g GitHubProvider) Upgrade(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	return g.Install(ctx, m, p)
 }
 
@@ -226,11 +226,11 @@ func (g GitHubProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit
 //
 // Examples:
 //
-//	err := (providers.GitHubProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//	err := (providers.GitHubProvider{}).Uninstall(ctx, mgr, packages.Package{
 //		Name:       "fzf",
 //		Executable: "fzf",
 //	})
-func (GitHubProvider) Uninstall(_ context.Context, m *envkit.Manager, p envkit.Package) error {
+func (GitHubProvider) Uninstall(_ context.Context, m *packages.Manager, p packages.Package) error {
 	dir, err := binDir(m, p)
 	if err != nil {
 		return err
@@ -250,11 +250,11 @@ func (GitHubProvider) Uninstall(_ context.Context, m *envkit.Manager, p envkit.P
 //
 // Examples:
 //
-//	ok, err := (providers.GitHubProvider{}).Status(ctx, mgr, envkit.Package{
+//	ok, err := (providers.GitHubProvider{}).Status(ctx, mgr, packages.Package{
 //		Name:       "fzf",
 //		Executable: "fzf",
 //	})
-func (GitHubProvider) Status(_ context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
+func (GitHubProvider) Status(_ context.Context, m *packages.Manager, p packages.Package) (bool, error) {
 	dir, err := binDir(m, p)
 	if err != nil {
 		return false, err
@@ -269,7 +269,7 @@ func (GitHubProvider) Status(_ context.Context, m *envkit.Manager, p envkit.Pack
 // githubRepo extracts owner and repo from p.URL (falling back to p.Package)
 // by stripping optional "http(s)://", "github.com/", surrounding slashes, and
 // a trailing ".git" suffix, returning the first two path segments.
-func githubRepo(p envkit.Package) (string, string, error) {
+func githubRepo(p packages.Package) (string, string, error) {
 	raw := strings.TrimSpace(p.URL)
 	if raw == "" {
 		raw = strings.TrimSpace(p.Package)

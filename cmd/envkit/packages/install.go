@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 	"github.com/spf13/cobra"
 )
@@ -40,7 +41,7 @@ import (
 //   - Targeted mutating install (positional package names plus any of `--tags`,
 //     `--dependency`, `--command`, or `--sudo`): validates tags, dependencies
 //     (must exist, non-self, acyclic), and non-empty commands on a cloned
-//     candidate [envkit.Config], runs `(*envkit.Manager).Install` via
+//     candidate [envkit.Config], runs `(*packages.Manager).Install` via
 //     [runPackagesAction] with newly supplied commands passed as extraCmds, and
 //     persists those additions to opts.File when opts.DryRun is false. Note that
 //     `--provider` and `--missing` are not applied in this mode.
@@ -95,7 +96,7 @@ func newInstallCmd(opts *Options) *cobra.Command {
 				filtered = envkit.FilterByTags(filtered, tags)
 				if missing {
 					mgr := newManager(cmd, opts)
-					var onlyMissing []envkit.Package
+					var onlyMissing []packages.Package
 					for _, r := range mgr.Status(cmd.Context(), filtered) {
 						if !r.Installed {
 							onlyMissing = append(onlyMissing, r.Package)
@@ -111,7 +112,7 @@ func newInstallCmd(opts *Options) *cobra.Command {
 				for _, p := range filtered {
 					names = append(names, p.Label())
 				}
-				return runAction(cmd, opts, names, true, (*envkit.Manager).Install, verbose)
+				return runAction(cmd, opts, names, true, (*packages.Manager).Install, verbose)
 			}
 
 			if len(tags) == 0 && len(deps) == 0 && len(cmds) == 0 && !sudo {
@@ -123,7 +124,7 @@ func newInstallCmd(opts *Options) *cobra.Command {
 					filtered := envkit.FilterByProviders(pkgs, provs)
 					if missing {
 						mgr := newManager(cmd, opts)
-						var onlyMissing []envkit.Package
+						var onlyMissing []packages.Package
 						for _, r := range mgr.Status(cmd.Context(), filtered) {
 							if !r.Installed {
 								onlyMissing = append(onlyMissing, r.Package)
@@ -139,9 +140,9 @@ func newInstallCmd(opts *Options) *cobra.Command {
 					for _, p := range filtered {
 						names = append(names, p.Label())
 					}
-					return runAction(cmd, opts, names, true, (*envkit.Manager).Install, verbose)
+					return runAction(cmd, opts, names, true, (*packages.Manager).Install, verbose)
 				}
-				return runAction(cmd, opts, selected, true, (*envkit.Manager).Install, verbose)
+				return runAction(cmd, opts, selected, true, (*packages.Manager).Install, verbose)
 			}
 			if len(selected) == 0 {
 				switch {
@@ -223,7 +224,7 @@ func newInstallCmd(opts *Options) *cobra.Command {
 
 			candidate := &envkit.Config{
 				InstallPath: cfg.InstallPath,
-				Packages:     slices.Clone(cfg.Packages),
+				Packages:    slices.Clone(cfg.Packages),
 			}
 			for i := range candidate.Packages {
 				if !selectedSet[candidate.Packages[i].Label()] {
@@ -297,7 +298,7 @@ func newInstallCmd(opts *Options) *cobra.Command {
 				opts,
 				pkgs,
 				actionOpts{actionName: "install", stream: stream, verbose: verbose, extraCmds: extraCmds},
-				(*envkit.Manager).Install,
+				(*packages.Manager).Install,
 			); err != nil {
 				return err
 			}

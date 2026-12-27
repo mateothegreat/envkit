@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // BrewProvider manages formulae and casks through Homebrew (`brew`).
@@ -30,7 +31,7 @@ import (
 // Examples:
 //
 //	bp := providers.BrewProvider{}
-//	err := bp.Install(ctx, mgr, envkit.Package{
+//	err := bp.Install(ctx, mgr, packages.Package{
 //		Name:     "kube-capacity",
 //		Provider: "brew",
 //		Tap:      "robscott/tap",
@@ -56,11 +57,11 @@ func (BrewProvider) Serial() bool { return true }
 //
 // Examples:
 //
-//	err := (providers.BrewProvider{}).CheckURL(envkit.Package{
+//	err := (providers.BrewProvider{}).CheckURL(packages.Package{
 //		Name: "kube-capacity",
 //		Tap:  "robscott/tap",
 //	})
-func (BrewProvider) CheckURL(p envkit.Package) error {
+func (BrewProvider) CheckURL(p packages.Package) error {
 	if p.URL != "" {
 		return errors.New("brew does not support url; use tap instead")
 	}
@@ -125,11 +126,11 @@ func ValidateBrewTap(tap string) error {
 //
 // Examples:
 //
-//	err := (providers.BrewProvider{}).Install(ctx, mgr, envkit.Package{
+//	err := (providers.BrewProvider{}).Install(ctx, mgr, packages.Package{
 //		Name: "raycast",
 //		Cask: true,
 //	})
-func (BrewProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (BrewProvider) Install(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	return brewTapAndRun(ctx, m, p, "install")
 }
 
@@ -150,8 +151,8 @@ func (BrewProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Pac
 //
 // Examples:
 //
-//	err := (providers.BrewProvider{}).Upgrade(ctx, mgr, envkit.Package{Name: "ripgrep"})
-func (BrewProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+//	err := (providers.BrewProvider{}).Upgrade(ctx, mgr, packages.Package{Name: "ripgrep"})
+func (BrewProvider) Upgrade(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	return brewTapAndRun(ctx, m, p, "upgrade")
 }
 
@@ -169,11 +170,11 @@ func (BrewProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Pac
 //
 // Examples:
 //
-//	err := (providers.BrewProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//	err := (providers.BrewProvider{}).Uninstall(ctx, mgr, packages.Package{
 //		Name: "raycast",
 //		Cask: true,
 //	})
-func (BrewProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (BrewProvider) Uninstall(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	args := []string{"uninstall"}
 	if p.Cask {
 		args = append(args, "--cask")
@@ -206,11 +207,11 @@ func (BrewProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.P
 //
 // Examples:
 //
-//	ok, err := (providers.BrewProvider{}).Status(ctx, mgr, envkit.Package{
+//	ok, err := (providers.BrewProvider{}).Status(ctx, mgr, packages.Package{
 //		Name:    "kube-capacity",
 //		Package: "robscott/tap/kube-capacity",
 //	})
-func (BrewProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
+func (BrewProvider) Status(ctx context.Context, m *packages.Manager, p packages.Package) (bool, error) {
 	memoKey := "brew list --versions"
 	queryArgs := []string{"list", "--versions"}
 	if p.Cask {
@@ -254,7 +255,7 @@ func (BrewProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Pack
 //
 // Returns nil on success, the error from `brew tap`, the original `brew` error
 // if `brew trust` fails, or the retry error.
-func brewTapAndRun(ctx context.Context, m *envkit.Manager, p envkit.Package, verb string) error {
+func brewTapAndRun(ctx context.Context, m *packages.Manager, p packages.Package, verb string) error {
 	if p.Tap != "" {
 		if _, err := m.Exec(ctx, "brew", "tap", p.Tap); err != nil {
 			return err
@@ -302,7 +303,7 @@ func isBrewUntrustedTapErr(err error) bool {
 
 // brewTrustTarget builds the three-segment `<owner>/<tap>/<pkg>` identifier
 // required by `brew trust`, returning "" when p lacks a tap prefix.
-func brewTrustTarget(p envkit.Package) string {
+func brewTrustTarget(p packages.Package) string {
 	pkg := p.PkgName()
 	if strings.Count(pkg, "/") == 2 {
 		return pkg

@@ -31,7 +31,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // All returns a fresh registry map of all 12 built-in [envkit.Provider]
@@ -60,8 +60,8 @@ import (
 //	// Registering an additional custom provider on a per-manager copy:
 //	custom := providers.All()
 //	custom["cargo"] = myCargoProvider{}
-func All() map[string]envkit.Provider {
-	return map[string]envkit.Provider{
+func All() map[string]packages.Provider {
+	return map[string]packages.Provider{
 		"asdf":     AsdfProvider{},
 		"brew":     BrewProvider{},
 		"go":       GoProvider{},
@@ -81,7 +81,7 @@ func All() map[string]envkit.Provider {
 // [os/exec.LookPath], used by [NpmProvider.Status] and [PnpmProvider.Status]
 // to avoid multi-second global dependency tree scans. It invokes
 // [os/exec.LookPath] directly and does not consult [envkit.Manager.LookPath].
-func onPath(p envkit.Package) bool {
+func onPath(p packages.Package) bool {
 	_, err := exec.LookPath(p.BinName())
 	return err == nil
 }
@@ -115,7 +115,7 @@ func onPath(p envkit.Package) bool {
 //	if err := removeBinary(m, "/Users/me/.local/bin", "fzf"); err != nil {
 //		return err
 //	}
-func removeBinary(m *envkit.Manager, dir, binName string) error {
+func removeBinary(m *packages.Manager, dir, binName string) error {
 	bin := filepath.Join(dir, binName)
 	m.Logf("    rm %s", bin)
 	if m.DryRun {

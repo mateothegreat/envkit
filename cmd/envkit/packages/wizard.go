@@ -29,6 +29,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -126,7 +127,7 @@ type wizardResult struct {
 
 	// Fields for new package creation (interactive `packages add` and the modal
 	// add dialog in `packages browse`).
-	Package envkit.Package
+	Package packages.Package
 	Install bool
 	Force   bool
 	UseTap  bool
@@ -180,7 +181,7 @@ type wizardModel struct {
 	choiceCursor int
 
 	// Multi-select state for existing packages of the chosen provider.
-	provPkgs      []envkit.Package
+	provPkgs      []packages.Package
 	pkgCursor     int
 	selectedPkgs  map[int]bool
 	selectFocused bool
@@ -919,8 +920,8 @@ func (m *wizardModel) loadCurrentStep() {
 	}
 }
 
-func (m wizardModel) packagesForProvider(provider string) []envkit.Package {
-	var out []envkit.Package
+func (m wizardModel) packagesForProvider(provider string) []packages.Package {
+	var out []packages.Package
 	for _, p := range m.cfg.Packages {
 		if p.Provider == provider {
 			out = append(out, p)

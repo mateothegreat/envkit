@@ -32,7 +32,7 @@ func TestInstallAsdfResolvesLatest(t *testing.T) {
 		"asdf latest jq":   "1.7.1\n",
 	}}
 	m := &envkit.Manager{Runner: r, Providers: providers.All(), Log: io.Discard, LookPath: noLookPath}
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{Name: "jq", Executable: "jq", Provider: "asdf", URL: "https://example/asdf-jq.git"},
 	}
 	if err := m.Install(context.Background(), pkgs); err != nil {
@@ -54,7 +54,7 @@ func TestInstallAsdfResolvesLatest(t *testing.T) {
 func TestDryRunDoesNotMutate(t *testing.T) {
 	r := &fakeRunner{}
 	m := &envkit.Manager{Runner: r, Providers: providers.All(), DryRun: true, Log: io.Discard}
-	pkgs := []envkit.Package{{Name: "ffmpeg", Provider: "brew", Executable: "ffmpeg"}}
+	pkgs := []packages.Package{{Name: "ffmpeg", Provider: "brew", Executable: "ffmpeg"}}
 	if err := m.Uninstall(context.Background(), pkgs); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestDryRunDoesNotMutate(t *testing.T) {
 func TestUninstallNpmAndBrewTap(t *testing.T) {
 	r := &fakeRunner{}
 	m := &envkit.Manager{Runner: r, Providers: providers.All(), Log: io.Discard}
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{
 			Name:     "kube-capacity",
 			Provider: "brew",
@@ -88,7 +88,7 @@ func TestUninstallNpmAndBrewTap(t *testing.T) {
 }
 
 func TestSelectUnknown(t *testing.T) {
-	cfg := &envkit.Config{Packages: []envkit.Package{{Name: "jq"}}}
+	cfg := &envkit.Config{Packages: []packages.Package{{Name: "jq"}}}
 	if _, err := cfg.Select([]string{"nope"}); err == nil {
 		t.Fatal("want error for unknown package")
 	}
@@ -157,7 +157,7 @@ func TestUpgradeReportsVersionsAndAlreadyLatest(t *testing.T) {
 			}
 		},
 	}
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{Name: "jq", Executable: "jq", Provider: "brew"},
 		{Name: "fd", Executable: "fd", Provider: "brew"},
 		{Name: "missing", Executable: "missing", Provider: "brew"},
@@ -203,7 +203,7 @@ func TestUpgradeSkipsCommandForCurrentPackages(t *testing.T) {
 			}
 		},
 	}
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{Name: "jq", Executable: "jq", Provider: "brew"},
 		{Name: "fd", Executable: "fd", Provider: "brew"},
 	}
@@ -240,7 +240,7 @@ func TestUpgradeStopsStartingPackagesAfterCancel(t *testing.T) {
 			}
 		},
 	}
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{Name: "jq", Provider: "brew"},
 		{Name: "fd", Provider: "brew"},
 		{Name: "rg", Provider: "brew"},

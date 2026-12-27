@@ -21,116 +21,46 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"slices"
 	"strings"
 
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/util"
 	"gopkg.in/yaml.v3"
 )
 
-// Dependency references another package in the same [Config] (by its
-// [Package.Label]) that must be installed before the declaring package.
-//
-// Zero value has an empty Name and fails [Config.Validate].
-type Dependency struct {
-	// Name is the [Package.Label] of the required package in packages.yaml.
-	Name string `yaml:"name"`
-}
+// Re-exports from packages for backward compatibility and convenience.
+// Manager and core interfaces are defined in envkit/packages but re-exported
+// here so callers can use envkit.Manager instead of packages.Manager throughout
+// the envkit package and its subpackages.
+type (
+	Manager               = packages.Manager
+	Provider              = packages.Provider
+	ProgressEvent         = packages.ProgressEvent
+	StatusResult          = packages.StatusResult
+)
 
-// Package represents a single tool entry under the `packages` list in
-// packages.yaml.
-//
-// Role and lifecycle: decoded from YAML via [Load], validated via
-// [Config.Validate], and passed by value to [Manager] and [Provider] methods.
-// Safe to copy; slice fields (Args, Tags, Dependencies, Commands) share
-// backing arrays on shallow copy.
-//
-// Zero value: structurally valid, but fails [Config.Validate] because
-// [Package.Label] is empty.
-//
-// Field invariants (enforced by [Config.Validate]):
-//   - At least one of Name or Executable must be non-empty.
-//   - URL rules are provider-specific via [URLChecker] (required by go, curl,
-//     github, git, and helm; optional for asdf, uvx, and pip; rejected by brew,
-//     npm, pnpm, and macports).
-//   - Interpreter is valid only for `curl`; Args requires `curl` with a
-//     non-empty Interpreter.
-//   - Save is valid only for `git`; Cask and Tap are valid only for `brew`.
-//   - Tags entries cannot be empty or whitespace-only.
-type Package struct {
-	// Name is the primary human-readable identifier used on the CLI (for
-	// example `envkit packages install <name>`). When empty,
-	// [Package.Label] falls back to Executable.
-	Name string `yaml:"name,omitempty"`
-	// Executable is the binary name placed on PATH by the package (for
-	// example `rg` for `ripgrep`). Used by PATH-based status checks,
-	// [Manager.Inspect], and providers that locate installed binaries on disk.
-	Executable string `yaml:"executable,omitempty"`
-	// Provider names the package manager responsible for this entry (built-in:
-	// "asdf", "brew", "go", "npm", "pnpm", "curl", "github", "git", "helm",
-	// "macports", "pip", "uvx"). An empty provider causes [Manager] actions to
-	// skip the entry rather than fail.
-	Provider string `yaml:"provider,omitempty"`
-	// URL is the provider-specific installation source: a Go module path
-	// without scheme for `go`, an HTTP(S) binary or script URL for `curl`, an
-	// `owner/repo` slug or GitHub URL for `github`, a git clone URL for `git`,
-	// a plugin URL for `helm`, an optional plugin repo URL for `asdf`, or an
-	// optional `git+`/`http(s)://` URL for `uvx`/`pip`. Human-facing
-	// documentation links belong in Docs instead.
-	URL string `yaml:"url,omitempty"`
-	// Version pins a specific release (for example "0.27.0"). When empty,
-	// [Package.VersionOrLatest] defaults to "latest".
-	Version string `yaml:"version,omitempty"`
-	// Package overrides the package identifier passed to the provider when it
-	// differs from Name (for example a Homebrew tap formula such as
-	// "robscott/tap/kube-capacity" or a scoped npm package).
-	Package string `yaml:"package,omitempty"`
-	// Tap specifies a Homebrew tap (for example "robscott/tap") that `brew`
-	// ensures is tapped before installing or upgrading the formula. Only valid
-	// for `brew`.
-	Tap string `yaml:"tap,omitempty"`
-	// Cask, when true on a `brew` package, passes `--cask` to Homebrew install,
-	// upgrade, uninstall, and status commands instead of treating the entry as
-	// a formula. Only valid for `brew`.
-	Cask bool `yaml:"cask,omitempty"`
-	// Target overrides the destination directory for `github`, `curl`, and
-	// `git` providers, taking precedence over [Config.InstallPath] (for example
-	// "/usr/local/bin"). A leading "~" is expanded to the user's home
-	// directory.
-	Target string `yaml:"target,omitempty"`
-	// Interpreter, when set on a `curl` package, causes the downloaded URL to
-	// be executed via `<interpreter> <downloaded-script>` instead of being
-	// saved directly as an executable binary. Only valid for `curl`.
-	Interpreter string `yaml:"interpreter,omitempty"`
-	// Args lists arguments passed to the installer script of a `curl` package
-	// that sets Interpreter, as `<interpreter> <script> <args...>`. Use it to
-	// make installers non-interactive (for example "--yes"), because envkit
-	// cannot answer prompts an installer reads from the terminal.
-	Args []string `yaml:"args,omitempty"`
-	// Save, when true on a `git` package, keeps the cloned repository at Target
-	// (or `<InstallPath>/<label>`). When false, `git` clones into a temporary
-	// directory, runs any post-install Commands inside that checkout, and
-	// deletes the temporary directory afterward. Only valid for `git`.
-	Save bool `yaml:"save,omitempty"`
-	// Sudo, when true, executes post-install Commands (and curl installer
-	// scripts/installs) through `sudo`.
-	Sudo bool `yaml:"sudo,omitempty"`
-	// Docs holds an informational URL (homepage, repository, or documentation)
-	// for humans; providers never execute or download from Docs.
-	Docs string `yaml:"docs,omitempty"`
-	// Description is a short human-readable summary of what the tool does.
-	Description string `yaml:"description,omitempty"`
-	// Tags holds optional user-defined labels for grouping and filtering
-	// packages (for example "k8s", "git", "network").
-	Tags []string `yaml:"tags,omitempty"`
-	// Dependencies lists other packages in packages.yaml that must be
-	// installed before this package.
-	Dependencies []Dependency `yaml:"dependencies,omitempty"`
-	// Commands lists post-install shell commands executed via `sh -c` after
-	// installing this package.
-	Commands []string `yaml:"commands,omitempty"`
-}
+// Package is an alias to packages.Package, allowing methods defined on Package
+// in this file to remain while still using the shared type from packages.
+// All Package fields and core methods (Label, VersionOrLatest, PkgName, BinName)
+// are defined in envkit/packages/package.go. Config-specific methods like
+// HasAnyTag and MatchesQuery are defined here.
+type Package = packages.Package
+
+// Dependency is an alias to packages.Dependency.
+type Dependency = packages.Dependency
+
+// Re-exported constants and variables.
+const (
+	DefaultWorkers       = packages.DefaultWorkers
+	StatusAlreadyLatest  = packages.StatusAlreadyLatest
+)
+
+// Re-exported functions from packages.
+var (
+	IsNoProvider = packages.IsNoProvider
+)
+
 
 // Config is the top-level YAML structure of a packages.yaml manifest.
 //
@@ -149,43 +79,6 @@ type Config struct {
 	Dotfiles []Dotfile `yaml:"dotfiles"`
 	// Vars holds global template variables available to all dotfile rules.
 	Vars map[string]any `yaml:"vars,omitempty"`
-}
-
-// Label returns the canonical identifier for p: p.Name when non-empty,
-// otherwise p.Executable (or "" if both are empty).
-func (p Package) Label() string {
-	if p.Name != "" {
-		return p.Name
-	}
-	return p.Executable
-}
-
-// VersionOrLatest returns p.Version when non-empty, or "latest" otherwise.
-func (p Package) VersionOrLatest() string {
-	if p.Version == "" {
-		return "latest"
-	}
-	return p.Version
-}
-
-// PkgName returns the package identifier passed to provider commands:
-// p.Package when non-empty, otherwise [Package.Label].
-func (p Package) PkgName() string {
-	if p.Package != "" {
-		return p.Package
-	}
-	return p.Label()
-}
-
-// BinName returns the executable filename for p: p.Executable when non-empty,
-// otherwise the last path segment of p.URL before any "@version" suffix
-// (matching `go install` naming). Note: when both Executable and URL are empty,
-// [path.Base] returns ".".
-func (p Package) BinName() string {
-	if p.Executable != "" {
-		return p.Executable
-	}
-	return path.Base(strings.SplitN(p.URL, "@", 2)[0])
 }
 
 // Load reads and decodes the YAML manifest at file into a [Config].
@@ -439,7 +332,7 @@ var ErrPackageExists = errors.New("already exists")
 //
 // Examples:
 //
-//	err := envkit.AddPackage("packages.yaml", envkit.Package{
+//	err := envkit.AddPackage("packages.yaml", packages.Package{
 //		Name:     "jq",
 //		Provider: "brew",
 //	})
@@ -470,7 +363,7 @@ func AddPackage(file string, p Package) error {
 //
 // Examples:
 //
-//	err := envkit.UpsertPackage("packages.yaml", envkit.Package{
+//	err := envkit.UpsertPackage("packages.yaml", packages.Package{
 //		Name:     "jq",
 //		Provider: "brew",
 //		Version:  "1.7.1",
@@ -1128,31 +1021,6 @@ func topoSort(pkgs []Package) ([]Package, error) {
 	return out, nil
 }
 
-// HasAnyTag reports whether p declares at least one tag matching any trimmed,
-// non-empty entry in tags (case-insensitive). Returns true when tags is empty
-// or contains only whitespace-only strings.
-func (p Package) HasAnyTag(tags []string) bool {
-	if len(tags) == 0 {
-		return true
-	}
-	want := make(map[string]bool, len(tags))
-	for _, t := range tags {
-		t = strings.ToLower(strings.TrimSpace(t))
-		if t != "" {
-			want[t] = true
-		}
-	}
-	if len(want) == 0 {
-		return true
-	}
-	for _, pt := range p.Tags {
-		if want[strings.ToLower(strings.TrimSpace(pt))] {
-			return true
-		}
-	}
-	return false
-}
-
 // FilterByTags returns the subset of pkgs declaring at least one tag in tags
 // (case-insensitive, trimmed), preserving input order. When tags is empty,
 // pkgs is returned directly without copying.
@@ -1193,62 +1061,6 @@ func FilterByProviders(pkgs []Package, providers []string) []Package {
 		}
 	}
 	return out
-}
-
-// MatchesQuery reports whether trimmed query matches p (case-insensitive):
-// substring match against Name, Executable, Provider, URL, Version, Package,
-// Tap, Target, Interpreter, Docs, Description, Tags, Dependencies names, or
-// Commands, or exact match against "save", "sudo", or "cask" when the
-// corresponding boolean field is true (Args is not searched). Returns true
-// when trimmed query is empty.
-func (p Package) MatchesQuery(query string) bool {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return true
-	}
-	fields := []string{
-		p.Name,
-		p.Executable,
-		p.Provider,
-		p.URL,
-		p.Version,
-		p.Package,
-		p.Tap,
-		p.Target,
-		p.Interpreter,
-		p.Docs,
-		p.Description,
-	}
-	for _, f := range fields {
-		if strings.Contains(strings.ToLower(f), q) {
-			return true
-		}
-	}
-	for _, t := range p.Tags {
-		if strings.Contains(strings.ToLower(t), q) {
-			return true
-		}
-	}
-	for _, d := range p.Dependencies {
-		if strings.Contains(strings.ToLower(d.Name), q) {
-			return true
-		}
-	}
-	for _, c := range p.Commands {
-		if strings.Contains(strings.ToLower(c), q) {
-			return true
-		}
-	}
-	if p.Save && q == "save" {
-		return true
-	}
-	if p.Sudo && q == "sudo" {
-		return true
-	}
-	if p.Cask && q == "cask" {
-		return true
-	}
-	return false
 }
 
 // SearchPackages filters pkgs by tags and query terms, preserving input order.

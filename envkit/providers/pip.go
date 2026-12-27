@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // PipProvider manages Python CLI packages through `pip3`.
@@ -29,7 +29,7 @@ import (
 // Examples:
 //
 //	pp := providers.PipProvider{}
-//	err := pp.Install(ctx, mgr, envkit.Package{
+//	err := pp.Install(ctx, mgr, packages.Package{
 //		Name:       "http",
 //		Executable: "http",
 //		Package:    "httpie",
@@ -52,11 +52,11 @@ func (PipProvider) Serial() bool { return true }
 //
 // Examples:
 //
-//	err := (providers.PipProvider{}).CheckURL(envkit.Package{
+//	err := (providers.PipProvider{}).CheckURL(packages.Package{
 //		Name: "http",
 //		URL:  "git+https://github.com/httpie/cli",
 //	})
-func (PipProvider) CheckURL(p envkit.Package) error {
+func (PipProvider) CheckURL(p packages.Package) error {
 	if p.URL == "" {
 		return nil
 	}
@@ -84,12 +84,12 @@ func (PipProvider) CheckURL(p envkit.Package) error {
 //
 // Examples:
 //
-//	err := (providers.PipProvider{}).Install(ctx, mgr, envkit.Package{
+//	err := (providers.PipProvider{}).Install(ctx, mgr, packages.Package{
 //		Name:    "mypy",
 //		Package: "mypy[reports]",
 //		Version: "1.13.0",
 //	})
-func (PipProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (PipProvider) Install(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	return pipExec(ctx, m, "install", pyInstallSpec(p))
 }
 
@@ -105,11 +105,11 @@ func (PipProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Pack
 //
 // Examples:
 //
-//	err := (providers.PipProvider{}).Upgrade(ctx, mgr, envkit.Package{
+//	err := (providers.PipProvider{}).Upgrade(ctx, mgr, packages.Package{
 //		Name:    "http",
 //		Package: "httpie",
 //	})
-func (PipProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (PipProvider) Upgrade(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	return pipExec(ctx, m, "install", "--upgrade", pyInstallSpec(p))
 }
 
@@ -126,11 +126,11 @@ func (PipProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Pack
 //
 // Examples:
 //
-//	err := (providers.PipProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//	err := (providers.PipProvider{}).Uninstall(ctx, mgr, packages.Package{
 //		Name:    "mypy",
 //		Package: "mypy[reports]",
 //	})
-func (PipProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (PipProvider) Uninstall(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	return pipExec(ctx, m, "uninstall", "-y", pyBasePackage(p.PkgName()))
 }
 
@@ -155,11 +155,11 @@ func (PipProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Pa
 //
 // Examples:
 //
-//	ok, err := (providers.PipProvider{}).Status(ctx, mgr, envkit.Package{
+//	ok, err := (providers.PipProvider{}).Status(ctx, mgr, packages.Package{
 //		Name:    "pre-commit",
 //		Package: "pre_commit",
 //	})
-func (PipProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
+func (PipProvider) Status(ctx context.Context, m *packages.Manager, p packages.Package) (bool, error) {
 	out, err := m.Memo("pip3 list --format=freeze", func() (string, error) {
 		return m.Query(ctx, "pip3", "list", "--format=freeze")
 	})
@@ -201,7 +201,7 @@ func (PipProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Packa
 //     "install" or "uninstall"); when empty, no retry is attempted.
 //
 // Returns nil on success (initial or retry), or the last execution error.
-func pipExec(ctx context.Context, m *envkit.Manager, args ...string) error {
+func pipExec(ctx context.Context, m *packages.Manager, args ...string) error {
 	_, err := m.Exec(ctx, "pip3", args...)
 	if err != nil && strings.Contains(err.Error(), "externally-managed-environment") &&
 		len(args) > 0 {

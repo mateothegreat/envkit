@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 type macportsStubRunner struct {
@@ -28,11 +29,11 @@ func TestMacPortsProviderCheckURLAndSerial(t *testing.T) {
 	if !p.Serial() {
 		t.Fatalf("expected MacPortsProvider.Serial() == true")
 	}
-	if err := p.CheckURL(envkit.Package{Name: "ripgrep", Provider: "macports"}); err != nil {
+	if err := p.CheckURL(packages.Package{Name: "ripgrep", Provider: "macports"}); err != nil {
 		t.Fatalf("unexpected error for empty url: %v", err)
 	}
 	if err := p.CheckURL(
-		envkit.Package{Name: "ripgrep", Provider: "macports", URL: "https://example.com"},
+		packages.Package{Name: "ripgrep", Provider: "macports", URL: "https://example.com"},
 	); err == nil {
 		t.Fatalf("expected error for non-empty macports url")
 	}
@@ -53,8 +54,8 @@ func TestMacPortsProviderInstallUpgradeUninstallAndStatus(t *testing.T) {
 	ctx := context.Background()
 	mp := MacPortsProvider{}
 
-	plain := envkit.Package{Name: "curl", Provider: "macports"}
-	withVariants := envkit.Package{
+	plain := packages.Package{Name: "curl", Provider: "macports"}
+	withVariants := packages.Package{
 		Name:     "ffmpeg",
 		Provider: "macports",
 		Package:  "ffmpeg +gpl2 +nonfree",
@@ -85,14 +86,14 @@ func TestMacPortsProviderInstallUpgradeUninstallAndStatus(t *testing.T) {
 
 	// Status checks active vs inactive vs missing and memoizes `port installed`.
 	cases := []struct {
-		pkg  envkit.Package
+		pkg  packages.Package
 		want bool
 	}{
 		{plain, true},
 		{withVariants, true},
-		{envkit.Package{Name: "CURL", Provider: "macports"}, true},
-		{envkit.Package{Name: "zlib", Provider: "macports"}, false},    // inactive
-		{envkit.Package{Name: "missing", Provider: "macports"}, false}, // not installed
+		{packages.Package{Name: "CURL", Provider: "macports"}, true},
+		{packages.Package{Name: "zlib", Provider: "macports"}, false},    // inactive
+		{packages.Package{Name: "missing", Provider: "macports"}, false}, // not installed
 	}
 	for _, tc := range cases {
 		got, err := mp.Status(ctx, m, tc.pkg)

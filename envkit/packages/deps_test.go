@@ -20,7 +20,7 @@ func writeTestFile(path, content string) error {
 
 func TestValidateDependenciesAndCycles(t *testing.T) {
 	// Unknown dependency fails.
-	cfg := &envkit.Config{Packages: []envkit.Package{
+	cfg := &envkit.Config{Packages: []packages.Package{
 		{
 			Name:         "fzf-tab",
 			Provider:     "git",
@@ -36,7 +36,7 @@ func TestValidateDependenciesAndCycles(t *testing.T) {
 	}
 
 	// Cycle fails.
-	cycle := &envkit.Config{Packages: []envkit.Package{
+	cycle := &envkit.Config{Packages: []packages.Package{
 		{Name: "a", Provider: "brew", Dependencies: []envkit.Dependency{{Name: "b"}}},
 		{Name: "b", Provider: "brew", Dependencies: []envkit.Dependency{{Name: "a"}}},
 	}}
@@ -48,7 +48,7 @@ func TestValidateDependenciesAndCycles(t *testing.T) {
 	}
 
 	// Valid transitive chain passes and SelectWithDeps expands in order.
-	valid := &envkit.Config{Packages: []envkit.Package{
+	valid := &envkit.Config{Packages: []packages.Package{
 		{Name: "a", Provider: "brew", Dependencies: []envkit.Dependency{{Name: "b"}}},
 		{Name: "b", Provider: "brew", Dependencies: []envkit.Dependency{{Name: "c"}}},
 		{Name: "c", Provider: "brew"},
@@ -102,7 +102,7 @@ func TestInstallRespectsCrossProviderAndSameProviderDeps(t *testing.T) {
 	// Same-provider (serial brew): top (listed before base) installs after base without deadlock.
 	r := &depOrderRunner{delay: map[string]time.Duration{"git-lfs": 120 * time.Millisecond}}
 	m := &envkit.Manager{Runner: r, Providers: providers.All(), LookPath: noLookPath}
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{
 			Name:         "fzf-tab",
 			Provider:     "git",
@@ -136,7 +136,7 @@ func TestInstallRespectsCrossProviderAndSameProviderDeps(t *testing.T) {
 func TestInstallFailsDependentWhenDepFails(t *testing.T) {
 	r := &depOrderRunner{failPkg: "git-lfs"}
 	m := &envkit.Manager{Runner: r, Providers: providers.All(), LookPath: noLookPath}
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{
 			Name:         "fzf-tab",
 			Provider:     "git",
@@ -181,7 +181,7 @@ packages:
 	}
 
 	// AddPackage with multiple dependencies writes dependencies sequence.
-	err := envkit.AddPackage(path, envkit.Package{
+	err := envkit.AddPackage(path, packages.Package{
 		Name:       "telnet",
 		Executable: "telnet",
 		Provider:   "brew",
@@ -236,7 +236,7 @@ func TestInstallRunsPostInstallCommands(t *testing.T) {
 	// 1. Fresh install runs p.Commands after provider install.
 	r := &depOrderRunner{}
 	m := &envkit.Manager{Runner: r, Providers: providers.All(), LookPath: noLookPath}
-	pkgs := []envkit.Package{{
+	pkgs := []packages.Package{{
 		Name:       "diff-so-fancy",
 		Executable: "diff-so-fancy",
 		Provider:   "brew",
@@ -287,7 +287,7 @@ func TestInstallRunsPostInstallCommands(t *testing.T) {
 	// 4. Failed post-install command fails the package and dependent.
 	r4 := &depOrderRunner{failPkg: "bad-cmd"}
 	m4 := &envkit.Manager{Runner: r4, Providers: providers.All(), LookPath: noLookPath}
-	err := m4.Install(context.Background(), []envkit.Package{
+	err := m4.Install(context.Background(), []packages.Package{
 		{Name: "base", Provider: "brew", Commands: []string{"bad-cmd"}},
 		{Name: "top", Provider: "brew", Dependencies: []envkit.Dependency{{Name: "base"}}},
 	})
@@ -343,7 +343,7 @@ func TestInstallForceReinstallsAndRunsCommands(t *testing.T) {
 		LookPath:  foundLookPath,
 		Force:     map[string]bool{"tool": true},
 	}
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{Name: "dep", Executable: "dep", Provider: "brew"},
 		{
 			Name:         "tool",
@@ -386,7 +386,7 @@ packages:
 	// Replace existing "a".
 	if err := envkit.UpsertPackage(
 		path,
-		envkit.Package{
+		packages.Package{
 			Name:        "a",
 			Executable:  "a",
 			Provider:    "brew",
@@ -399,7 +399,7 @@ packages:
 	// Insert new "b".
 	if err := envkit.UpsertPackage(
 		path,
-		envkit.Package{Name: "b", Executable: "b", Provider: "brew", Version: "latest"},
+		packages.Package{Name: "b", Executable: "b", Provider: "brew", Version: "latest"},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -417,7 +417,7 @@ packages:
 func TestInstallSudoWrapsCommandsAndSetSudoYAML(t *testing.T) {
 	r := &depOrderRunner{}
 	m := &envkit.Manager{Runner: r, Providers: providers.All(), LookPath: noLookPath}
-	pkgs := []envkit.Package{{
+	pkgs := []packages.Package{{
 		Name:       "tool",
 		Executable: "tool",
 		Provider:   "brew",

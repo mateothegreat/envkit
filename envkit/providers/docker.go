@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // DockerProvider runs a free-form `docker run ...` command to create a
@@ -27,7 +27,7 @@ import (
 // Examples:
 //
 //	dp := providers.DockerProvider{}
-//	err := dp.Install(ctx, mgr, envkit.Package{
+//	err := dp.Install(ctx, mgr, packages.Package{
 //		Name:    "taskwarrior-webui",
 //		Provider: "docker",
 //		Package: "docker run -d -p 8080:80 --name taskwarrior-webui dcsunset/taskwarrior-webui:3",
@@ -202,7 +202,7 @@ func splitShellWords(command string) ([]string, error) {
 }
 
 // dockerContainer returns the container name for p, parsed from its command.
-func dockerContainer(p envkit.Package) (string, error) {
+func dockerContainer(p packages.Package) (string, error) {
 	run, err := ParseDockerRun(p.PkgName())
 	if err != nil {
 		return "", err
@@ -219,11 +219,11 @@ func dockerContainer(p envkit.Package) (string, error) {
 //
 // Examples:
 //
-//	err := (providers.DockerProvider{}).CheckURL(envkit.Package{
+//	err := (providers.DockerProvider{}).CheckURL(packages.Package{
 //		Name:    "web",
 //		Package: "docker run -d --name web nginx",
 //	})
-func (DockerProvider) CheckURL(p envkit.Package) error {
+func (DockerProvider) CheckURL(p packages.Package) error {
 	if p.Package == "" {
 		return errors.New("docker needs a docker run command in package")
 	}
@@ -248,7 +248,7 @@ func (DockerProvider) CheckURL(p envkit.Package) error {
 // Examples:
 //
 //	err := (providers.DockerProvider{}).Install(ctx, mgr, pkg)
-func (DockerProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (DockerProvider) Install(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	if _, err := ParseDockerRun(p.PkgName()); err != nil {
 		return err
 	}
@@ -268,7 +268,7 @@ func (DockerProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.P
 // Examples:
 //
 //	err := (providers.DockerProvider{}).Upgrade(ctx, mgr, pkg)
-func (d DockerProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (d DockerProvider) Upgrade(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	if name, err := dockerContainer(p); err == nil {
 		_, _ = m.Exec(ctx, "docker", "rm", "-f", name)
 	}
@@ -289,7 +289,7 @@ func (d DockerProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit
 // Examples:
 //
 //	err := (providers.DockerProvider{}).Uninstall(ctx, mgr, pkg)
-func (DockerProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (DockerProvider) Uninstall(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	name, err := dockerContainer(p)
 	if err != nil {
 		return err
@@ -311,7 +311,7 @@ func (DockerProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit
 // Examples:
 //
 //	ok, err := (providers.DockerProvider{}).Status(ctx, mgr, pkg)
-func (DockerProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
+func (DockerProvider) Status(ctx context.Context, m *packages.Manager, p packages.Package) (bool, error) {
 	name, err := dockerContainer(p)
 	if err != nil {
 		return false, nil

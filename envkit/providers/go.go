@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // GoProvider installs and manages Go CLI tools via `go install <module>@<ver>`.
@@ -29,7 +29,7 @@ import (
 // Examples:
 //
 //	gp := providers.GoProvider{}
-//	err := gp.Install(ctx, mgr, envkit.Package{
+//	err := gp.Install(ctx, mgr, packages.Package{
 //		Name:     "air",
 //		Provider: "go",
 //		URL:      "github.com/air-verse/air",
@@ -50,10 +50,10 @@ type GoProvider struct{}
 //
 // Examples:
 //
-//	err := (providers.GoProvider{}).CheckURL(envkit.Package{
+//	err := (providers.GoProvider{}).CheckURL(packages.Package{
 //		URL: "github.com/air-verse/air",
 //	})
-func (GoProvider) CheckURL(p envkit.Package) error {
+func (GoProvider) CheckURL(p packages.Package) error {
 	if p.URL == "" {
 		return errors.New("requires url (module path)")
 	}
@@ -80,12 +80,12 @@ func (GoProvider) CheckURL(p envkit.Package) error {
 //
 // Examples:
 //
-//	err := (providers.GoProvider{}).Install(ctx, mgr, envkit.Package{
+//	err := (providers.GoProvider{}).Install(ctx, mgr, packages.Package{
 //		Name:    "air",
 //		URL:     "github.com/air-verse/air",
 //		Version: "v1.61.0",
 //	})
-func (GoProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (GoProvider) Install(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	if p.URL == "" {
 		return fmt.Errorf("go provider requires url")
 	}
@@ -106,7 +106,7 @@ func (GoProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Packa
 // Examples:
 //
 //	err := (providers.GoProvider{}).Upgrade(ctx, mgr, pkg)
-func (g GoProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (g GoProvider) Upgrade(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	return g.Install(ctx, m, p)
 }
 
@@ -129,11 +129,11 @@ func (g GoProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Pac
 //
 // Examples:
 //
-//	err := (providers.GoProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//	err := (providers.GoProvider{}).Uninstall(ctx, mgr, packages.Package{
 //		Name:       "air",
 //		Executable: "air",
 //	})
-func (GoProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (GoProvider) Uninstall(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	dir, err := goBinDir(ctx, m)
 	if err != nil {
 		return err
@@ -154,11 +154,11 @@ func (GoProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Pac
 //
 // Examples:
 //
-//	ok, err := (providers.GoProvider{}).Status(ctx, mgr, envkit.Package{
+//	ok, err := (providers.GoProvider{}).Status(ctx, mgr, packages.Package{
 //		Name:       "air",
 //		Executable: "air",
 //	})
-func (GoProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
+func (GoProvider) Status(ctx context.Context, m *packages.Manager, p packages.Package) (bool, error) {
 	dir, err := goBinDir(ctx, m)
 	if err != nil {
 		return false, err
@@ -172,7 +172,7 @@ func (GoProvider) Status(ctx context.Context, m *envkit.Manager, p envkit.Packag
 
 // goBinDir resolves where `go install` writes executables: `go env GOBIN` when
 // non-empty, otherwise `<first GOPATH entry>/bin`.
-func goBinDir(ctx context.Context, m *envkit.Manager) (string, error) {
+func goBinDir(ctx context.Context, m *packages.Manager) (string, error) {
 	out, err := m.Query(ctx, "go", "env", "GOBIN")
 	if err != nil {
 		return "", err

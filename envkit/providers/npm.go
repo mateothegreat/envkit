@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // NpmProvider manages global Node.js CLI packages through `npm`.
@@ -24,7 +24,7 @@ import (
 // Examples:
 //
 //	np := providers.NpmProvider{}
-//	err := np.Install(ctx, mgr, envkit.Package{
+//	err := np.Install(ctx, mgr, packages.Package{
 //		Name:     "opencode",
 //		Package:  "@opencode/cli",
 //		Provider: "npm",
@@ -46,8 +46,8 @@ func (NpmProvider) Serial() bool { return true }
 //
 // Examples:
 //
-//	err := (providers.NpmProvider{}).CheckURL(envkit.Package{Name: "opencode"})
-func (NpmProvider) CheckURL(p envkit.Package) error {
+//	err := (providers.NpmProvider{}).CheckURL(packages.Package{Name: "opencode"})
+func (NpmProvider) CheckURL(p packages.Package) error {
 	if p.URL != "" {
 		return errors.New("npm does not support url")
 	}
@@ -69,12 +69,12 @@ func (NpmProvider) CheckURL(p envkit.Package) error {
 //
 // Examples:
 //
-//	err := (providers.NpmProvider{}).Install(ctx, mgr, envkit.Package{
+//	err := (providers.NpmProvider{}).Install(ctx, mgr, packages.Package{
 //		Name:    "opencode",
 //		Package: "@opencode/cli",
 //		Version: "0.4.2",
 //	})
-func (NpmProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (NpmProvider) Install(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	_, err := m.Exec(ctx, "npm", "install", "-g", p.PkgName()+"@"+p.VersionOrLatest())
 	return err
 }
@@ -92,7 +92,7 @@ func (NpmProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Pack
 // Examples:
 //
 //	err := (providers.NpmProvider{}).Upgrade(ctx, mgr, pkg)
-func (n NpmProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (n NpmProvider) Upgrade(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	return n.Install(ctx, m, p)
 }
 
@@ -107,8 +107,8 @@ func (n NpmProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Pa
 //
 // Examples:
 //
-//	err := (providers.NpmProvider{}).Uninstall(ctx, mgr, envkit.Package{Name: "opencode"})
-func (NpmProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+//	err := (providers.NpmProvider{}).Uninstall(ctx, mgr, packages.Package{Name: "opencode"})
+func (NpmProvider) Uninstall(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	_, err := m.Exec(ctx, "npm", "uninstall", "-g", p.PkgName())
 	return err
 }
@@ -129,10 +129,10 @@ func (NpmProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Pa
 //
 // Examples:
 //
-//	ok, err := (providers.NpmProvider{}).Status(ctx, mgr, envkit.Package{
+//	ok, err := (providers.NpmProvider{}).Status(ctx, mgr, packages.Package{
 //		Name:       "opencode",
 //		Executable: "opencode",
 //	})
-func (NpmProvider) Status(_ context.Context, _ *envkit.Manager, p envkit.Package) (bool, error) {
+func (NpmProvider) Status(_ context.Context, _ *packages.Manager, p packages.Package) (bool, error) {
 	return onPath(p), nil
 }

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/spf13/cobra"
 )
 
@@ -16,7 +17,7 @@ import (
 // with a `-v`/`--verbose` flag that delegates execution to [runAction],
 // enabling dependency resolution when use is "install".
 func newActionCmd(opts *Options, use, short string,
-	action func(*envkit.Manager, context.Context, []envkit.Package) error,
+	action func(*packages.Manager, context.Context, []packages.Package) error,
 ) *cobra.Command {
 	var verbose bool
 	cmd := &cobra.Command{
@@ -60,12 +61,12 @@ func newActionCmd(opts *Options, use, short string,
 //
 // Examples:
 //
-//	err := runAction(cmd, opts, []string{"jq"}, true, (*envkit.Manager).Install, false)
+//	err := runAction(cmd, opts, []string{"jq"}, true, (*packages.Manager).Install, false)
 func runAction(cmd *cobra.Command, opts *Options, selected []string, withDeps bool,
-	action func(*envkit.Manager, context.Context, []envkit.Package) error, verbose bool,
+	action func(*packages.Manager, context.Context, []packages.Package) error, verbose bool,
 ) error {
 	var (
-		pkgs []envkit.Package
+		pkgs []packages.Package
 		err  error
 	)
 	if withDeps {
@@ -136,9 +137,9 @@ type actionOpts struct {
 // Examples:
 //
 //	ao := actionOpts{actionName: "upgrade", stream: len(pkgs) == 1, verbose: verbose}
-//	err := runPackagesAction(cmd, opts, pkgs, ao, (*envkit.Manager).Upgrade)
-func runPackagesAction(cmd *cobra.Command, opts *Options, pkgs []envkit.Package, ao actionOpts,
-	action func(*envkit.Manager, context.Context, []envkit.Package) error,
+//	err := runPackagesAction(cmd, opts, pkgs, ao, (*packages.Manager).Upgrade)
+func runPackagesAction(cmd *cobra.Command, opts *Options, pkgs []packages.Package, ao actionOpts,
+	action func(*packages.Manager, context.Context, []packages.Package) error,
 ) error {
 	m := newManager(cmd, opts)
 	// Stream command output when targeting a single package; swallow it for batch runs.
@@ -281,11 +282,11 @@ var sudoPromptFn = func(cmd *cobra.Command) error {
 // packageNeedsSudo reports whether acting on p requires elevated privileges:
 // either p.Sudo is explicitly set or p.Provider is "macports" (`port` always
 // requires root).
-func packageNeedsSudo(p envkit.Package) bool {
+func packageNeedsSudo(p packages.Package) bool {
 	return p.Sudo || p.Provider == "macports"
 }
 
-func anyNeedsSudo(pkgs []envkit.Package) bool {
+func anyNeedsSudo(pkgs []packages.Package) bool {
 	for _, p := range pkgs {
 		if packageNeedsSudo(p) {
 			return true

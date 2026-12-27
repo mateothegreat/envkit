@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -47,7 +48,7 @@ func newEditCmd(opts *Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var target envkit.Package
+			var target packages.Package
 			if len(args) == 1 {
 				selected, err := cfg.Select(args)
 				if err != nil {
@@ -100,7 +101,7 @@ func newEditCmd(opts *Options) *cobra.Command {
 //   - cfg: loaded manifest containing target and sibling packages for validation.
 //   - target: existing package entry to edit.
 //
-// Returns the updated [envkit.Package], [ErrWizardCancelled] if the user
+// Returns the updated [packages.Package], [ErrWizardCancelled] if the user
 // cancelled, or a Bubbletea, validation, or file-write error.
 //
 // Examples:
@@ -110,18 +111,18 @@ func editPackageInteractive(
 	cmd *cobra.Command,
 	opts *Options,
 	cfg *envkit.Config,
-	target envkit.Package,
-) (envkit.Package, error) {
+	target packages.Package,
+) (packages.Package, error) {
 	origLabel := target.Label()
 	em := newEditModel(cfg, target)
 	prog := tea.NewProgram(em, tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
 	finalModel, err := prog.Run()
 	if err != nil {
-		return envkit.Package{}, err
+		return packages.Package{}, err
 	}
 	fm, ok := finalModel.(editModel)
 	if !ok || fm.cancelled || !fm.done {
-		return envkit.Package{}, ErrWizardCancelled
+		return packages.Package{}, ErrWizardCancelled
 	}
 	updated := fm.wiz.res.Package
 	if updated.Executable == "" {
@@ -146,7 +147,7 @@ func editPackageInteractive(
 	}
 	candidate := &envkit.Config{InstallPath: cfg.InstallPath, Packages: candidatePackages}
 	if err := candidate.Validate(providers.All()); err != nil {
-		return envkit.Package{}, err
+		return packages.Package{}, err
 	}
 
 	if opts.DryRun {
@@ -155,11 +156,11 @@ func editPackageInteractive(
 	}
 	if origLabel != updated.Label() {
 		if err := envkit.RemovePackage(opts.File, origLabel); err != nil {
-			return envkit.Package{}, err
+			return packages.Package{}, err
 		}
 	}
 	if err := envkit.UpsertPackage(opts.File, updated); err != nil {
-		return envkit.Package{}, err
+		return packages.Package{}, err
 	}
 	fmt.Fprintf(
 		cmd.OutOrStdout(),
@@ -191,7 +192,7 @@ type editMenuItem struct {
 }
 
 // editModel is the Bubbletea [tea.Model] for interactively editing a single
-// [envkit.Package] with live YAML preview, provider switching, and async
+// [packages.Package] with live YAML preview, provider switching, and async
 // metadata autofill.
 //
 // Purpose: reuses [wizardModel]'s per-field validation and step widgets so
@@ -217,7 +218,7 @@ type editModel struct {
 
 // newEditModel initializes an [editModel] for p within cfg, defaulting empty
 // p.Name to p.Label(), enabling pasteGuard, and building the provider menu.
-func newEditModel(cfg *envkit.Config, p envkit.Package) editModel {
+func newEditModel(cfg *envkit.Config, p packages.Package) editModel {
 	if p.Name == "" {
 		p.Name = p.Label()
 	}
@@ -565,7 +566,7 @@ func (m editModel) View() string {
 // editPickerModel is the Bubbletea filterable list model used when
 // `packages edit` is invoked without a positional package name.
 type editPickerModel struct {
-	all       []envkit.Package
+	all       []packages.Package
 	filtered  []int
 	cursor    int
 	filter    textinput.Model
@@ -573,7 +574,7 @@ type editPickerModel struct {
 	cancelled bool
 }
 
-func newEditPickerModel(pkgs []envkit.Package) editPickerModel {
+func newEditPickerModel(pkgs []packages.Package) editPickerModel {
 	fi := textinput.New()
 	fi.Placeholder = "type to filter packages..."
 	fi.Width = 44
@@ -663,17 +664,17 @@ func (m editPickerModel) View() string {
 }
 
 // runEditPicker runs [editPickerModel] on cmd's stdio streams and returns the
-// selected [envkit.Package] or [ErrWizardCancelled] on cancellation.
-func runEditPicker(cmd *cobra.Command, pkgs []envkit.Package) (envkit.Package, error) {
+// selected [packages.Package] or [ErrWizardCancelled] on cancellation.
+func runEditPicker(cmd *cobra.Command, pkgs []packages.Package) (packages.Package, error) {
 	model := newEditPickerModel(pkgs)
 	prog := tea.NewProgram(model, tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
 	finalModel, err := prog.Run()
 	if err != nil {
-		return envkit.Package{}, err
+		return packages.Package{}, err
 	}
 	fm, ok := finalModel.(editPickerModel)
 	if !ok || fm.cancelled || !fm.done || len(fm.filtered) == 0 {
-		return envkit.Package{}, ErrWizardCancelled
+		return packages.Package{}, ErrWizardCancelled
 	}
 	return fm.all[fm.filtered[fm.cursor]], nil
 }

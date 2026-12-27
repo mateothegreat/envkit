@@ -3,6 +3,7 @@ package git
 import (
 	"github.com/go-git/go-billy/v5/memfs"
 	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/storage/memory"
 	config "github.com/mateothegreat/envkit/envkit/conf"
 	"github.com/mateothegreat/go-multilog/multilog"
@@ -40,7 +41,7 @@ func Clone(args CloneArgs) error {
 	
 	// If a specific branch/tag is requested, add it to clone options
 	if args.Branch != "" {
-		opts.ReferenceName = "refs/heads/" + args.Branch
+		opts.ReferenceName = plumbing.ReferenceName("refs/heads/" + args.Branch)
 	}
 
 	auth := GetAuth(args.URL, args.Auth)

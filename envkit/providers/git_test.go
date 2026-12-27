@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 type recordRunner struct {
@@ -39,12 +40,12 @@ func TestGitCheckURL(t *testing.T) {
 		"git://example.com/repo.git",
 	}
 	for _, u := range valid {
-		if err := (GitProvider{}).CheckURL(envkit.Package{Name: "fzf-tab", URL: u}); err != nil {
+		if err := (GitProvider{}).CheckURL(packages.Package{Name: "fzf-tab", URL: u}); err != nil {
 			t.Errorf("CheckURL(%q) unexpected error: %v", u, err)
 		}
 	}
 	for _, u := range []string{"", "Aloxaf/fzf-tab", "ftp://example.com/repo"} {
-		if err := (GitProvider{}).CheckURL(envkit.Package{Name: "fzf-tab", URL: u}); err == nil {
+		if err := (GitProvider{}).CheckURL(packages.Package{Name: "fzf-tab", URL: u}); err == nil {
 			t.Errorf("CheckURL(%q) expected error", u)
 		}
 	}
@@ -54,7 +55,7 @@ func TestGitInstallUpgradeStatusUninstallSaved(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "fzf-tab")
 	r := &recordRunner{}
 	m := &envkit.Manager{Runner: r}
-	p := envkit.Package{
+	p := packages.Package{
 		Name:     "fzf-tab",
 		Provider: "git",
 		URL:      "https://github.com/Aloxaf/fzf-tab.git",
@@ -127,7 +128,7 @@ func TestGitTempCheckoutRunsCommandsInRepoAndCleansUp(t *testing.T) {
 		Providers: All(),
 		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },
 	}
-	p := envkit.Package{
+	p := packages.Package{
 		Name:       "goto",
 		Executable: "goto",
 		Provider:   "git",
@@ -136,7 +137,7 @@ func TestGitTempCheckoutRunsCommandsInRepoAndCleansUp(t *testing.T) {
 		Commands:   []string{"./install"},
 		// Save is false (default): clone must go to temp dir, NOT /usr/local/bin.
 	}
-	if err := m.Install(context.Background(), []envkit.Package{p}); err != nil {
+	if err := m.Install(context.Background(), []packages.Package{p}); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.calls) != 2 {
@@ -171,7 +172,7 @@ func TestGitTempCheckoutSudoRunsSudoCommands(t *testing.T) {
 		Providers: All(),
 		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },
 	}
-	p := envkit.Package{
+	p := packages.Package{
 		Name:       "goto",
 		Executable: "goto",
 		Provider:   "git",
@@ -179,7 +180,7 @@ func TestGitTempCheckoutSudoRunsSudoCommands(t *testing.T) {
 		Commands:   []string{"./install"},
 		Sudo:       true,
 	}
-	if err := m.Install(context.Background(), []envkit.Package{p}); err != nil {
+	if err := m.Install(context.Background(), []packages.Package{p}); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.calls) != 2 {

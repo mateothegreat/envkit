@@ -26,6 +26,7 @@ import (
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -37,7 +38,7 @@ import (
 // [renderList]. Fields tagged with omitempty are omitted from JSON and YAML
 // output when empty.
 type listRow struct {
-	// Name is the package's canonical [envkit.Package.Label].
+	// Name is the package's canonical [packages.Package.Label].
 	Name string `json:"name" yaml:"name"`
 	// Version is the detected installed version when non-empty, falling back
 	// to the manifest's configured Version field (which may be empty if unset).
@@ -116,7 +117,7 @@ func newListCmd(opts *Options) *cobra.Command {
 
 			// Plain mode: no UI
 			results := mgr.Status(cmd.Context(), pkgs)
-			installedPkgs := make([]envkit.Package, 0, len(results))
+			installedPkgs := make([]packages.Package, 0, len(results))
 			for _, r := range results {
 				if r.Installed {
 					installedPkgs = append(installedPkgs, r.Package)
@@ -214,8 +215,8 @@ func readProgressCmd(progCh <-chan envkit.ProgressEvent) tea.Cmd {
 //	results, versions, err := gatherVersionsWithUI(cmd, pkgs, mgr)
 func gatherVersionsWithUI(
 	cmd *cobra.Command,
-	pkgs []envkit.Package,
-	mgr *envkit.Manager,
+	pkgs []packages.Package,
+	mgr *packages.Manager,
 ) ([]envkit.StatusResult, map[string]string, error) {
 	type result struct {
 		results  []envkit.StatusResult
@@ -244,7 +245,7 @@ func gatherVersionsWithUI(
 
 	go func() {
 		results := mgr.Status(cmd.Context(), pkgs)
-		installedPkgs := make([]envkit.Package, 0, len(results))
+		installedPkgs := make([]packages.Package, 0, len(results))
 		for _, r := range results {
 			if r.Installed {
 				installedPkgs = append(installedPkgs, r.Package)
@@ -266,7 +267,7 @@ func gatherVersionsWithUI(
 // Arguments:
 //   - w: destination writer for rendered output.
 //   - results: ordered status results from [envkit.Manager.Status].
-//   - versions: map from [envkit.Package.Label] to detected installed version;
+//   - versions: map from [packages.Package.Label] to detected installed version;
 //     may be nil or partial, in which case Package.Version is displayed.
 //   - mgr: manager passed to [writeTable] for color detection.
 //   - missing: when true, omits rows whose status is Installed.
@@ -281,7 +282,7 @@ func renderList(
 	w io.Writer,
 	results []envkit.StatusResult,
 	versions map[string]string,
-	mgr *envkit.Manager,
+	mgr *packages.Manager,
 	missing bool,
 	output string,
 ) error {
@@ -352,7 +353,7 @@ func renderList(
 // Example:
 //
 //	err := writeTable(cmd.OutOrStdout(), rows, mgr)
-func writeTable(w io.Writer, rows []listRow, mgr *envkit.Manager) error {
+func writeTable(w io.Writer, rows []listRow, mgr *packages.Manager) error {
 	// Without color, use tabwriter for alignment.
 	if !mgr.Color {
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)

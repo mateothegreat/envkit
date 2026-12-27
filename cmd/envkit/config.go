@@ -50,7 +50,7 @@ func newConfigDumpCmd() *cobra.Command {
 
 // newConfigPathCmd builds `envkit config path`, which prints the resolved
 // packages manifest path and every candidate location checked in precedence
-// order via [envkit.PackagesFileCandidates].
+// order via [packages.PackagesFileCandidates].
 //
 // Reads the inherited `--config` persistent flag (ignoring lookup errors) and
 // supports `--quiet` / `-q` to emit only the winning path for shell scripts.

@@ -18,10 +18,11 @@ import (
 	"time"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 func TestGitHubCheckURL(t *testing.T) {
-	valid := []envkit.Package{
+	valid := []packages.Package{
 		{Name: "fzf", URL: "https://github.com/junegunn/fzf"},
 		{Name: "fzf", URL: "https://github.com/junegunn/fzf.git"},
 		{Name: "fzf", URL: "github.com/junegunn/fzf"},
@@ -33,7 +34,7 @@ func TestGitHubCheckURL(t *testing.T) {
 			t.Errorf("CheckURL(%+v) unexpected error: %v", p, err)
 		}
 	}
-	invalid := []envkit.Package{
+	invalid := []packages.Package{
 		{Name: "fzf"},
 		{Name: "fzf", URL: "onlyonepart"},
 	}
@@ -133,7 +134,7 @@ func TestGitHubInstallStatusUninstall(t *testing.T) {
 	})
 
 	target := t.TempDir()
-	p := envkit.Package{
+	p := packages.Package{
 		Name:       "fzf",
 		Executable: "fzf",
 		Provider:   "github",

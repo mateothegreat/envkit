@@ -22,6 +22,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/spf13/cobra"
 )
 
@@ -74,7 +75,7 @@ func newUninstallCmd(opts *Options) *cobra.Command {
 				return fmt.Errorf("--all cannot be combined with package names")
 			}
 
-			var pkgs []envkit.Package
+			var pkgs []packages.Package
 			var err error
 			if len(args) == 0 && !hasLocalFlags(cmd) {
 				allPkgs, loadErr := loadPackages(opts, nil)
@@ -118,7 +119,7 @@ func newUninstallCmd(opts *Options) *cobra.Command {
 				opts,
 				pkgs,
 				actionOpts{actionName: "uninstall", stream: stream, verbose: verbose},
-				(*envkit.Manager).Uninstall,
+				(*packages.Manager).Uninstall,
 			); err != nil {
 				return err
 			}
@@ -158,7 +159,7 @@ func newUninstallCmd(opts *Options) *cobra.Command {
 // `--remove` with `r`), and stage 1 confirms the chosen set before quitting.
 // Zero value is not usable; construct via [newUninstallPickerModel].
 type uninstallPickerModel struct {
-	all        []envkit.Package
+	all        []packages.Package
 	filtered   []int
 	cursor     int
 	selected   map[int]bool
@@ -174,7 +175,7 @@ type uninstallPickerModel struct {
 
 // newUninstallPickerModel initializes an [uninstallPickerModel] over pkgs with
 // default confirmation enabled (confirmOK: true) and all entries visible.
-func newUninstallPickerModel(pkgs []envkit.Package) uninstallPickerModel {
+func newUninstallPickerModel(pkgs []packages.Package) uninstallPickerModel {
 	fi := textinput.New()
 	fi.Placeholder = "filter packages..."
 	fi.Width = 40
@@ -291,8 +292,8 @@ func (m uninstallPickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m uninstallPickerModel) chosenPackages() []envkit.Package {
-	var out []envkit.Package
+func (m uninstallPickerModel) chosenPackages() []packages.Package {
+	var out []packages.Package
 	for i, p := range m.all {
 		if m.selected[i] {
 			out = append(out, p)
@@ -408,7 +409,7 @@ func (m uninstallPickerModel) View() string {
 //	if errors.Is(err, ErrWizardCancelled) {
 //		return nil
 //	}
-func runUninstallPicker(cmd *cobra.Command, pkgs []envkit.Package) ([]envkit.Package, bool, error) {
+func runUninstallPicker(cmd *cobra.Command, pkgs []packages.Package) ([]packages.Package, bool, error) {
 	model := newUninstallPickerModel(pkgs)
 	prog := tea.NewProgram(model, tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
 	finalModel, err := prog.Run()

@@ -13,6 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/spf13/cobra"
 )
 
@@ -438,7 +439,7 @@ func TestDoctorDiagnosticsAndUntrustedTaps(t *testing.T) {
 }
 
 func TestImportDiscoveryBrewUvxAsdf(t *testing.T) {
-	existing := []envkit.Package{
+	existing := []packages.Package{
 		{Name: "helm", Executable: "helm", Provider: "brew"},
 		{Name: "ruff", Executable: "ruff", Provider: "uvx", Package: "ruff"},
 		{Name: "nodejs", Executable: "node", Provider: "asdf"},
@@ -545,7 +546,7 @@ func TestBrowseModelFilterAndActions(t *testing.T) {
 }
 
 func TestBatchProgressModelEventsAndView(t *testing.T) {
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{Name: "kubectl", Provider: "brew"},
 		{Name: "helm", Provider: "brew"},
 		{Name: "ruff", Provider: "uvx"},
@@ -631,7 +632,7 @@ func TestBrowseCurrentVersionAndSudoPrompt(t *testing.T) {
 	}
 
 	// Browse triggerPkgAction returns ExecProcess cmd when sudo required.
-	if !anyNeedsSudo([]envkit.Package{cfg.Packages[0]}) {
+	if !anyNeedsSudo([]packages.Package{cfg.Packages[0]}) {
 		t.Fatal("expected anyNeedsSudo=true for sudo:true package")
 	}
 	if cmd := bm.triggerPkgAction("install", cfg.Packages[0], false); cmd == nil {
@@ -647,7 +648,7 @@ func TestBrowseLayoutFilterRefreshAndDialog(t *testing.T) {
 	}
 	// Many packages in a short terminal must not push the header off screen.
 	for i := 0; i < 100; i++ {
-		cfg.Packages = append(cfg.Packages, envkit.Package{
+		cfg.Packages = append(cfg.Packages, packages.Package{
 			Name: fmt.Sprintf("pkg%03d", i), Provider: "brew", Tags: []string{"bulk"},
 		})
 	}
@@ -781,7 +782,7 @@ func TestEditAutofillsMissingDocsAndDescription(t *testing.T) {
 	cfg := &envkit.Config{}
 
 	// Both empty: both are filled.
-	em := newEditModel(cfg, envkit.Package{Name: "jq", Provider: "brew"})
+	em := newEditModel(cfg, packages.Package{Name: "jq", Provider: "brew"})
 	cmd := em.fetchMissingMetadataCmd()
 	if cmd == nil {
 		t.Fatal("expected a metadata fetch when docs and description are empty")
@@ -798,7 +799,7 @@ func TestEditAutofillsMissingDocsAndDescription(t *testing.T) {
 	}
 
 	// An existing value is kept; only the empty field is filled.
-	em = newEditModel(cfg, envkit.Package{Name: "jq", Provider: "brew", Description: "Mine"})
+	em = newEditModel(cfg, packages.Package{Name: "jq", Provider: "brew", Description: "Mine"})
 	nm, _ = em.Update(em.fetchMissingMetadataCmd()())
 	p = nm.(editModel).wiz.res.Package
 	if p.Description != "Mine" || p.Docs != "https://fetched.example" {
@@ -806,13 +807,13 @@ func TestEditAutofillsMissingDocsAndDescription(t *testing.T) {
 	}
 
 	// Nothing missing, or no metadata source: no fetch.
-	full := envkit.Package{Name: "jq", Provider: "brew", Description: "d", Docs: "https://x"}
+	full := packages.Package{Name: "jq", Provider: "brew", Description: "d", Docs: "https://x"}
 	if newEditModel(cfg, full).fetchMissingMetadataCmd() != nil {
 		t.Fatal("expected no fetch when both values are set")
 	}
 	if newEditModel(
 		cfg,
-		envkit.Package{Name: "tool", Provider: "curl"},
+		packages.Package{Name: "tool", Provider: "curl"},
 	).fetchMissingMetadataCmd() !=
 		nil {
 		t.Fatal("expected no fetch when the package has no lookup identifier")
@@ -821,22 +822,22 @@ func TestEditAutofillsMissingDocsAndDescription(t *testing.T) {
 
 func TestMetadataLookupKeyAndGitHubRepo(t *testing.T) {
 	keys := []struct {
-		pkg  envkit.Package
+		pkg  packages.Package
 		want string
 	}{
-		{envkit.Package{Name: "jq", Provider: "brew"}, "jq"},
-		{envkit.Package{Name: "ts", Provider: "npm", Package: "typescript"}, "typescript"},
-		{envkit.Package{Name: "ruff", Provider: "uvx", Package: "ruff"}, "ruff"},
+		{packages.Package{Name: "jq", Provider: "brew"}, "jq"},
+		{packages.Package{Name: "ts", Provider: "npm", Package: "typescript"}, "typescript"},
+		{packages.Package{Name: "ruff", Provider: "uvx", Package: "ruff"}, "ruff"},
 		{
-			envkit.Package{Name: "x", Provider: "pip", URL: "git+https://github.com/o/r"},
+			packages.Package{Name: "x", Provider: "pip", URL: "git+https://github.com/o/r"},
 			"git+https://github.com/o/r",
 		},
 		{
-			envkit.Package{Name: "air", Provider: "go", URL: "github.com/air-verse/air"},
+			packages.Package{Name: "air", Provider: "go", URL: "github.com/air-verse/air"},
 			"github.com/air-verse/air",
 		},
-		{envkit.Package{Name: "htop", Provider: "macports"}, "htop"},
-		{envkit.Package{Name: "tool", Provider: "curl"}, ""},
+		{packages.Package{Name: "htop", Provider: "macports"}, "htop"},
+		{packages.Package{Name: "tool", Provider: "curl"}, ""},
 	}
 	for _, tc := range keys {
 		if got, _ := metadataLookupKey(tc.pkg); got != tc.want {
@@ -870,7 +871,7 @@ func TestImportScansAllProvidersByDefault(t *testing.T) {
 		return "https://github.com/example/helm-" + name, nil
 	}
 
-	existing := []envkit.Package{{Name: "jq", Provider: "brew"}}
+	existing := []packages.Package{{Name: "jq", Provider: "brew"}}
 	runner := stubRunner{
 		outputs: map[string]string{
 			"brew leaves":         "jq\nripgrep\n",
@@ -1104,7 +1105,7 @@ func TestImportAutofillsDescriptionDocsAndAsdfURL(t *testing.T) {
 		}
 		return packageMetadata{Description: "desc of " + key, Docs: "https://docs.example/" + key}, nil
 	}
-	in := []envkit.Package{
+	in := []packages.Package{
 		{Name: "ripgrep", Provider: "brew"},
 		{Name: "broken", Provider: "brew"},
 		{Name: "nodejs", Provider: "asdf", URL: "https://github.com/asdf-vm/asdf-nodejs.git"},
@@ -1219,7 +1220,7 @@ func TestCtrlCCancelsRunningActions(t *testing.T) {
 	cancelled := false
 	pm := newBatchProgressModel(
 		"upgrade",
-		[]envkit.Package{{Name: "a", Provider: "brew"}, {Name: "b", Provider: "brew"}},
+		[]packages.Package{{Name: "a", Provider: "brew"}, {Name: "b", Provider: "brew"}},
 	)
 	pm.cancel = func() { cancelled = true }
 	nm, cmd := pm.Update(ctrlC)

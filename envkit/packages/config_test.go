@@ -12,7 +12,7 @@ import (
 )
 
 func TestValidate(t *testing.T) {
-	cfg := &envkit.Config{Packages: []envkit.Package{
+	cfg := &envkit.Config{Packages: []packages.Package{
 		{Name: "jq", Provider: "asdf"},
 		{Name: "jq", Provider: "asdf"},
 		{Provider: "go"},
@@ -29,7 +29,7 @@ func TestValidate(t *testing.T) {
 			t.Errorf("missing %q in %v", want, err)
 		}
 	}
-	ok := &envkit.Config{Packages: []envkit.Package{{Name: "jq", Provider: "asdf"}}}
+	ok := &envkit.Config{Packages: []packages.Package{{Name: "jq", Provider: "asdf"}}}
 	if err := ok.Validate(providers.All()); err != nil {
 		t.Fatalf("valid config: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestAddSortsAndRemoveDeletes(t *testing.T) {
 	}
 	if err := envkit.AddPackage(
 		file,
-		envkit.Package{
+		packages.Package{
 			Name:        "bat",
 			Executable:  "bat",
 			Provider:    "brew",

@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 )
 
@@ -42,7 +43,7 @@ func stepKeys(steps []wizardStep) []string {
 }
 
 func TestWizardProviderSpecificSteps(t *testing.T) {
-	cfg := &envkit.Config{Packages: []envkit.Package{{Name: "uv", Provider: "asdf"}}}
+	cfg := &envkit.Config{Packages: []packages.Package{{Name: "uv", Provider: "asdf"}}}
 	m := newWizardModel(wizardModeAdd, cfg, wizardResult{IsNewPackage: true})
 
 	cases := []struct {
@@ -93,7 +94,7 @@ func TestWizardProviderSpecificSteps(t *testing.T) {
 
 func TestWizardAddUvxFlowAndValidation(t *testing.T) {
 	cfg := &envkit.Config{
-		Packages: []envkit.Package{
+		Packages: []packages.Package{
 			{Name: "uv", Executable: "uv", Provider: "asdf"},
 		},
 	}
@@ -191,7 +192,7 @@ func TestWizardAddUvxFlowAndValidation(t *testing.T) {
 
 func TestWizardInstallExistingPackagesFlow(t *testing.T) {
 	cfg := &envkit.Config{
-		Packages: []envkit.Package{
+		Packages: []packages.Package{
 			{Name: "ripgrep", Executable: "rg", Provider: "brew"},
 			{Name: "jq", Executable: "jq", Provider: "brew"},
 		},

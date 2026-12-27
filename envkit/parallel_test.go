@@ -37,7 +37,7 @@ func (s *sleepRunner) Run(_ context.Context, name string, args ...string) (strin
 func TestInstallRunsProvidersInParallel(t *testing.T) {
 	r := &sleepRunner{d: 200 * time.Millisecond}
 	m := &envkit.Manager{Runner: r, Providers: providers.All(), LookPath: noLookPath}
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{Name: "a", Provider: "brew", Executable: "a"},
 		{Name: "b", Provider: "npm", Executable: "b"},
 		{Name: "c", Provider: "go", URL: "example.com/c", Executable: "c"},
@@ -65,7 +65,7 @@ func TestInstallParallelizesNonSerialProvider(t *testing.T) {
 		Progress:  &progress,
 		LookPath:  noLookPath,
 	}
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{Name: "a", Provider: "go", URL: "example.com/a", Executable: "a"},
 		{Name: "b", Provider: "go", URL: "example.com/b", Executable: "b"},
 		{Name: "c", Provider: "go", URL: "example.com/c", Executable: "c"},
@@ -93,7 +93,7 @@ func TestInstallSerializesBrewAndShowsPerProviderCounts(t *testing.T) {
 		Progress:  &progress,
 		LookPath:  noLookPath,
 	}
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{Name: "b1", Provider: "brew", Executable: "b1"},
 		{Name: "b2", Provider: "brew", Executable: "b2"},
 		{Name: "b3", Provider: "brew", Executable: "b3"},
@@ -107,7 +107,7 @@ func TestInstallSerializesBrewAndShowsPerProviderCounts(t *testing.T) {
 
 	// Verify per-provider + overall counts when multiple providers run.
 	progress.Reset()
-	mixed := []envkit.Package{
+	mixed := []packages.Package{
 		{Name: "b1", Provider: "brew", Executable: "b1"},
 		{Name: "b2", Provider: "brew", Executable: "b2"},
 		{Name: "g1", Provider: "go", URL: "example.com/g1", Executable: "g1"},

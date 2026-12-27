@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 )
 
@@ -26,12 +27,12 @@ func TestUvxCheckURL(t *testing.T) {
 		"git+https://github.com/httpie/cli",
 		"https://example.com/pkg.whl",
 	} {
-		if err := p.CheckURL(envkit.Package{Name: "http", Provider: "uvx", URL: good}); err != nil {
+		if err := p.CheckURL(packages.Package{Name: "http", Provider: "uvx", URL: good}); err != nil {
 			t.Errorf("CheckURL(%q) unexpected error: %v", good, err)
 		}
 	}
 	if err := p.CheckURL(
-		envkit.Package{Name: "http", Provider: "uvx", URL: "github.com/httpie/cli"},
+		packages.Package{Name: "http", Provider: "uvx", URL: "github.com/httpie/cli"},
 	); err == nil {
 		t.Fatalf("expected CheckURL error for bare URL without scheme")
 	}
@@ -46,7 +47,7 @@ func TestUvxInstallUpgradeUninstallStatus(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Latest install with separate package name.
-	httpPkg := envkit.Package{
+	httpPkg := packages.Package{
 		Name:       "http",
 		Executable: "http",
 		Package:    "httpie",
@@ -57,7 +58,7 @@ func TestUvxInstallUpgradeUninstallStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 2. Pinned install with extras.
-	mypyPkg := envkit.Package{
+	mypyPkg := packages.Package{
 		Name:       "mypy",
 		Executable: "mypy",
 		Package:    "mypy[faster-cache,reports]",
@@ -68,7 +69,7 @@ func TestUvxInstallUpgradeUninstallStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 3. Version constraint range.
-	rangePkg := envkit.Package{
+	rangePkg := packages.Package{
 		Name:       "ruff",
 		Executable: "ruff",
 		Package:    "ruff",
@@ -79,7 +80,7 @@ func TestUvxInstallUpgradeUninstallStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 4. Git URL with tag.
-	gitPkg := envkit.Package{
+	gitPkg := packages.Package{
 		Name:       "httpie-git",
 		Executable: "http",
 		Package:    "httpie",
@@ -132,7 +133,7 @@ func TestUvxInstallUpgradeUninstallStatus(t *testing.T) {
 	ok, err = prov.Status(
 		ctx,
 		m,
-		envkit.Package{Name: "missing", Package: "not_installed", Provider: "uvx"},
+		packages.Package{Name: "missing", Package: "not_installed", Provider: "uvx"},
 	)
 	if err != nil || ok {
 		t.Fatalf("Status(not_installed) = (%v, %v), want (false, nil)", ok, err)

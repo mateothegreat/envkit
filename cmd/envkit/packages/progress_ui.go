@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/spf13/cobra"
 )
 
@@ -57,7 +58,7 @@ type batchProgressModel struct {
 // newBatchProgressModel returns a [batchProgressModel] initialized with a dot
 // spinner, a 22-column solid-fill progress bar, start set to time.Now(), and
 // an empty active map. Callers attach cancel before passing it to tea.NewProgram.
-func newBatchProgressModel(action string, pkgs []envkit.Package) batchProgressModel {
+func newBatchProgressModel(action string, pkgs []packages.Package) batchProgressModel {
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
 	sp.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("63"))
@@ -157,7 +158,7 @@ func (m batchProgressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // activeLabel formats p as `"<label>:<provider>"` (or `"<label>"` when
 // p.Provider is empty) for display and map keying in [batchProgressModel].
-func activeLabel(p envkit.Package) string {
+func activeLabel(p packages.Package) string {
 	if p.Provider == "" {
 		return p.Label()
 	}
@@ -297,13 +298,13 @@ func (m batchProgressModel) View() string {
 //
 // Examples:
 //
-//	interrupted, err := runBatchWithProgressUI(cmd, m, "install", pkgs, (*envkit.Manager).Install)
+//	interrupted, err := runBatchWithProgressUI(cmd, m, "install", pkgs, (*packages.Manager).Install)
 func runBatchWithProgressUI(
 	cmd *cobra.Command,
-	m *envkit.Manager,
+	m *packages.Manager,
 	actionName string,
-	pkgs []envkit.Package,
-	action func(*envkit.Manager, context.Context, []envkit.Package) error,
+	pkgs []packages.Package,
+	action func(*packages.Manager, context.Context, []packages.Package) error,
 ) (interrupted bool, err error) {
 	// The terminal is in raw mode while the progress view runs, so Ctrl+C
 	// arrives as a key press instead of a signal. The model cancels ctx.

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 )
 
@@ -35,12 +36,12 @@ func TestPipCheckURLAndSerial(t *testing.T) {
 		"git+https://github.com/httpie/cli",
 		"https://example.com/pkg.whl",
 	} {
-		if err := p.CheckURL(envkit.Package{Name: "http", Provider: "pip", URL: good}); err != nil {
+		if err := p.CheckURL(packages.Package{Name: "http", Provider: "pip", URL: good}); err != nil {
 			t.Errorf("CheckURL(%q) unexpected error: %v", good, err)
 		}
 	}
 	if err := p.CheckURL(
-		envkit.Package{Name: "http", Provider: "pip", URL: "github.com/httpie/cli"},
+		packages.Package{Name: "http", Provider: "pip", URL: "github.com/httpie/cli"},
 	); err == nil {
 		t.Fatalf("expected CheckURL error for bare URL without scheme")
 	}
@@ -57,7 +58,7 @@ func TestPipInstallUpgradeUninstallStatus(t *testing.T) {
 	prov := providers.PipProvider{}
 	ctx := context.Background()
 
-	httpPkg := envkit.Package{
+	httpPkg := packages.Package{
 		Name:       "http",
 		Executable: "http",
 		Package:    "httpie",
@@ -67,7 +68,7 @@ func TestPipInstallUpgradeUninstallStatus(t *testing.T) {
 	if err := prov.Install(ctx, m, httpPkg); err != nil {
 		t.Fatal(err)
 	}
-	mypyPkg := envkit.Package{
+	mypyPkg := packages.Package{
 		Name:       "mypy",
 		Executable: "mypy",
 		Package:    "mypy[reports]",
@@ -110,7 +111,7 @@ func TestPipInstallUpgradeUninstallStatus(t *testing.T) {
 		{"localpkg", true},
 		{"missing", false},
 	} {
-		ok, err := prov.Status(ctx, m, envkit.Package{Name: tc.pkg, Package: tc.pkg, Provider: "pip"})
+		ok, err := prov.Status(ctx, m, packages.Package{Name: tc.pkg, Package: tc.pkg, Provider: "pip"})
 		if err != nil || ok != tc.want {
 			t.Errorf("Status(%q) = (%v, %v), want (%v, nil)", tc.pkg, ok, err, tc.want)
 		}

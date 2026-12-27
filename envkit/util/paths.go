@@ -28,7 +28,7 @@ import (
 // safely without returning an error.
 //
 // Impact: called by envkit.SearchDirs, envkit.ResolvePackagesFile,
-// envkit.ResolveConfigDir, and envkit.PackagesFileCandidates. Returns p
+// envkit.ResolveConfigDir, and packages.PackagesFileCandidates. Returns p
 // unchanged if os.UserHomeDir fails, if p does not start with `~`, or if p
 // uses `~user/...` syntax (which is not supported).
 //

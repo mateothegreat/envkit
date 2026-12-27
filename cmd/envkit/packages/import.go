@@ -34,6 +34,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/spf13/cobra"
 )
 
@@ -85,7 +86,7 @@ func newImportCmd(opts *Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var candidates []envkit.Package
+			var candidates []packages.Package
 			if provider != "" {
 				candidates, err = discoverImportCandidates(
 					cmd.Context(),
@@ -205,10 +206,10 @@ func newImportCmd(opts *Options) *cobra.Command {
 func discoverAllImportCandidates(
 	ctx context.Context,
 	runner envkit.Runner,
-	existing []envkit.Package,
-) ([]envkit.Package, []error) {
+	existing []packages.Package,
+) ([]packages.Package, []error) {
 	known := slices.Clone(existing)
-	var found []envkit.Package
+	var found []packages.Package
 	var skipped []error
 	for _, prov := range importProviders {
 		cands, err := discoverImportCandidates(ctx, runner, prov, known)
@@ -219,7 +220,7 @@ func discoverAllImportCandidates(
 		found = append(found, cands...)
 		known = append(known, cands...)
 	}
-	slices.SortFunc(found, func(a, b envkit.Package) int {
+	slices.SortFunc(found, func(a, b packages.Package) int {
 		return strings.Compare(strings.ToLower(a.Label()), strings.ToLower(b.Label()))
 	})
 	return found, skipped
@@ -227,7 +228,7 @@ func discoverAllImportCandidates(
 
 // discoverImportCandidates scans a single provider for locally installed tools
 // not already present in existing and returns them sorted case-insensitively by
-// [envkit.Package.Label].
+// [packages.Package.Label].
 //
 // Existing entries are matched case-insensitively by Label, Executable, and
 // path.Base(PkgName()). Provider-specific behaviors:
@@ -260,8 +261,8 @@ func discoverImportCandidates(
 	ctx context.Context,
 	runner envkit.Runner,
 	provider string,
-	existing []envkit.Package,
-) ([]envkit.Package, error) {
+	existing []packages.Package,
+) ([]packages.Package, error) {
 	have := make(map[string]bool, len(existing)*2)
 	for _, p := range existing {
 		have[strings.ToLower(p.Label())] = true
@@ -273,9 +274,9 @@ func discoverImportCandidates(
 		}
 	}
 
-	var found []envkit.Package
+	var found []packages.Package
 	seen := make(map[string]bool)
-	addCand := func(p envkit.Package) {
+	addCand := func(p packages.Package) {
 		key := strings.ToLower(p.Label())
 		if key == "" || have[key] || seen[key] {
 			return
@@ -293,7 +294,7 @@ func discoverImportCandidates(
 					continue
 				}
 				name := path.Base(raw)
-				pkg := envkit.Package{
+				pkg := packages.Package{
 					Name:       name,
 					Executable: name,
 					Provider:   "brew",
@@ -314,7 +315,7 @@ func discoverImportCandidates(
 				if name == "" {
 					continue
 				}
-				addCand(envkit.Package{
+				addCand(packages.Package{
 					Name:       name,
 					Executable: name,
 					Provider:   "brew",
@@ -338,7 +339,7 @@ func discoverImportCandidates(
 				continue
 			}
 			name := fields[0]
-			addCand(envkit.Package{
+			addCand(packages.Package{
 				Name:       name,
 				Executable: name,
 				Provider:   "uvx",
@@ -362,7 +363,7 @@ func discoverImportCandidates(
 			if len(fields) == 0 {
 				continue
 			}
-			pkg := envkit.Package{
+			pkg := packages.Package{
 				Name:       fields[0],
 				Executable: fields[0],
 				Provider:   "asdf",
@@ -405,7 +406,7 @@ func discoverImportCandidates(
 				continue
 			}
 			execName := nodePackageBin(filepath.Join(npmRoot, filepath.FromSlash(name)), name)
-			addCand(envkit.Package{
+			addCand(packages.Package{
 				Name:       name,
 				Executable: execName,
 				Provider:   "npm",
@@ -442,7 +443,7 @@ func discoverImportCandidates(
 					continue
 				}
 				execName := nodePackageBin(dep.Path, name)
-				addCand(envkit.Package{
+				addCand(packages.Package{
 					Name:       name,
 					Executable: execName,
 					Provider:   "pnpm",
@@ -468,7 +469,7 @@ func discoverImportCandidates(
 				continue
 			}
 			repoURL := resolveHelmPluginURL(ctx, pluginsDir, name)
-			addCand(envkit.Package{
+			addCand(packages.Package{
 				Name:       name,
 				Executable: "helm-" + name,
 				Provider:   "helm",
@@ -494,7 +495,7 @@ func discoverImportCandidates(
 					variants = append(variants, tok)
 				}
 			}
-			pkg := envkit.Package{
+			pkg := packages.Package{
 				Name:       name,
 				Executable: name,
 				Provider:   "macports",
@@ -532,7 +533,7 @@ func discoverImportCandidates(
 			if !ok {
 				continue
 			}
-			addCand(envkit.Package{
+			addCand(packages.Package{
 				Name:       name,
 				Executable: name,
 				Provider:   "go",
@@ -549,7 +550,7 @@ func discoverImportCandidates(
 		)
 	}
 
-	slices.SortFunc(found, func(a, b envkit.Package) int {
+	slices.SortFunc(found, func(a, b packages.Package) int {
 		return strings.Compare(strings.ToLower(a.Label()), strings.ToLower(b.Label()))
 	})
 	return found, nil
@@ -851,9 +852,9 @@ func parseGoInstallModule(out string) (string, bool) {
 //	enriched := enrichImportedPackages(ctx, selected, opts.Workers)
 func enrichImportedPackages(
 	ctx context.Context,
-	pkgs []envkit.Package,
+	pkgs []packages.Package,
 	workers int,
-) []envkit.Package {
+) []packages.Package {
 	if workers <= 0 {
 		workers = 8
 	}
@@ -896,7 +897,7 @@ func enrichImportedPackages(
 // not usable; construct via [newImportPickerModel].
 type importPickerModel struct {
 	provider  string
-	all       []envkit.Package
+	all       []packages.Package
 	filtered  []int
 	cursor    int
 	selected  map[int]bool
@@ -909,7 +910,7 @@ type importPickerModel struct {
 
 // newImportPickerModel initializes an [importPickerModel] displaying provider
 // in its header badge with all pkgs initially visible and unselected.
-func newImportPickerModel(provider string, pkgs []envkit.Package) importPickerModel {
+func newImportPickerModel(provider string, pkgs []packages.Package) importPickerModel {
 	fi := textinput.New()
 	fi.Placeholder = "filter discovered tools..."
 	fi.Width = 40
@@ -1008,8 +1009,8 @@ func (m importPickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m importPickerModel) chosen() []envkit.Package {
-	var out []envkit.Package
+func (m importPickerModel) chosen() []packages.Package {
+	var out []packages.Package
 	for i, p := range m.all {
 		if m.selected[i] {
 			out = append(out, p)
@@ -1100,8 +1101,8 @@ func (m importPickerModel) View() string {
 func runImportPicker(
 	cmd *cobra.Command,
 	provider string,
-	pkgs []envkit.Package,
-) ([]envkit.Package, error) {
+	pkgs []packages.Package,
+) ([]packages.Package, error) {
 	model := newImportPickerModel(provider, pkgs)
 	prog := tea.NewProgram(model, tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
 	finalModel, err := prog.Run()

@@ -7,13 +7,14 @@ import (
 	"strings"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 	"github.com/spf13/cobra"
 )
 
 // newAddCmd builds the `packages add [name]` (alias `a`) subcommand.
 //
-// Purpose: adds a new [envkit.Package] entry to opts.File (sorted ascending by
+// Purpose: adds a new [packages.Package] entry to opts.File (sorted ascending by
 // label), either through CLI flags or via the interactive Bubbletea wizard.
 //
 // Value: validates fields, deduplicates repeatable `--dependency`, `--command`,
@@ -33,7 +34,7 @@ import (
 //
 //	parent.AddCommand(newAddCmd(opts))
 func newAddCmd(opts *Options) *cobra.Command {
-	var p envkit.Package
+	var p packages.Package
 	var deps []string
 	var cmds []string
 	var tags []string
@@ -181,7 +182,7 @@ func newAddCmd(opts *Options) *cobra.Command {
 // prints a helpful `envkit packages install <name>` hint on duplicate entries.
 //
 // Impact: reads opts.File, sets opts.installPath when installing, runs
-// [runPackagesAction] with `(*envkit.Manager).Install` whenever install or
+// [runPackagesAction] with `(*packages.Manager).Install` whenever install or
 // force is true, and writes opts.File via [envkit.UpsertPackage] (when force)
 // or [envkit.AddPackage] (otherwise). Defaults empty Executable to p.Name and
 // empty Package to p.Name for `uvx`. When overwriting an existing entry under
@@ -203,7 +204,7 @@ func newAddCmd(opts *Options) *cobra.Command {
 // Examples:
 //
 //	err := executeAdd(cmd, opts, pkg, true, false)
-func executeAdd(cmd *cobra.Command, opts *Options, p envkit.Package, install, force bool) error {
+func executeAdd(cmd *cobra.Command, opts *Options, p packages.Package, install, force bool) error {
 	if p.Executable == "" {
 		p.Executable = p.Name
 	}
@@ -237,7 +238,7 @@ func executeAdd(cmd *cobra.Command, opts *Options, p envkit.Package, install, fo
 	}
 	pOnly := p
 	pOnly.Dependencies = nil
-	if err := (&envkit.Config{Packages: []envkit.Package{pOnly}}).Validate(
+	if err := (&envkit.Config{Packages: []packages.Package{pOnly}}).Validate(
 		providers.All(),
 	); err != nil {
 		return notAddedError(cmd, p.Label(), opts.File, err)
@@ -265,7 +266,7 @@ func executeAdd(cmd *cobra.Command, opts *Options, p envkit.Package, install, fo
 	}
 	candidate := &envkit.Config{
 		InstallPath: cfg.InstallPath,
-		Packages:     candidatePackages,
+		Packages:    candidatePackages,
 	}
 	if alreadyInFile {
 		if err := candidate.Validate(providers.All()); err != nil {
@@ -292,7 +293,7 @@ func executeAdd(cmd *cobra.Command, opts *Options, p envkit.Package, install, fo
 			extraCmds:  extraCmds,
 			force:      forceMap,
 		}
-		if err := runPackagesAction(cmd, opts, toInstall, ao, (*envkit.Manager).Install); err != nil {
+		if err := runPackagesAction(cmd, opts, toInstall, ao, (*packages.Manager).Install); err != nil {
 			return notAddedError(cmd, p.Label(), opts.File, err)
 		}
 	}
@@ -382,9 +383,9 @@ func notAddedError(cmd *cobra.Command, name, file string, err error) error {
 //
 // Examples:
 //
-//	p := envkit.Package{Provider: "docker", Package: "docker run -p 8080:80 --name web nginx"}
+//	p := packages.Package{Provider: "docker", Package: "docker run -p 8080:80 --name web nginx"}
 //	_ = applyDockerURL(&p) // p.URL == "http://localhost:8080"
-func applyDockerURL(p *envkit.Package) error {
+func applyDockerURL(p *packages.Package) error {
 	if p.Provider != "docker" {
 		return nil
 	}

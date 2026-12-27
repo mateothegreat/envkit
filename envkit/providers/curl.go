@@ -8,14 +8,14 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // CurlProvider installs standalone prebuilt binaries or runs remote installer
 // scripts downloaded from p.URL via `curl`.
 //
 // Purpose: supports tools distributed as direct HTTP(S) binary downloads or
-// shell installer scripts (when [envkit.Package.Interpreter] is set), writing
+// shell installer scripts (when [packages.Package.Interpreter] is set), writing
 // binaries into [binDir] (p.Target, [envkit.Manager.InstallPath], or
 // "~/.local/bin").
 //
@@ -36,7 +36,7 @@ import (
 // Examples:
 //
 //	cp := providers.CurlProvider{}
-//	err := cp.Install(ctx, mgr, envkit.Package{
+//	err := cp.Install(ctx, mgr, packages.Package{
 //		Name:       "kubectl",
 //		Executable: "kubectl",
 //		URL:        "https://dl.k8s.io/release/v1.32.0/bin/darwin/arm64/kubectl",
@@ -47,7 +47,7 @@ type CurlProvider struct{}
 // [CurlProvider], [GitHubProvider], and [GitProvider]: it prefers p.Target,
 // falls back to m.InstallPath, and defaults to "~/.local/bin", expanding a
 // leading "~" or "~/" via [os.UserHomeDir].
-func binDir(m *envkit.Manager, p envkit.Package) (string, error) {
+func binDir(m *packages.Manager, p packages.Package) (string, error) {
 	dir := p.Target
 	if dir == "" {
 		dir = m.InstallPath
@@ -75,10 +75,10 @@ func binDir(m *envkit.Manager, p envkit.Package) (string, error) {
 //
 // Examples:
 //
-//	err := (providers.CurlProvider{}).CheckURL(envkit.Package{
+//	err := (providers.CurlProvider{}).CheckURL(packages.Package{
 //		URL: "https://example.com/tool",
 //	})
-func (CurlProvider) CheckURL(p envkit.Package) error {
+func (CurlProvider) CheckURL(p packages.Package) error {
 	if p.URL == "" {
 		return errors.New("requires url to the binary")
 	}
@@ -111,7 +111,7 @@ func (CurlProvider) CheckURL(p envkit.Package) error {
 // Examples:
 //
 //	// Direct binary download:
-//	err := (providers.CurlProvider{}).Install(ctx, mgr, envkit.Package{
+//	err := (providers.CurlProvider{}).Install(ctx, mgr, packages.Package{
 //		Name:       "tool",
 //		Executable: "tool",
 //		URL:        "https://example.com/tool",
@@ -120,14 +120,14 @@ func (CurlProvider) CheckURL(p envkit.Package) error {
 //	})
 //
 //	// Installer script with interpreter and arguments:
-//	err = (providers.CurlProvider{}).Install(ctx, mgr, envkit.Package{
+//	err = (providers.CurlProvider{}).Install(ctx, mgr, packages.Package{
 //		Name:        "goku",
 //		Executable:  "goku",
 //		URL:         "https://example.com/install.sh",
 //		Interpreter: "bash -e",
 //		Args:        []string{"--yes"},
 //	})
-func (CurlProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (CurlProvider) Install(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	if interp := strings.Fields(p.Interpreter); len(interp) > 0 {
 		return installWithInterpreter(ctx, m, p, interp)
 	}
@@ -184,8 +184,8 @@ func (CurlProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Pac
 // download, script execution, or binary relocation.
 func installWithInterpreter(
 	ctx context.Context,
-	m *envkit.Manager,
-	p envkit.Package,
+	m *packages.Manager,
+	p packages.Package,
 	interp []string,
 ) error {
 	destDir, err := binDir(m, p)
@@ -290,7 +290,7 @@ func moveFile(src, dst string, perm os.FileMode) error {
 // Examples:
 //
 //	err := (providers.CurlProvider{}).Upgrade(ctx, mgr, pkg)
-func (c CurlProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (c CurlProvider) Upgrade(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	return c.Install(ctx, m, p)
 }
 
@@ -310,11 +310,11 @@ func (c CurlProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.P
 //
 // Examples:
 //
-//	err := (providers.CurlProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//	err := (providers.CurlProvider{}).Uninstall(ctx, mgr, packages.Package{
 //		Name:       "kubectl",
 //		Executable: "kubectl",
 //	})
-func (CurlProvider) Uninstall(_ context.Context, m *envkit.Manager, p envkit.Package) error {
+func (CurlProvider) Uninstall(_ context.Context, m *packages.Manager, p packages.Package) error {
 	dir, err := binDir(m, p)
 	if err != nil {
 		return err
@@ -334,11 +334,11 @@ func (CurlProvider) Uninstall(_ context.Context, m *envkit.Manager, p envkit.Pac
 //
 // Examples:
 //
-//	ok, err := (providers.CurlProvider{}).Status(ctx, mgr, envkit.Package{
+//	ok, err := (providers.CurlProvider{}).Status(ctx, mgr, packages.Package{
 //		Name:       "kubectl",
 //		Executable: "kubectl",
 //	})
-func (CurlProvider) Status(_ context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
+func (CurlProvider) Status(_ context.Context, m *packages.Manager, p packages.Package) (bool, error) {
 	dir, err := binDir(m, p)
 	if err != nil {
 		return false, err

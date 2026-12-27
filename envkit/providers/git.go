@@ -8,15 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // GitProvider installs tools, shell plugins, or source repositories by cloning
 // p.URL via `git clone`.
 //
 // Purpose: supports both build-from-source repositories (ephemeral clone plus
-// post-install [envkit.Package.Commands]) and persistent repository checkouts
-// (such as zsh plugins) controlled by [envkit.Package.Save].
+// post-install [packages.Package.Commands]) and persistent repository checkouts
+// (such as zsh plugins) controlled by [packages.Package.Save].
 //
 // Value: runs post-install commands inside the cloned checkout before cleaning
 // up temporary directories, and guards saved-repo deletion with a `.git` check
@@ -28,7 +28,7 @@ import (
 // implement [envkit.SerialProvider], so distinct repositories install
 // concurrently across [envkit.Manager.Workers].
 //
-// Lifecycle controlled by [envkit.Package.Save]:
+// Lifecycle controlled by [packages.Package.Save]:
 //   - Save == false (default): clones into a temporary directory, runs
 //     p.Commands inside that directory, and removes the temporary checkout.
 //   - Save == true: clones into [gitTargetDir] (p.Target or
@@ -40,7 +40,7 @@ import (
 // Examples:
 //
 //	gp := providers.GitProvider{}
-//	err := gp.Install(ctx, mgr, envkit.Package{
+//	err := gp.Install(ctx, mgr, packages.Package{
 //		Name:     "fzf-tab",
 //		Provider: "git",
 //		URL:      "https://github.com/Aloxaf/fzf-tab.git",
@@ -52,7 +52,7 @@ type GitProvider struct{}
 // HandlesCommands always returns true so [envkit.Manager.Install] leaves
 // p.Commands execution to [GitProvider.Install], which runs them inside the
 // cloned repository directory before temporary checkouts are deleted.
-func (GitProvider) HandlesCommands(envkit.Package) bool { return true }
+func (GitProvider) HandlesCommands(packages.Package) bool { return true }
 
 // CheckURL validates that p.URL is non-empty and begins with a supported git
 // transport prefix ("https://", "http://", "ssh://", "git://", or "git@").
@@ -64,10 +64,10 @@ func (GitProvider) HandlesCommands(envkit.Package) bool { return true }
 //
 // Examples:
 //
-//	err := (providers.GitProvider{}).CheckURL(envkit.Package{
+//	err := (providers.GitProvider{}).CheckURL(packages.Package{
 //		URL: "git@github.com:Aloxaf/fzf-tab.git",
 //	})
-func (GitProvider) CheckURL(p envkit.Package) error {
+func (GitProvider) CheckURL(p packages.Package) error {
 	if p.URL == "" {
 		return errors.New("git provider requires url")
 	}
@@ -103,14 +103,14 @@ func (GitProvider) CheckURL(p envkit.Package) error {
 // Examples:
 //
 //	// Ephemeral build-and-install checkout:
-//	err := (providers.GitProvider{}).Install(ctx, mgr, envkit.Package{
+//	err := (providers.GitProvider{}).Install(ctx, mgr, packages.Package{
 //		Name:       "goto",
 //		Executable: "goto",
 //		URL:        "https://github.com/iridakos/goto.git",
 //		Commands:   []string{"./install"},
 //		Sudo:       true,
 //	})
-func (g GitProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (g GitProvider) Install(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	if err := g.CheckURL(p); err != nil {
 		return err
 	}
@@ -172,12 +172,12 @@ func (g GitProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Pa
 //
 // Examples:
 //
-//	err := (providers.GitProvider{}).Upgrade(ctx, mgr, envkit.Package{
+//	err := (providers.GitProvider{}).Upgrade(ctx, mgr, packages.Package{
 //		Name:   "fzf-tab",
 //		Target: "~/.zsh/fzf-tab",
 //		Save:   true,
 //	})
-func (g GitProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (g GitProvider) Upgrade(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	if !p.Save {
 		return g.Install(ctx, m, p)
 	}
@@ -215,12 +215,12 @@ func (g GitProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Pa
 //
 // Examples:
 //
-//	err := (providers.GitProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//	err := (providers.GitProvider{}).Uninstall(ctx, mgr, packages.Package{
 //		Name:   "fzf-tab",
 //		Target: "~/.zsh/fzf-tab",
 //		Save:   true,
 //	})
-func (GitProvider) Uninstall(_ context.Context, m *envkit.Manager, p envkit.Package) error {
+func (GitProvider) Uninstall(_ context.Context, m *packages.Manager, p packages.Package) error {
 	if !p.Save {
 		if p.Target != "" {
 			dir, err := expandHome(p.Target)
@@ -268,12 +268,12 @@ func (GitProvider) Uninstall(_ context.Context, m *envkit.Manager, p envkit.Pack
 //
 // Examples:
 //
-//	ok, err := (providers.GitProvider{}).Status(ctx, mgr, envkit.Package{
+//	ok, err := (providers.GitProvider{}).Status(ctx, mgr, packages.Package{
 //		Name:   "fzf-tab",
 //		Target: "~/.zsh/fzf-tab",
 //		Save:   true,
 //	})
-func (GitProvider) Status(_ context.Context, m *envkit.Manager, p envkit.Package) (bool, error) {
+func (GitProvider) Status(_ context.Context, m *packages.Manager, p packages.Package) (bool, error) {
 	if !p.Save {
 		if p.Target == "" {
 			return false, nil
@@ -301,7 +301,7 @@ func (GitProvider) Status(_ context.Context, m *envkit.Manager, p envkit.Package
 
 // gitTargetDir resolves the destination directory for a saved git clone:
 // p.Target (with leading "~" expanded) when set, or `<binDir>/<p.Label()>`.
-func gitTargetDir(m *envkit.Manager, p envkit.Package) (string, error) {
+func gitTargetDir(m *packages.Manager, p packages.Package) (string, error) {
 	if p.Target != "" {
 		return expandHome(p.Target)
 	}

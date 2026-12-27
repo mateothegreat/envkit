@@ -26,7 +26,7 @@ import (
 // plain ANSI output and lipgloss-styled tables/TUIs.
 //
 // Arguments:
-//   - provider: provider name from [envkit.Package.Provider].
+//   - provider: provider name from [packages.Package.Provider].
 //
 // Returns an ANSI SGR parameter string (for example `"33"` or `"38;5;43"`),
 // defaulting to `"37"` (white) for unknown providers.
@@ -89,7 +89,7 @@ func colorizeText(provider, text string) string {
 // matching parsing here.
 //
 // Arguments:
-//   - provider: provider name from [envkit.Package.Provider].
+//   - provider: provider name from [packages.Package.Provider].
 //
 // Returns a [lipgloss.Style] with only Foreground set.
 //

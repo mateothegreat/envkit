@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 type curlRecRunner struct {
@@ -29,14 +30,14 @@ func TestCurlInstallWithInterpreter(t *testing.T) {
 		Providers: All(),
 		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },
 	}
-	pkg := envkit.Package{
+	pkg := packages.Package{
 		Name:        "goku",
 		Executable:  "goku",
 		Provider:    "curl",
 		URL:         "https://raw.githubusercontent.com/jcaromiq/goku/v3.0.0/scripts/install.sh",
 		Interpreter: "sh",
 	}
-	if err := m.Install(context.Background(), []envkit.Package{pkg}); err != nil {
+	if err := m.Install(context.Background(), []packages.Package{pkg}); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.calls) != 2 {
@@ -66,7 +67,7 @@ func TestCurlInstallWithInterpreterArgs(t *testing.T) {
 		Providers: All(),
 		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },
 	}
-	pkg := envkit.Package{
+	pkg := packages.Package{
 		Name:        "tool",
 		Executable:  "tool",
 		Provider:    "curl",
@@ -74,7 +75,7 @@ func TestCurlInstallWithInterpreterArgs(t *testing.T) {
 		Interpreter: "bash -e",
 		Args:        []string{"--yes"},
 	}
-	if err := m.Install(context.Background(), []envkit.Package{pkg}); err != nil {
+	if err := m.Install(context.Background(), []packages.Package{pkg}); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.calls) != 2 {
@@ -102,7 +103,7 @@ func TestCurlInstallWithInterpreterMovesCwdBinaryToTarget(t *testing.T) {
 		Providers: All(),
 		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },
 	}
-	pkg := envkit.Package{
+	pkg := packages.Package{
 		Name:        "goku",
 		Executable:  "goku",
 		Provider:    "curl",
@@ -110,7 +111,7 @@ func TestCurlInstallWithInterpreterMovesCwdBinaryToTarget(t *testing.T) {
 		Interpreter: "sh",
 		Target:      targetDir,
 	}
-	if err := m.Install(context.Background(), []envkit.Package{pkg}); err != nil {
+	if err := m.Install(context.Background(), []packages.Package{pkg}); err != nil {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(targetDir, "goku")
@@ -131,7 +132,7 @@ func TestCurlInstallWithSudo(t *testing.T) {
 		Providers: All(),
 		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },
 	}
-	pkg := envkit.Package{
+	pkg := packages.Package{
 		Name:        "goku",
 		Executable:  "goku",
 		Provider:    "curl",
@@ -139,7 +140,7 @@ func TestCurlInstallWithSudo(t *testing.T) {
 		Interpreter: "sh",
 		Sudo:        true,
 	}
-	if err := m.Install(context.Background(), []envkit.Package{pkg}); err != nil {
+	if err := m.Install(context.Background(), []packages.Package{pkg}); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.calls) != 2 || r.calls[0][0] != "curl" || r.calls[1][0] != "sudo" ||
@@ -154,7 +155,7 @@ func TestCurlInstallWithSudo(t *testing.T) {
 		Providers: All(),
 		LookPath:  func(string) (string, error) { return "", os.ErrNotExist },
 	}
-	pkg2 := envkit.Package{
+	pkg2 := packages.Package{
 		Name:       "tool",
 		Executable: "tool",
 		Provider:   "curl",
@@ -162,7 +163,7 @@ func TestCurlInstallWithSudo(t *testing.T) {
 		Target:     "/usr/local/bin",
 		Sudo:       true,
 	}
-	if err := m2.Install(context.Background(), []envkit.Package{pkg2}); err != nil {
+	if err := m2.Install(context.Background(), []packages.Package{pkg2}); err != nil {
 		t.Fatal(err)
 	}
 	if len(r2.calls) != 3 || r2.calls[0][0] != "sudo" || r2.calls[1][0] != "sudo" ||

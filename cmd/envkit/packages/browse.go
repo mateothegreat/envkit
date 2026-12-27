@@ -34,6 +34,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 	"github.com/spf13/cobra"
 )
@@ -156,7 +157,7 @@ type browseVersionLoadedMsg struct {
 // [tea.ExecProcess] launched by [browseModel.triggerPkgAction].
 type browseSudoDoneMsg struct {
 	action string
-	pkg    envkit.Package
+	pkg    packages.Package
 	force  bool
 	err    error
 }
@@ -166,7 +167,7 @@ type browseSudoDoneMsg struct {
 type browseActionDoneMsg struct {
 	action string
 	pkg    string
-	pkgObj envkit.Package
+	pkgObj packages.Package
 	// outcome is the per-package status reported by the Manager, such as
 	// "upgraded", "not installed" or "already installed".
 	outcome string
@@ -210,7 +211,7 @@ type browseModel struct {
 	cmd           *cobra.Command
 	opts          *Options
 	cfg           *envkit.Config
-	pkgs          []envkit.Package
+	pkgs          []packages.Package
 	statuses      map[string]envkit.StatusResult
 	versions      map[string]string
 	probed        map[string]bool
@@ -231,7 +232,7 @@ type browseModel struct {
 	spin              spinner.Model
 	width             int
 	height            int
-	pendingEdit       *envkit.Package
+	pendingEdit       *packages.Package
 
 	// Streaming refresh state. statusGen identifies the current refresh so
 	// messages from a superseded refresh are dropped.
@@ -287,7 +288,7 @@ func (m browseModel) Init() tea.Cmd {
 
 // newManager constructs a fresh [envkit.Manager] without memoized provider
 // caches so each refresh or probe observes live host state.
-func (m browseModel) newManager() *envkit.Manager {
+func (m browseModel) newManager() *packages.Manager {
 	return &envkit.Manager{
 		Runner:      envkit.ExecRunner{},
 		Workers:     m.opts.Workers,
@@ -348,7 +349,7 @@ func (m *browseModel) startStatusLoad() tea.Cmd {
 			wg        sync.WaitGroup
 			done      int
 			byLabel   = make(map[string]envkit.StatusResult, total)
-			installed []envkit.Package
+			installed []packages.Package
 		)
 		sem := make(chan struct{}, workers)
 		for _, p := range pkgs {
@@ -358,7 +359,7 @@ func (m *browseModel) startStatusLoad() tea.Cmd {
 				defer wg.Done()
 				defer func() { <-sem }()
 				res := envkit.StatusResult{Package: p}
-				if out := mgr.Status(ctx, []envkit.Package{p}); len(out) == 1 {
+				if out := mgr.Status(ctx, []packages.Package{p}); len(out) == 1 {
 					res = out[0]
 				}
 				mu.Lock()
@@ -446,8 +447,8 @@ func (m *browseModel) maybeProbeCurrentCmd() tea.Cmd {
 // Example:
 //
 //	return m, m.triggerPkgAction("install", p, false)
-func (m *browseModel) triggerPkgAction(actionName string, p envkit.Package, force bool) tea.Cmd {
-	targets := []envkit.Package{p}
+func (m *browseModel) triggerPkgAction(actionName string, p packages.Package, force bool) tea.Cmd {
+	targets := []packages.Package{p}
 	if actionName == "install" && m.cfg != nil {
 		if withDeps, err := m.cfg.SelectWithDeps([]string{p.Label()}); err == nil {
 			targets = withDeps
@@ -465,7 +466,7 @@ func (m *browseModel) triggerPkgAction(actionName string, p envkit.Package, forc
 // startPkgAction enters busy state, formats the spinner message (including the
 // current version when upgrading), creates a cancellable context stored in
 // m.actionCancel, and returns the spinner + [browseModel.runPkgActionCmd] batch.
-func (m *browseModel) startPkgAction(actionName string, p envkit.Package, force bool) tea.Cmd {
+func (m *browseModel) startPkgAction(actionName string, p packages.Package, force bool) tea.Cmd {
 	m.busy = true
 	m.busyMsg = actionGerund(actionName) + " " + p.Label() + "..."
 	if v := m.versions[p.Label()]; actionName == "upgrade" && v != "" {
@@ -514,7 +515,7 @@ func actionGerund(actionName string) string {
 func (m browseModel) runPkgActionCmd(
 	ctx context.Context,
 	actionName string,
-	p envkit.Package,
+	p packages.Package,
 	force bool,
 ) tea.Cmd {
 	opts := m.opts
@@ -550,9 +551,9 @@ func (m browseModel) runPkgActionCmd(
 				err = mgr.Install(ctx, pkgs)
 			}
 		case "upgrade":
-			err = mgr.Upgrade(ctx, []envkit.Package{p})
+			err = mgr.Upgrade(ctx, []packages.Package{p})
 		case "uninstall":
-			err = mgr.Uninstall(ctx, []envkit.Package{p})
+			err = mgr.Uninstall(ctx, []packages.Package{p})
 		}
 		return browseActionDoneMsg{
 			action:  actionName,
@@ -567,7 +568,7 @@ func (m browseModel) runPkgActionCmd(
 }
 
 // rebuildFilter recomputes m.filtered from m.filterInput (matching either
-// [envkit.Package.MatchesQuery] or [fuzzyMatch] on the label) and m.filterMode
+// [packages.Package.MatchesQuery] or [fuzzyMatch] on the label) and m.filterMode
 // (filtering only packages whose status is already known), then clamps m.cursor.
 func (m *browseModel) rebuildFilter() {
 	q := strings.TrimSpace(m.filterInput.Value())
@@ -591,9 +592,9 @@ func (m *browseModel) rebuildFilter() {
 	}
 }
 
-func (m browseModel) currentPackage() (envkit.Package, bool) {
+func (m browseModel) currentPackage() (packages.Package, bool) {
 	if m.cursor < 0 || m.cursor >= len(m.filtered) {
-		return envkit.Package{}, false
+		return packages.Package{}, false
 	}
 	return m.pkgs[m.filtered[m.cursor]], true
 }
@@ -685,7 +686,7 @@ func (m browseModel) applyAdd(res wizardResult) (tea.Model, tea.Cmd) {
 	if res.Force {
 		only := p
 		only.Dependencies = nil
-		err = (&envkit.Config{Packages: []envkit.Package{only}}).Validate(providers.All())
+		err = (&envkit.Config{Packages: []packages.Package{only}}).Validate(providers.All())
 		if err == nil && !m.opts.DryRun {
 			err = envkit.UpsertPackage(m.opts.File, p)
 		}
@@ -1096,7 +1097,7 @@ func (m browseModel) statusLine() string {
 }
 
 // detailLines renders every field of p for the detail box.
-func (m browseModel) detailLines(p envkit.Package) string {
+func (m browseModel) detailLines(p packages.Package) string {
 	var detail strings.Builder
 	stText := "checking..."
 	if st, ok := m.statuses[p.Label()]; ok {

@@ -13,7 +13,7 @@ import (
 
 func TestValidateRejectsEmptyTag(t *testing.T) {
 	cfg := &envkit.Config{
-		Packages: []envkit.Package{
+		Packages: []packages.Package{
 			{Name: "rg", Executable: "rg", Provider: "brew", Tags: []string{"cli", "   "}},
 		},
 	}
@@ -24,7 +24,7 @@ func TestValidateRejectsEmptyTag(t *testing.T) {
 }
 
 func TestFilterByTagsAndSearchPackages(t *testing.T) {
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{
 			Name:        "ripgrep",
 			Executable:  "rg",
@@ -78,7 +78,7 @@ func TestFilterByTagsAndSearchPackages(t *testing.T) {
 
 	// Match against every remaining manifest field (tap, package, target,
 	// interpreter, docs, dependencies, commands, save, sudo).
-	rich := []envkit.Package{
+	rich := []packages.Package{
 		{
 			Name:         "custom",
 			Executable:   "custbin",
@@ -164,7 +164,7 @@ func TestManagerInspect(t *testing.T) {
 		},
 	}
 
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{Name: "ripgrep", Executable: "rg", Provider: "brew"},
 		{Name: "golang", Executable: "go", Provider: "asdf"},
 		{Name: "k9s", Executable: "k9s", Provider: "brew"},

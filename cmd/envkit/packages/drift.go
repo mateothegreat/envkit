@@ -20,15 +20,16 @@ import (
 	"text/tabwriter"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/spf13/cobra"
 )
 
 // driftReport holds the two directions of drift between manifest and host.
 type driftReport struct {
 	// MissingFromHost lists manifest entries whose status check reports not installed.
-	MissingFromHost []envkit.Package
+	MissingFromHost []packages.Package
 	// MissingFromManifest lists tools found by the import scan that packages.yaml does not declare.
-	MissingFromManifest []envkit.Package
+	MissingFromManifest []packages.Package
 }
 
 // runDrift prints a drift report for the whole manifest to cmd's stdout.
@@ -60,7 +61,7 @@ func runDrift(cmd *cobra.Command, opts *Options) error {
 //   - pkgs: every package declared in the manifest.
 //
 // Returns the drift report. Scan errors are reported on cmd's stderr.
-func computeDrift(cmd *cobra.Command, opts *Options, pkgs []envkit.Package) driftReport {
+func computeDrift(cmd *cobra.Command, opts *Options, pkgs []packages.Package) driftReport {
 	var report driftReport
 	for _, r := range newManager(cmd, opts).Status(cmd.Context(), pkgs) {
 		if !r.Installed {
@@ -109,7 +110,7 @@ func writeDriftReport(w io.Writer, report driftReport) error {
 }
 
 // writeDriftRows writes one aligned NAME / PROVIDER line per package to w.
-func writeDriftRows(w io.Writer, pkgs []envkit.Package) {
+func writeDriftRows(w io.Writer, pkgs []packages.Package) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, p := range pkgs {
 		fmt.Fprintf(tw, "  %s\t%s\n", p.Label(), strings.TrimSpace(p.Provider))

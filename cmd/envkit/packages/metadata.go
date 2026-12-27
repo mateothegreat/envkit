@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // packageMetadata holds auto-fetched package description, documentation URL,
@@ -95,7 +95,7 @@ func defaultFetchMetadata(ctx context.Context, provider, key, tap string) (packa
 // metadataLookupKey returns the provider-specific lookup identifier and
 // optional Homebrew tap used to fetch metadata for p.
 //
-// Purpose: maps heterogeneous [envkit.Package] fields (`Name`, `Package`,
+// Purpose: maps heterogeneous [packages.Package] fields (`Name`, `Package`,
 // `URL`, `Tap`) into the uniform `(key, tap)` inputs expected by
 // [metadataFetcher].
 //
@@ -113,9 +113,9 @@ func defaultFetchMetadata(ctx context.Context, provider, key, tap string) (packa
 //
 // Examples:
 //
-//	key, tap := metadataLookupKey(envkit.Package{Name: "jq", Provider: "brew"})
-//	key, _ = metadataLookupKey(envkit.Package{Name: "ts", Provider: "npm", Package: "typescript"})
-func metadataLookupKey(p envkit.Package) (key, tap string) {
+//	key, tap := metadataLookupKey(packages.Package{Name: "jq", Provider: "brew"})
+//	key, _ = metadataLookupKey(packages.Package{Name: "ts", Provider: "npm", Package: "typescript"})
+func metadataLookupKey(p packages.Package) (key, tap string) {
 	switch p.Provider {
 	case "brew":
 		key = p.Package

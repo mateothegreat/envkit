@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // PnpmProvider manages global Node.js CLI packages through `pnpm`.
@@ -24,7 +24,7 @@ import (
 // Examples:
 //
 //	pp := providers.PnpmProvider{}
-//	err := pp.Install(ctx, mgr, envkit.Package{
+//	err := pp.Install(ctx, mgr, packages.Package{
 //		Name:     "vercel",
 //		Provider: "pnpm",
 //		Version:  "latest",
@@ -45,8 +45,8 @@ func (PnpmProvider) Serial() bool { return true }
 //
 // Examples:
 //
-//	err := (providers.PnpmProvider{}).CheckURL(envkit.Package{Name: "vercel"})
-func (PnpmProvider) CheckURL(p envkit.Package) error {
+//	err := (providers.PnpmProvider{}).CheckURL(packages.Package{Name: "vercel"})
+func (PnpmProvider) CheckURL(p packages.Package) error {
 	if p.URL != "" {
 		return errors.New("pnpm does not support url")
 	}
@@ -67,11 +67,11 @@ func (PnpmProvider) CheckURL(p envkit.Package) error {
 //
 // Examples:
 //
-//	err := (providers.PnpmProvider{}).Install(ctx, mgr, envkit.Package{
+//	err := (providers.PnpmProvider{}).Install(ctx, mgr, packages.Package{
 //		Name:    "vercel",
 //		Version: "37.2.0",
 //	})
-func (PnpmProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (PnpmProvider) Install(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	_, err := m.Exec(ctx, "pnpm", "add", "-g", p.PkgName()+"@"+p.VersionOrLatest())
 	return err
 }
@@ -89,7 +89,7 @@ func (PnpmProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Pac
 // Examples:
 //
 //	err := (providers.PnpmProvider{}).Upgrade(ctx, mgr, pkg)
-func (PnpmProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (PnpmProvider) Upgrade(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	return PnpmProvider{}.Install(ctx, m, p)
 }
 
@@ -104,8 +104,8 @@ func (PnpmProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Pac
 //
 // Examples:
 //
-//	err := (providers.PnpmProvider{}).Uninstall(ctx, mgr, envkit.Package{Name: "vercel"})
-func (PnpmProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+//	err := (providers.PnpmProvider{}).Uninstall(ctx, mgr, packages.Package{Name: "vercel"})
+func (PnpmProvider) Uninstall(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	_, err := m.Exec(ctx, "pnpm", "remove", "-g", p.PkgName())
 	return err
 }
@@ -124,10 +124,10 @@ func (PnpmProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.P
 //
 // Examples:
 //
-//	ok, err := (providers.PnpmProvider{}).Status(ctx, mgr, envkit.Package{
+//	ok, err := (providers.PnpmProvider{}).Status(ctx, mgr, packages.Package{
 //		Name:       "vercel",
 //		Executable: "vercel",
 //	})
-func (PnpmProvider) Status(_ context.Context, _ *envkit.Manager, p envkit.Package) (bool, error) {
+func (PnpmProvider) Status(_ context.Context, _ *packages.Manager, p packages.Package) (bool, error) {
 	return onPath(p), nil
 }

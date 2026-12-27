@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 )
 
 // MacPortsProvider manages macOS packages through MacPorts (`port`).
@@ -28,7 +28,7 @@ import (
 // Examples:
 //
 //	mp := providers.MacPortsProvider{}
-//	err := mp.Install(ctx, mgr, envkit.Package{
+//	err := mp.Install(ctx, mgr, packages.Package{
 //		Name:     "ffmpeg",
 //		Package:  "ffmpeg +gpl2 +nonfree",
 //		Provider: "macports",
@@ -50,8 +50,8 @@ func (MacPortsProvider) Serial() bool { return true }
 //
 // Examples:
 //
-//	err := (providers.MacPortsProvider{}).CheckURL(envkit.Package{Name: "ripgrep"})
-func (MacPortsProvider) CheckURL(p envkit.Package) error {
+//	err := (providers.MacPortsProvider{}).CheckURL(packages.Package{Name: "ripgrep"})
+func (MacPortsProvider) CheckURL(p packages.Package) error {
 	if p.URL != "" {
 		return errors.New("macports does not support url; use package instead")
 	}
@@ -72,11 +72,11 @@ func (MacPortsProvider) CheckURL(p envkit.Package) error {
 //
 // Examples:
 //
-//	err := (providers.MacPortsProvider{}).Install(ctx, mgr, envkit.Package{
+//	err := (providers.MacPortsProvider{}).Install(ctx, mgr, packages.Package{
 //		Name:    "ffmpeg",
 //		Package: "ffmpeg +gpl2 +nonfree",
 //	})
-func (MacPortsProvider) Install(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (MacPortsProvider) Install(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	args := append([]string{"port", "install"}, strings.Fields(p.PkgName())...)
 	_, err := m.Exec(ctx, "sudo", args...)
 	return err
@@ -95,8 +95,8 @@ func (MacPortsProvider) Install(ctx context.Context, m *envkit.Manager, p envkit
 //
 // Examples:
 //
-//	err := (providers.MacPortsProvider{}).Upgrade(ctx, mgr, envkit.Package{Name: "curl"})
-func (MacPortsProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+//	err := (providers.MacPortsProvider{}).Upgrade(ctx, mgr, packages.Package{Name: "curl"})
+func (MacPortsProvider) Upgrade(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	args := append([]string{"port", "upgrade"}, strings.Fields(p.PkgName())...)
 	_, err := m.Exec(ctx, "sudo", args...)
 	return err
@@ -116,11 +116,11 @@ func (MacPortsProvider) Upgrade(ctx context.Context, m *envkit.Manager, p envkit
 //
 // Examples:
 //
-//	err := (providers.MacPortsProvider{}).Uninstall(ctx, mgr, envkit.Package{
+//	err := (providers.MacPortsProvider{}).Uninstall(ctx, mgr, packages.Package{
 //		Name:    "ffmpeg",
 //		Package: "ffmpeg +gpl2 +nonfree",
 //	})
-func (MacPortsProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envkit.Package) error {
+func (MacPortsProvider) Uninstall(ctx context.Context, m *packages.Manager, p packages.Package) error {
 	_, err := m.Exec(ctx, "sudo", "port", "uninstall", macportsBasePort(p.PkgName()))
 	return err
 }
@@ -145,14 +145,14 @@ func (MacPortsProvider) Uninstall(ctx context.Context, m *envkit.Manager, p envk
 //
 // Examples:
 //
-//	ok, err := (providers.MacPortsProvider{}).Status(ctx, mgr, envkit.Package{
+//	ok, err := (providers.MacPortsProvider{}).Status(ctx, mgr, packages.Package{
 //		Name:    "ffmpeg",
 //		Package: "ffmpeg +gpl2 +nonfree",
 //	})
 func (MacPortsProvider) Status(
 	ctx context.Context,
-	m *envkit.Manager,
-	p envkit.Package,
+	m *packages.Manager,
+	p packages.Package,
 ) (bool, error) {
 	out, err := m.Memo("port installed", func() (string, error) {
 		return m.Query(ctx, "port", "installed")

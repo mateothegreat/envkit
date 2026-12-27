@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mateothegreat/envkit/envkit"
+	"github.com/mateothegreat/envkit/envkit/packages"
 	"github.com/mateothegreat/envkit/envkit/providers"
 )
 
@@ -52,7 +53,7 @@ func TestTier1ProviderInstalledVersions(t *testing.T) {
 		Workers:   4,
 	}
 
-	pkgs := []envkit.Package{
+	pkgs := []packages.Package{
 		{Name: "ripgrep", Provider: "brew"},
 		{Name: "kube-capacity", Package: "robscott/tap/kube-capacity", Provider: "brew"},
 		{Name: "ghostty", Provider: "brew", Cask: true},
@@ -134,7 +135,7 @@ func TestShortVersionAndTier2ResolveVersion(t *testing.T) {
 	}
 	v := mgr.ResolveVersion(
 		context.Background(),
-		envkit.Package{Name: "mygh", Executable: "mygh", Provider: "github"},
+		packages.Package{Name: "mygh", Executable: "mygh", Provider: "github"},
 	)
 	if v != "2.4.1" {
 		t.Fatalf("ResolveVersion(github) = %q, want 2.4.1", v)
