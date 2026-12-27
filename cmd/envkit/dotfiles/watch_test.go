@@ -328,7 +328,14 @@ func TestSyncChangedReportsFailure(t *testing.T) {
 	if err := os.Remove(f.testSh); err != nil {
 		t.Fatal(err)
 	}
-	n := syncChanged(context.Background(), out, dfpkg.NewManager(false, false), "dev", watched, []string{f.testSh})
+	n := syncChanged(
+		context.Background(),
+		out,
+		dfpkg.NewManager(false, false),
+		"dev",
+		watched,
+		[]string{f.testSh},
+	)
 	if n != 0 {
 		t.Fatalf("synced %d rules, want 0", n)
 	}
@@ -488,7 +495,14 @@ func TestWatchProfileFailsWhenNothingCanBeWatched(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	watched := profileWatchRules([]*dfpkg.Dotfile{d}, "dev", nil, true)
-	err := watchProfile(context.Background(), newPrinter(&buf), dfpkg.NewManager(false, false), "dev", watched, time.Millisecond)
+	err := watchProfile(
+		context.Background(),
+		newPrinter(&buf),
+		dfpkg.NewManager(false, false),
+		"dev",
+		watched,
+		time.Millisecond,
+	)
 	if err == nil {
 		t.Fatal("watchProfile returned no error although no source exists")
 	}

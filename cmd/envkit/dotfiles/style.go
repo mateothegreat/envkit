@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/lipgloss/table"
@@ -29,7 +30,12 @@ var (
 	styleCell    = lipgloss.NewStyle().Padding(0, 1)
 	styleProvide = lipgloss.NewStyle().Foreground(lipgloss.Color("81"))
 	styleBorder  = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+	styleTime    = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
 )
+
+// timestampLayout is the date and time written before each line of a printer
+// that has timestamps enabled.
+const timestampLayout = "2006-01-02 15:04:05"
 
 // printer writes styled messages and tables to w. When color is off every
 // style is replaced by a plain style, so piped output and logs contain no
@@ -37,6 +43,8 @@ var (
 type printer struct {
 	w     io.Writer
 	color bool
+	// now, when set, makes every line start with the current date and time.
+	now func() time.Time
 }
 
 // newPrinter returns a printer for w. Color is enabled only when NO_COLOR is
@@ -69,8 +77,20 @@ func (p printer) style(s lipgloss.Style) lipgloss.Style {
 	return s.UnsetForeground().UnsetBold()
 }
 
+// withTimestamps returns a copy of p that starts every line with the date and
+// time in dark gray. Watch mode uses it, because its messages arrive over a
+// long time and the time shows when each change was applied.
+func (p printer) withTimestamps() printer {
+	p.now = time.Now
+	return p
+}
+
 func (p printer) line(s lipgloss.Style, format string, args ...any) {
-	fmt.Fprintln(p.w, p.style(s).Render(fmt.Sprintf(format, args...)))
+	msg := p.style(s).Render(fmt.Sprintf(format, args...))
+	if p.now != nil {
+		msg = p.style(styleTime).Render(p.now().Format(timestampLayout)) + " " + msg
+	}
+	fmt.Fprintln(p.w, msg)
 }
 
 // ok prints a successful step, prefixed with a check mark.

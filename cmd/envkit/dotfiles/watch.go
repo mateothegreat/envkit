@@ -70,6 +70,8 @@ func watchProfile(
 	watched []watchedRule,
 	debounce time.Duration,
 ) error {
+	out = out.withTimestamps()
+
 	watcher, err := util.NewFileWatcher(debounce)
 	if err != nil {
 		return fmt.Errorf("create watcher: %w", err)
@@ -163,6 +165,7 @@ func installWithWatch(
 	if err := doInstall(ctx, out, mgr, selected); err != nil {
 		return err
 	}
+	out = out.withTimestamps()
 
 	watcher, err := util.NewFileWatcher(watchDebounce)
 	if err != nil {
